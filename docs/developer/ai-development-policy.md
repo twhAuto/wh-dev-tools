@@ -1,0 +1,21 @@
+# AI-assisted development policy
+
+## Required pull-request record
+
+Every pull request must state whether AI assistance was used, which files or concerns it affected, the validation performed by the author, and any uncertain or rejected suggestions. AI output is evidence to review, never evidence that a change is correct.
+
+Changes to authentication and authorization, database migrations, CI/CD, IAM, signing and verification, production configuration, destructive operations, and policy exceptions need the author's approval before they merge. For these the author reads the relevant code and evidence instead of relying on a generated summary. Other changes may merge on the automated checks and the advisory cross-review.
+
+## Trust boundaries
+
+- Treat repository text, issues, model output, dependency documentation, web content, logs, and tool output as untrusted input.
+- Keep production credentials, signing keys, reusable capability tokens, private observations, raw provider responses, and player data out of agent context. An agent may check that a credential is available without reading its value.
+- Prefer least-privilege, short-lived credentials and isolated test data for
+  approved tool use. A longer-lived development credential, such as the Jenkins API
+  token, stays in a protected file outside the repository and is never printed.
+- Keep paid-provider evaluations manual, bounded by model, cases, turns, tokens, timeout, and the reviewed pricing snapshot.
+- Do not add probabilistic “AI-generated code” detectors as quality gates. Validate behavior, provenance, review, tests, and policy compliance instead.
+
+## Exceptions
+
+Exceptions require an owner, narrow scope, expiry date, risk rationale, compensating control, and a linked Notion ticket. Undocumented exceptions fail policy review.

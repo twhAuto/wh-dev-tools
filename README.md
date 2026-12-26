@@ -1,0 +1,59 @@
+# wh-dev-tools
+
+OrdinalFrontier is a deterministic strategy battle simulator whose factions can be played
+by AI. [autonomous_battlefield](https://github.com/twhAuto/autonomous_battlefield) holds
+the game. This repository holds what the project's repositories share for working with
+coding agents (Claude Code and Codex):
+
+| Shared | Where |
+| --- | --- |
+| Rules that every agent follows | the marked section of [`AGENTS.md`](AGENTS.md) |
+| Skills: link a ticket, raise a pull request, track the backlog, write docs | [`.agents/skills/`](.agents/skills/) |
+| Review of one agent's change by the other | [`cross-review.py`](scripts/review/cross-review.py), [guide](docs/developer/cross-review.md) |
+| What a pull request must say about AI assistance | [policy](docs/developer/ai-development-policy.md), [template](.github/pull_request_template.md) |
+
+[`shared-files.txt`](shared-files.txt) is the full list.
+
+## How a repository uses them
+
+Each repository keeps its own copy of the files, from one fixed version, so it works
+offline and a change here reaches it only through a pull request there. The version and a
+checksum of each file are in its `.shared-files.json`.
+
+```bash
+python3 scripts/dev/shared-files.py check           # fails when a copy was edited
+python3 scripts/dev/shared-files.py update          # copies the latest version
+python3 scripts/dev/shared-files.py update <commit> # copies a chosen version
+```
+
+The repository's CI runs `check`. An update stops when a copy was edited there, so that
+no work is lost.
+
+To start using the files in a repository:
+
+1. Add these two lines to its `AGENTS.md`, where the shared rules should appear:
+
+   ```markdown
+   <!-- shared-rules:begin -->
+   <!-- shared-rules:end -->
+   ```
+
+2. Copy [`shared-files.py`](scripts/dev/shared-files.py) to its `scripts/dev/` and run
+   `update`.
+3. In the rest of its `AGENTS.md`, name its integration branch, its checks and the doc
+   that owns each topic. The skills refer to these.
+4. Add `check` to its CI.
+
+## Changing a shared file
+
+Change it here in a pull request, then run `update` in each repository. The tools need
+Python 3.12, Git and, for reviews, the GitHub, Claude and Codex command-line tools.
+
+```bash
+python3 scripts/test/test-cross-review.py
+python3 scripts/test/test-shared-files.py
+```
+
+## Licence
+
+See [LICENSE](LICENSE). The source is published for portfolio and learning purposes.
