@@ -44,12 +44,13 @@ fetch or alter branches. From the checkout you want reviewed:
 ```bash
 git fetch origin
 python3 scripts/review/cross-review.py --author codex \
-  --pr 75 --base origin/dev --head HEAD \
+  --pr 75 --base origin/TARGET --head HEAD \
   --output "$HOME/battlefield-reviews/change-claude-1"
 ```
 
 For Claude-authored work, use `--author claude` to select Codex. Optional `--repo`
-selects another checkout. Replace 75 with the actual PR number. Automated handoffs
+selects another checkout. Replace 75 with the actual PR number and `TARGET` with the
+PR's target branch, normally the integration branch that `AGENTS.md` names. Automated handoffs
 must use `--pr`; local-only runs are for explicit manual use, never to evade limits. The output directory must be new and outside that
 repository. Use `--dry-run` to prepare evidence without calling a provider;
 metadata explicitly marks it as not reviewed. The default timeout is 1800 seconds (30 minutes);
@@ -179,7 +180,7 @@ per round using a body file, then launch the next review:
 ```bash
 gh pr comment 75 --body-file "$HOME/battlefield-reviews/author-response.md"
 python3 scripts/review/cross-review.py --author codex --pr 75 \
-  --base origin/dev --head HEAD \
+  --base origin/TARGET --head HEAD \
   --output "$HOME/battlefield-reviews/pr75-claude-next"
 ```
 
@@ -206,11 +207,11 @@ status`; use `gh auth login` if needed). For a pushed Codex-authored draft PR:
 ```bash
 git fetch origin
 python3 scripts/review/cross-review.py --author codex --pr 75 \
-  --base origin/dev --head HEAD \
+  --base origin/TARGET --head HEAD \
   --output "$HOME/battlefield-reviews/pr75-claude-1"
 ```
 
-Replace 75 with the actual PR number. The runner checks that the reviewed head and
+Replace 75 and `TARGET` as above. The runner checks that the reviewed head and
 base match the live open PR head and current target-branch tip before inference and again before publishing. The target branch is resolved separately because GitHub's stored PR base SHA
 can lag behind it. A moved head/base requires a new review; a completed report for the old commit is not a
 review of new changes. GitHub comments are not transactional with branch updates:
