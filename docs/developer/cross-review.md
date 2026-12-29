@@ -18,17 +18,18 @@ native installation is described in [its setup guide](https://code.claude.com/do
 The installed launcher is normally `~/.local/bin/claude`; ensure `~/.local/bin`
 is in PATH. Use `claude auth status` and `codex login status` to check login.
 If needed, run `claude auth login` interactively; do not put login tokens into the
-repository or reports. Use compatible CLI versions with the options below; the
-Claude integration was checked with 2.1.267 and 2.1.285. Codex requires 0.155.0 or newer
-for this Astra configuration; the runner rejects older or unrecognized versions
-and enables strict config validation. 0.152.0 is rejected by the provider.
+repository or reports. Use compatible CLI versions with the options below: the
+reviewers were checked with Claude Code 2.1.325 and Codex 0.178.0. The runner
+rejects a Codex version that is older than 0.155.0 or unrecognized, and enables
+strict config validation.
 
-Claude reviews explicitly use `--model opus`, regardless of the interactive IDE
-model selection. `opus` follows the provider's current Opus alias rather than
-pinning a specific version. The CLI's private JSON output records the models
-actually used. Codex reviews explicitly use `gpt-6-astra` with `model_reasoning_effort="medium"`.
-Both settings live in `REVIEWERS` at the top of `scripts/review/cross-review.py`;
-change a model there, and the command, metadata and usage accounting follow.
+`REVIEWERS` at the top of `scripts/review/cross-review.py` sets each reviewer's
+model and reasoning effort, regardless of the interactive IDE selection. Change
+them there; the command, metadata and usage accounting follow. Use the full name
+of a Claude model: an alias such as `opus` means the newest version that the
+installed Claude Code knows, which can be older than the provider's. Claude Code
+prints an `unrecognized_model` warning for a newer model and still uses it. Its
+private JSON output records the models actually used.
 
 The runner uses existing account login. It intentionally does not forward
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or arbitrary application credentials.
