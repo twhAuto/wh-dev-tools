@@ -49,7 +49,8 @@ the owner it waits for the next name, and work that gets none goes to the sessio
 
 The first update covers the days before it that `FIRST_DAYS` sets. Later ones go on from there.
 Deleting `~/agent-hub/records/state.json` makes the next update a first one again: it reads that
-many days anew and deletes the records of everything older, and of work whose logs are gone.
+many days anew and drops older sessions and pull requests, and sessions whose logs are gone.
+Task runner parts are read from their own records each time, whatever their age.
 
 ## Privacy
 

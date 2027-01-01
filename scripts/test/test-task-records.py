@@ -213,8 +213,9 @@ class TaskRecordsTest(unittest.TestCase):
         session = Session(self)
         session.runs(0, 'cd .worktrees/ab-7').runs(2, "git commit -F - <<'EOF'\nAB-8: Plant a tree\nEOF", 200)
         session.runs(4, 'cd .worktrees/ab-7').runs(6, 'gh pr create --head feat/ab-7-x --title "AB-9: Dig"', 300)
+        session.runs(8, "~/.local/bin/gh pr create --title 'AB-10: Rake'", 400)
         self.update()
-        self.assertEqual((20, 200, 300), tuple(self.output(f'AB/AB-{number}') for number in (7, 8, 9)))
+        self.assertEqual((20, 200, 300, 400), tuple(self.output(f'AB/AB-{number}') for number in (7, 8, 9, 10)))
 
     def test_work_after_a_message_waits_for_the_next_name(self):
         session = Session(self)
@@ -268,9 +269,25 @@ class TaskRecordsTest(unittest.TestCase):
         path.write_text(''.join(json.dumps({'type': kind, 'timestamp': at(minute), 'payload': payload}) + '\n'
                                 for minute, (kind, payload) in enumerate(lines)))
 
+    @staticmethod
+    def item(kind, **fields):
+        return 'event_msg', {'type': 'item_completed', 'item': {'type': kind, 'status': 'completed', **fields}}
+
+    def test_codex_commands_come_as_lists(self):
+        self.codex('root', 'vscode', *[self.item('CommandExecution', command=command) for command in (
+            ['rg', '-c', 'git commit'], ['echo', 'git commit'], ['git', '-c', 'user.name=A B', 'commit'],
+            ['/bin/bash', '-lc', 'cd a && git commit -m x'])])
+        self.update()
+        self.assertEqual([5, 6], [commit['line'] for commit in self.record('garden/root')['commits']])
+
+    def test_time_counts_without_tokens(self):
+        self.codex('root', 'vscode', *[self.item('CommandExecution', command=['bash', '-lc', f'cd w/ab-{number}'])
+                                       for number in (7, 8, 9)])
+        self.update()
+        self.assertEqual([1, 1], [self.record(f'AB/AB-{number}')['active_minutes'] for number in (8, 9)])
+
     def test_codex_sessions_are_recorded_too(self):
-        def item(kind, **fields):
-            return 'event_msg', {'type': 'item_completed', 'item': {'type': kind, **fields}}
+        item = self.item
 
         def tokens(**fields):
             return 'token_usage_record', {'usage': {'input_tokens': 9, 'cached_input_tokens': 4, 'output_tokens': 2}, **fields}

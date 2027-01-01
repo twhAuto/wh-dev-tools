@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -45,8 +46,9 @@ GIT = r'git(?:\s+-[cC]\s+\S+)*\s+'
 HERE_TEXT = re.compile(r'(<<-?\s*(["\']?)(\w+)\2[^\n]*)\n.*?^\s*\3$', re.MULTILINE | re.DOTALL)
 LOOK = re.compile(rf'\b{GIT}(?:branch|diff|log|ls-files|ls-tree|rev-list|rev-parse|show|status)\b[^;&|\n]*')
 QUOTED = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*\"""")
-# Where a command starts: on a new line or after another one, perhaps behind settings for it.
-START = r'(?:^|[;&|(]|\b(?:do|then|else)\s)\s*(?:\w+=\S*\s+)*'
+# Where a command starts: on a new line or after another one, perhaps behind settings or with its folder.
+START = r'(?:^|[;&|(]|\b(?:do|then|else)\s)\s*(?:\w+=\S*\s+)*(?:\S*/)?'
+SHELLS = ('bash', 'dash', 'sh', 'zsh')
 COMMIT = re.compile(rf'{START}{GIT}commit(?![\w-])', re.MULTILINE)
 PULL = re.compile(rf'{START}gh\s+pr\s+create\b', re.MULTILINE)
 SUBJECT = re.compile(rf'\b(?:{PREFIXES})-\d+(?=: )')  # as the title of a commit or pull request starts
@@ -153,7 +155,8 @@ class Log:
         """The parts as they are so far. Work that may still name a ticket counts for the session."""
         log = deepcopy(self)
         log.settle(log.home)
-        return {work: part for work, part in log.parts.items() if part['tokens'] or part['signs'] or part['commits']}
+        return {work: part for work, part in log.parts.items() if part['tokens'] or part['signs'] or part['commits']
+                or any(last > first for first, last in part['spans'])}
 
     def spend_time(self, moment):
         part, gap = self.part(), moment - self.time
@@ -252,7 +255,8 @@ def read_codex(log, entry):
         item = payload['item']
         command = item['command'] if item['type'] == 'CommandExecution' else ''
         if isinstance(command, list):  # a script for a shell, or a program with its arguments
-            command = command[-1] if command[1:2] in (['-c'], ['-lc']) else ' '.join(command)
+            script = Path(command[0]).name in SHELLS and command[1:2] in (['-c'], ['-lc'])
+            command = command[2] if script else shlex.join(command)
         changes = item.get('changes') if item['type'] == 'FileChange' else None
         log.name(command, '\n'.join(changes if isinstance(changes, dict) else []))
         log.spend_time(seconds(entry['timestamp']))
