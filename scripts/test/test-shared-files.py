@@ -87,6 +87,20 @@ class CopyTest(unittest.TestCase):
             self.update()
         self.assertEqual('mine\n', (self.copy / 'tools/a.sh').read_text())
 
+    def test_update_does_not_write_through_a_linked_folder(self):
+        self.update()
+        self.publish({'AGENTS.md': rules('Be brief.')})
+        self.update()
+        skills = self.copy / 'submodule'
+        skills.mkdir()
+        (skills / 'a.sh').write_text('mine\n')
+        (self.copy / 'tools').rmdir()
+        (self.copy / 'tools').symlink_to('submodule')
+        with self.assertRaisesRegex(ValueError, 'tools/a.sh'):
+            self.update(self.first)
+        self.assertEqual('mine\n', (skills / 'a.sh').read_text())
+        self.assertIn('Be brief.', (self.copy / 'AGENTS.md').read_text())
+
     def test_agents_file_needs_its_markers(self):
         (self.copy / 'AGENTS.md').write_text('# Game\n')
         with self.assertRaisesRegex(ValueError, 'needs one line'):

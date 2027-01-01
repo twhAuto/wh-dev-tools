@@ -1,17 +1,6 @@
 # The files that every OrdinalFrontier repository copies from here, one path per line.
 # Of AGENTS.md, only the block between the shared-rules markers is copied.
-.agents/skills/link-ticket/SKILL.md
-.agents/skills/raise-pr/SKILL.md
-.agents/skills/track-backlog/SKILL.md
-.agents/skills/write-project-docs/SKILL.md
-.claude/skills/link-ticket
-.claude/skills/raise-pr
-.claude/skills/track-backlog
-.claude/skills/write-project-docs
 .github/pull_request_template.md
 AGENTS.md
 docs/developer/ai-development-policy.md
-docs/developer/cross-review.md
 scripts/dev/shared-files.py
-scripts/review/cross-review.py
-scripts/test/test-cross-review.py
