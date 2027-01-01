@@ -133,7 +133,7 @@ class FindProblemsTest(unittest.TestCase):
         self.three_messages()
         output = self.tool('run')
         self.assertIn('## P1: Plants are watered twice', output)
-        self.assertIn('Seen 3 times, in 1 pieces of work, on 3 days', output)
+        self.assertIn('Seen 3 times, in 1 piece of work, on 3 days. For example', output)
         self.assertIn('> Water once.', output)
         self.assertIn('please water once only', output)
         report, = self.hub.glob('runs/*/report.md')
@@ -144,7 +144,7 @@ class FindProblemsTest(unittest.TestCase):
         for number in range(3):
             self.says(1, 'please water once only', session=f'session{number}', minute=number)
         self.will_answer(self.problem(*((f'E{number}', 'please water once only') for number in (1, 2, 3))))
-        self.assertIn('in 3 pieces of work, on 1 days', self.tool('run'))
+        self.assertIn('in 3 pieces of work, on 1 day.', self.tool('run'))
 
     def test_three_times_in_one_session_on_one_day_is_not_enough(self):
         for number in range(3):
@@ -162,7 +162,7 @@ class FindProblemsTest(unittest.TestCase):
         (self.hub / 'notes.json').write_text(json.dumps(notes))
         self.says(5, 'again, please water once only')
         self.will_answer(self.problem(('E1', 'again, please water once'), known='P1'))
-        self.assertIn('Seen 3 times, in 1 pieces of work, on 3 days', self.tool('run'))
+        self.assertIn('Seen 3 times, in 1 piece of work, on 3 days', self.tool('run'))
         self.assertIn('[P1] seen: Plants are watered twice', self.prompt(2))
 
     def test_drops_examples_that_do_not_exist(self):
@@ -187,7 +187,7 @@ class FindProblemsTest(unittest.TestCase):
         self.tool('run')
         output = self.tool('run')
         self.assertEqual(1, self.prompts())
-        self.assertIn('0 messages from the owner', output)
+        self.assertIn('Messages from the owner: 0.', output)
         self.assertIn('## Waiting for your decision\n\n- P1: Plants are watered twice', output)
 
     def test_reads_only_the_projects_on_the_list(self):
@@ -278,9 +278,23 @@ class FindProblemsTest(unittest.TestCase):
         self.will_answer()
         self.tool('run')
         self.assertRegex(self.prompt(), r'code review, .*AB-12\nThe sky is green\.')
-        self.assertIn('CI failed on 1 commits of pull request twhAuto/autonomous_battlefield#5', self.prompt())
+        self.assertIn('CI failed on 1 commit of pull request twhAuto/autonomous_battlefield#5, which was opened on ', self.prompt())
         self.tool('run')
         self.assertEqual(1, self.prompts())
+
+    def test_failed_ci_alone_is_not_a_problem(self):
+        nodes = []
+        for number in (1, 2, 3):
+            self.says(0, 'start', session=f's{number}', folder=f'garden/ab-{number}-sky', minute=number)
+            nodes.append({'number': number, 'title': 'A title', 'headRefName': f'feat/ab-{number}-sky', 'state': 'OPEN',
+                          'createdAt': at(0), 'mergedAt': None, 'updatedAt': at(9), 'additions': 5, 'deletions': 2,
+                          'changedFiles': 3, 'commits': {'nodes': [
+                              {'commit': {'oid': 'c1', 'statusCheckRollup': {'state': 'FAILURE'}}}]}})
+        (self.home / 'pulls-autonomous_battlefield.json').write_text(json.dumps({'data': {'repository': {'pullRequests': {
+            'pageInfo': {'hasNextPage': False}, 'nodes': nodes}}}}))
+        self.will_answer(self.problem(*((f'E{number}', 'CI failed on 1 commit') for number in (4, 5, 6))))
+        self.assertIn('No new problem came back often enough', self.tool('run'))
+        self.assertEqual(3, len(self.notes()['problems']['P1']['examples']))
 
     def test_gives_rules_once_with_the_private_notes_but_no_change_to_them(self):
         rule = 'Water the plants in the morning.'
@@ -346,7 +360,7 @@ class FindProblemsTest(unittest.TestCase):
         (self.hub / 'notes.json').write_text(json.dumps(notes))
         self.says(5, 'please water once only')
         self.will_answer(self.problem(('E1', 'please water once'), known='P1'))
-        self.assertIn('seen 1 more times since, so the change did not help enough', self.tool('run'))
+        self.assertIn('seen 1 more time since, so the change did not help enough', self.tool('run'))
 
     def test_only_a_reported_problem_can_be_decided(self):
         self.says(0, 'please water once only')

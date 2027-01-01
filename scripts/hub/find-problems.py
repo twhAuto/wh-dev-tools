@@ -64,7 +64,8 @@ Look for what costs the owner time or patience, and what a rule could prevent:
 - A rule is missing, is not followed, or is only in the private notes of one agent in one folder.
 
 Leave out what is harmless, such as a search without a result or a test that was meant to fail, what the
-owner asked for only once, and questions that are not about the work of an agent.
+owner asked for only once, and questions that are not about the work of an agent. A failed CI run tells
+only that something failed: use it as a further example of a problem, never as a problem of its own.
 
 For each problem give:
 - known: the ID of the noted problem when it is the same one, or else an empty string. Never give a
@@ -214,8 +215,8 @@ def collect(folders, since, until, ci):
                                   'log': str(report), 'line': 1, 'text': report.read_text(encoding='utf-8')})
             if pull['ci']['failed'] > ci.get(name, 0):
                 items.append({'kind': 'ci', 'work': work, 'time': records.iso(until - 1), 'log': name, 'line': pull['ci']['failed'],
-                              'text': f'CI failed on {pull["ci"]["failed"]} commits of pull request {name}, '
-                                      f'and passed on {pull["ci"]["passed"]}.'})
+                              'text': f'CI failed on {counted(pull["ci"]["failed"], "commit", "commits")} of pull request {name}, '
+                                      f'which was opened on {day(pull["opened"])}, and passed on {pull["ci"]["passed"]}.'})
                 ci[name] = pull['ci']['failed']
     for (agent, log), lines in wanted.items():
         if Path(log).exists():  # Claude Code deletes old logs
@@ -275,22 +276,31 @@ def day(time_text):
     return datetime.fromisoformat(time_text).astimezone().date().isoformat()
 
 
-def spread(problem):
-    """In how many pieces of work it was seen, and on how many days."""
-    return len({example['work'] for example in problem['examples']}), len({day(example['time']) for example in problem['examples']})
+def spread(examples):
+    """In how many pieces of work these were, and on how many days."""
+    return len({example['work'] for example in examples}), len({day(example['time']) for example in examples})
 
 
 def keeps_coming_back(problem):
-    return max(spread(problem)) >= ENOUGH
+    """CI results are not enough, because they do not tell what went wrong."""
+    return max(spread([example for example in problem['examples'] if example['kind'] != 'ci'])) >= ENOUGH
+
+
+def counted(number, one, more):
+    return f'{number:,} {one if number == 1 else more}'
+
+
+def seen(problem):
+    works, days = spread(problem['examples'])
+    return (f'Seen {counted(len(problem["examples"]), "time", "times")}, in {counted(works, "piece", "pieces")} of work, '
+            f'on {counted(days, "day", "days")}.')
 
 
 def noted(problems):
     """What Claude is told of the earlier readings."""
     lines = []
     for name, problem in problems.items():
-        works, days = spread(problem)
-        lines.append(f'[{name}] {problem["status"]}: {problem["title"]}. {problem["what"]} '
-                     f'Seen {len(problem["examples"])} times, in {works} pieces of work, on {days} days.'
+        lines.append(f'[{name}] {problem["status"]}: {problem["title"]}. {problem["what"]} {seen(problem)}'
                      + (f' The owner said: {problem["note"]}' if problem.get('note') else ''))
     return '\n'.join(lines) or 'None yet.'
 
@@ -364,15 +374,14 @@ def forget(problems, until):
 def report(problems, about):
     """The report, and the problems in it that the owner has not seen before."""
     ready = [(name, problem) for name, problem in problems.items() if problem['status'] == 'seen' and keeps_coming_back(problem)]
-    ready.sort(key=lambda pair: (-pair[1]['harm'], -max(spread(pair[1]))))
+    ready.sort(key=lambda pair: (-pair[1]['harm'], -max(spread(pair[1]['examples']))))
     lines = ['# Problems that keep coming back', '', about, '']
     for name, problem in ready[:REPORTED]:
-        works, days = spread(problem)
         quotes = {}
         for example in problem['examples']:
             quotes.setdefault(example['work'], example)
         lines += [f'## {name}: {problem["title"]}', '', problem['what'], '',
-                  f'Seen {len(problem["examples"])} times, in {works} pieces of work, on {days} days. For example:', '',
+                  f'{seen(problem)} For example:', '',
                   *(f'- {day(example["time"])}, {work}: "{example["quote"]}"' for work, example in list(quotes.items())[:4]), '',
                   f'**Rule today:** {problem["rule"]}', '', f'**Change in {problem["file"]}:**', '',
                   *(f'> {line}'.rstrip() for line in problem['change'].splitlines()), '']
@@ -382,7 +391,8 @@ def report(problems, about):
     for name, problem in problems.items():
         if problem['status'] == 'fixed':
             again = sum(records.seconds(example['time']) > problem['decided'] for example in problem['examples'])
-            result = f'seen {again} more times since, so the change did not help enough' if again else 'not seen since'
+            result = (f'seen {counted(again, "more time", "more times")} since, so the change did not help enough' if again
+                      else 'not seen since')
             lists['Fixed earlier'].append(f'- {name}: {problem["title"]}: {result}')
         elif problem['status'] in ('reported', 'accepted'):
             title = 'Waiting for your decision' if problem['status'] == 'reported' else 'Accepted, and not done yet'
@@ -426,9 +436,9 @@ def find():
     notes['since'] = until
     forget(notes['problems'], until)
     counts = {kind: sum(item['kind'] == kind for item in items) for kind in ('message', 'failed', 'refused', 'stopped', 'review', 'ci')}
-    about = (f'Read what was new from {day(records.iso(started))} to {day(records.iso(until))}: {counts["message"]} messages from the '
-             f'owner, {counts["failed"]} failed and {counts["refused"]} refused commands, {counts["stopped"]} stops, '
-             f'{counts["review"]} reviews and {counts["ci"]} pull requests with failed CI. '
+    about = (f'Read what was new from {day(records.iso(started))} to {day(records.iso(until))}. Messages from the owner: '
+             f'{counts["message"]}. Failed commands: {counts["failed"]}. Refused commands: {counts["refused"]}. '
+             f'Stops: {counts["stopped"]}. Reviews: {counts["review"]}. Pull requests with failed CI: {counts["ci"]}. '
              f'Claude read {tokens["input"]:,} tokens and wrote {tokens["output"]:,}.'
              + (f' Examples that it gave and that were not found: {wrong}.' if wrong else ''))
     text, shown = report(notes['problems'], about)
