@@ -2,17 +2,17 @@
 
 OrdinalFrontier is a deterministic strategy battle simulator whose factions can be played
 by AI. [autonomous_battlefield](https://github.com/twhAuto/autonomous_battlefield) holds
-the game. This repository holds what the project's repositories share for working with
-coding agents (Claude Code and Codex):
+the game. This repository holds the rules that the project's repositories share for working
+with coding agents (Claude Code and Codex):
 
 | Shared | Where |
 | --- | --- |
 | Rules that every agent follows | the marked section of [`AGENTS.md`](AGENTS.md) |
-| Skills: link a ticket, raise a pull request, track the backlog, write docs | [`.agents/skills/`](.agents/skills/) |
-| Review of one agent's change by the other | [`cross-review.py`](scripts/review/cross-review.py), [guide](docs/developer/cross-review.md) |
 | What a pull request must say about AI assistance | [policy](docs/developer/ai-development-policy.md), [template](.github/pull_request_template.md) |
 
-[`shared-files.txt`](shared-files.txt) is the full list.
+[`shared-files.txt`](shared-files.txt) is the full list. The shared skills, including the
+review of one agent's change by the other, are in
+[wh-agent-skills](https://github.com/twhAuto/wh-agent-skills).
 
 ## How a repository uses them
 
@@ -44,15 +44,17 @@ To start using the files in a repository:
    `update`.
 4. In the rest of its `AGENTS.md`, name its integration branch, its checks and the doc
    that owns each topic. The skills refer to these.
-5. Add `check` to its CI.
+5. Add the skills as a submodule, as
+   [wh-agent-skills](https://github.com/twhAuto/wh-agent-skills#add-the-skills-to-a-project)
+   describes.
+6. Add `check` to its CI.
 
 ## Changing a shared file
 
 Change it here in a pull request, then run `update` in each repository. The tools need
-Python 3.12, Git and, for reviews, the GitHub, Claude and Codex command-line tools.
+Python 3.12 and Git.
 
 ```bash
-python3 scripts/test/test-cross-review.py
 python3 scripts/test/test-shared-files.py
 ```
 
