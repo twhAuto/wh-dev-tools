@@ -44,6 +44,38 @@ test('no text takes long or stops the page', () => {
   assert.ok(Date.now() - begin < 3000, `${Date.now() - begin} ms`)
 })
 
+test('the steps of Codex become items', () => {
+  const items = new Items()
+  const step = (id, type, fields) => ({ id, type, ...fields })
+  const run = (id, command, fields) => step(id, 'command_execution', { command, aggregated_output: '', exit_code: null, status: 'in_progress', ...fields })
+  for (const event of [
+    { type: 'thread.started', thread_id: 'x' },
+    { type: 'item.completed', item: step('0', 'agent_message', { text: 'I look', phase: 'commentary' }) },
+    { type: 'item.started', item: step('1', 'tool_call', { tool: 'exec' }) },
+    { type: 'item.started', item: run('2', "/bin/bash -lc 'ls a\nls b'") },
+    { type: 'item.completed', item: run('2', "/bin/bash -lc 'ls a\nls b'", { aggregated_output: 'one', exit_code: 0, status: 'completed' }) },
+    { type: 'item.completed', item: run('3', 'cat "none"', { exit_code: 1, status: 'failed' }) },
+    { type: 'item.started', item: step('4', 'tool_call', { tool: 'image_generation' }) },
+    { type: 'item.completed', item: step('5', 'file_change', { changes: [{ path: 'a.js', kind: 'add' }, { path: 'b.js', kind: 'update' }], status: 'completed' }) },
+    { type: 'item.completed', item: step('6', 'web_search', { query: 'night sky' }) },
+    { type: 'item.completed', item: step('6b', 'mcp_tool_call', { server: 'notion', tool: 'search', error: { message: 'no' } }) },
+    { type: 'item.completed', item: step('7', 'reasoning', { text: 'hm' }) },
+    { type: 'item.completed', item: step('8', 'error', { message: 'Slow network' }) },
+    { type: 'turn.failed', error: { message: 'Out of tokens' } },
+    { type: 'error', message: 'Lost' },
+  ]) {
+    items.codex(event)
+  }
+  assert.deepEqual(items.list.map(item => (item.kind === 'tool' ? [item.tool, item.about, item.state, item.result] : [item.kind, item.text, item.isError])), [
+    ['text', 'I look', undefined], ['Bash', 'ls a', 'done', 'one'], ['Bash', 'cat "none"', 'failed', undefined],
+    ['image generation', '', 'running', undefined], ['file change', 'a.js, b.js', 'done', undefined],
+    ['web search', 'night sky', 'done', undefined], ['search', '', 'failed', undefined], ['note', 'Slow network', true], ['note', 'Out of tokens', true], ['note', 'Lost', true],
+  ])
+  assert.deepEqual(items.get('2').input, { command: "/bin/bash -lc 'ls a\nls b'" })
+  items.stop()
+  assert.equal(items.get('4').state, 'stopped')
+})
+
 const write = async (name, entries) => {
   const log = path.join(folder, name)
   await fs.writeFile(log, entries.map(entry => (typeof entry === 'string' ? entry : JSON.stringify(entry))).join('\n'))

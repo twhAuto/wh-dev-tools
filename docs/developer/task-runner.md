@@ -10,7 +10,8 @@ branch. It never commits, pushes or merges.
 1. **The lead writes the plan.** The lead is the agent that the user works with. It finds the
    ticket, splits the task, and fixes every detail that the parts share, such as file names,
    sizes and folders.
-2. **The runner does the parts.** At most two workers run at once.
+2. **The runner does the parts.** At most two workers run at once. You can
+   [watch them in VS Code](assistant.md#use-it) while they work.
 3. **The runner joins them** in a worktree on the plan's branch, staged but not committed.
 4. **The lead reads the whole change, then runs the check.** The check runs the joined code with
    the user's own access, unlike the workers, so nobody should run it unread. The lead also
@@ -85,8 +86,8 @@ anything they leave running is stopped before the result is read. The limits are
 
 ## When a part fails
 
-A part fails when it runs out of time, changes a file outside its brief, creates a link, or
-does not hand back what it should. Parts that are running finish, waiting parts do not start,
+A part fails when it runs out of time, is stopped, changes a file outside its brief, creates a
+link, or does not hand back what it should. Parts that are running finish, waiting parts do not start,
 and nothing is joined. The runner does not retry.
 
 A failed run keeps its worktrees for reading. Remove each with
@@ -101,9 +102,11 @@ out of public repositories: they include the agents' full output.
 
 | File | Holds |
 | --- | --- |
-| `plan.json`, `run.json` | the plan, and the result of the run and of each check |
+| `plan.json`, `run.json` | the plan, and the result of the run and of each check; until there is one, the process that does the run |
 | `<part>/record.json` | agent, model, time, tokens, result, and the reason for a failure |
 | `<part>/brief.txt`, `report.md` | what the worker was told and what it reported |
 | `<part>/part.patch` | what it changed |
-| `<part>/stdout.log`, `stderr.log` | its full output |
+| `<part>/stopped` | nothing; it means that somebody asked to stop the worker, and `record.json` says how it ended |
+| `<part>/stdout.log` | its full output as it works, one JSON message per line |
+| `<part>/stderr.log` | its warnings and errors, as plain text |
 | `check.log`, `check-errors.log` | the output of the check |

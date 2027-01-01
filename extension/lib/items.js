@@ -1,6 +1,6 @@
 'use strict'
-// What a chat shows, made from the messages of Claude Code. The live chat and the log of an earlier
-// session hold the same kind of messages, so both go through here.
+// What a chat shows, made from the messages of an agent. The live chat, the log of an earlier session
+// and the log of a worker hold the same kind of messages, so all go through here.
 
 const { randomUUID } = require('node:crypto')
 
@@ -25,11 +25,22 @@ const describe = (tool, input = {}) => {
 /** The name of a tool as a person would say it: mcp__notion__search is "notion: search". */
 const nameOf = tool => tool.replace(/^mcp__(.+?)__(.+)$/, '$1: $2')
 
-/** The items of a chat in order. `changed` is called with each item that is new or different. */
+/** The command that Codex ran, without the shell that it starts for it. */
+const withoutShell = command => /^\S*sh -l?c (['"])([\s\S]*)\1$/.exec(command)?.[2] ?? command
+
+/** Why Claude ended without an answer, or null when it has one. */
+const whyFailed = ({ is_error: isError, subtype, result, errors = [] }) =>
+  isError || subtype !== 'success' ? result || errors.join('\n') || subtype : null
+
+/**
+ * The items of a chat in order. `changed` is called with each item that is new or different. In the line
+ * that says what a tool does, files in `folder` have short names.
+ */
 class Items {
-  constructor(changed = () => {}) {
+  constructor(changed = () => {}, folder = null) {
     this.list = []
     this.changed = changed
+    this.short = text => (folder ? text.replaceAll(`${folder}/`, '') : text)
   }
 
   get(id) {
@@ -60,7 +71,7 @@ class Items {
       }
       if (block.type === 'tool_use') {
         const { id, name, input } = block
-        this.put({ id, kind: 'tool', tool: nameOf(name), about: describe(name, input), input, state: 'running' })
+        this.put({ id, kind: 'tool', tool: nameOf(name), about: this.short(describe(name, input)), input, state: 'running' })
       }
     }
   }
@@ -74,6 +85,40 @@ class Items {
       }
     }
   }
+
+  /** An event of `codex exec`. A step comes when it starts and again, with its result, when it is done. */
+  codex({ type, item, error, message }) {
+    if (type === 'error' || type === 'turn.failed') {
+      this.add('note', { isError: true, text: error?.message ?? message ?? 'Codex ended before it was done.' })
+    }
+    if (!item) {
+      return
+    }
+    const { id, type: kind, text, tool, status, aggregated_output: output, ...input } = item
+    if (kind === 'agent_message') {
+      this.put({ id, kind: 'text', text })
+    } else if (kind === 'error') {
+      this.put({ id, kind: 'note', isError: true, text: item.message })
+    } else if (kind !== 'reasoning' && tool !== 'exec') { // "exec" only holds other steps, which come on their own
+      const { command, changes, exit_code: code, ...rest } = input
+      const hasFailed = Boolean(code || item.error || ['failed', 'declined'].includes(status))
+      this.put({
+        id, kind: 'tool', tool: command === undefined ? (tool ?? kind).replaceAll('_', ' ') : 'Bash',
+        about: this.short(changes?.map(change => change.path).join(', ')
+          ?? describe(tool, command === undefined ? rest : { command: withoutShell(command) })),
+        input: command === undefined ? { ...rest, ...(changes && { changes }) } : { command },
+        state: type !== 'item.completed' ? 'running' : hasFailed ? 'failed' : 'done',
+        ...(output && { result: cut(output) }),
+      })
+    }
+  }
+
+  /** Nothing goes on any more. What had no result yet was stopped. */
+  stop() {
+    for (const item of this.list.filter(one => one.isOpen || one.state === 'running')) {
+      this.put({ ...item, isOpen: false, ...(item.state && { state: 'stopped' }) })
+    }
+  }
 }
 
-module.exports = { Items, describe, nameOf, textOf }
+module.exports = { Items, describe, nameOf, textOf, whyFailed }

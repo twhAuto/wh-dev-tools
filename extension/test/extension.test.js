@@ -43,7 +43,7 @@ const vscode = {
   ThemeIcon: class { constructor(id) { this.id = id } },
   Position: class { constructor(line) { this.line = line } },
   Range: class { constructor(start) { this.start = start } },
-  TreeItemCollapsibleState: { None: 0, Collapsed: 1 },
+  TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
   ViewColumn: { Active: -1, Beside: -2 },
   Uri: { joinPath: (base, ...parts) => at(path.join(base.path, ...parts)), file: at, parse: at },
   commands: { registerCommand: (name, action) => ((commands[name] = action), { dispose() {} }) },
@@ -100,6 +100,7 @@ before(async () => {
   await fs.writeFile(path.join(folder, 'game/a.js'), '')
   // Claude Code's own folder, so that the real logs are never read
   process.env.CLAUDE_CONFIG_DIR = path.join(folder, 'claude')
+  process.env.HOME = folder // and the real runs neither
   await fs.mkdir(path.join(folder, 'claude/projects/game'), { recursive: true })
   await fs.mkdir(path.join(folder, 'claude/sessions'))
   log = path.join(folder, `claude/projects/game/${SESSION}.jsonl`)
@@ -127,7 +128,10 @@ beforeEach(async () => {
   }
   await extension.activate(context)
 })
-afterEach(() => context.subscriptions.forEach(one => one.dispose()))
+afterEach(async () => {
+  context.subscriptions.forEach(one => one.dispose())
+  await fs.rm(path.join(folder, 'agent-hub'), { recursive: true, force: true })
+})
 
 test('every command, view and setting has the same name in the manifest and the code', async () => {
   assert.deepEqual(Object.keys(commands).sort(), manifest.contributes.commands.map(one => one.command).sort())
@@ -364,10 +368,11 @@ test('a chat goes on without its tab, and says when it needs an answer', async (
   await commands['agentHub.newChat'](project)
   const [panel] = panels
   panel.receive({ type: 'send', text: 'write' })
+  await until(() => panel.title === 'write') // after its first message
   panel.dispose()
   press = 'Open'
   await until(() => panels.length === 2) // "Open" in the message shows it again
-  assert.deepEqual([said[0], tree.badge.value], ['write needs your answer.', 1])
+  assert.deepEqual([said[0], tree.badge.value, panels[1].title], ['write needs your answer.', 1, 'write'])
   const [, [chat, row]] = await rows()
   assert.deepEqual([chat.kind, row.label, row.description, row.iconPath.id], ['chat', 'write', 'game', 'bell-dot'])
   panels[1].receive({ type: 'ready' })
@@ -404,6 +409,212 @@ test('a tab comes back after a restart, and nothing runs before the next message
     await Promise.resolve(serializer.deserializeWebviewPanel(other, saved)).catch(() => {})
     assert.ok(isClosed)
   }
+})
+
+const RUN = '20270102-030000-ab-12'
+const inRun = (...parts) => path.join(folder, 'agent-hub/runs', RUN, ...parts)
+const keep = (file, value) => fs.writeFile(inRun(file), typeof value === 'string' ? value : JSON.stringify(value))
+/** What the task runner writes when it starts, here with this process as the runner. */
+const startRun = async () => {
+  const start = (await fs.readFile('/proc/self/stat', 'utf8')).split(') ').at(-1).split(' ')[19]
+  const part = (name, agent) => ({ name, agent, minutes: 15 })
+  await fs.mkdir(inRun('page'), { recursive: true })
+  await fs.mkdir(inRun('sky'), { recursive: true })
+  await keep('plan.json', { ticket: 'AB-12', branch: 'feat/ab-12-night-sky', parts: [part('page', 'claude'), part('sky', 'codex'), part('later', 'claude')] })
+  await keep('run.json', { result: 'running', process: { pid: process.pid, start } })
+  await keep('page/brief.txt', 'Goal: the page\n')
+  await keep('sky/brief.txt', 'Goal: the sky\n')
+  const before = new Date(Date.now() - 200_000)
+  await fs.utimes(inRun('sky/brief.txt'), before, before)
+}
+const line = value => `${JSON.stringify(value)}\n`
+const claudeSays = text => line({ type: 'assistant', message: { id: text, content: [{ type: 'text', text }] } })
+const shownIn = (panel, text) => () => panel.sent.some(({ items }) => items?.some(item => item.text === text))
+const workerRows = async () => {
+  const [, workers] = await rows()
+  const [run] = await rows(workers[0])
+  return [workers[1], run[1], ...(await rows(run[0])).map(([, row]) => row)]
+}
+
+test('a split task comes into the list by itself, with what each worker does', async () => {
+  assert.deepEqual((await rows()).map(([node]) => node.kind), ['assistant', 'project'])
+  let drawn = 0
+  view.onDidChangeTreeData(() => drawn++)
+  await fs.mkdir(inRun())
+  await until(() => view.next) // a new folder, in which nothing is written yet
+  await startRun()
+  for (const [name, plan] of [['20270102-040000-broken', {}], ['20270101-030000-ab-3', { ticket: 'AB-3', branch: 'ab-3', parts: [] }]]) {
+    await fs.mkdir(inRun('..', name))
+    await fs.writeFile(inRun('..', name, 'plan.json'), JSON.stringify(plan))
+  }
+  await until(() => view.runs.length === 2)
+  assert.deepEqual(view.runs.map(run => [run.ticket, run.isRunning]), [['AB-12', true], ['AB-3', false]])
+  await until(() => drawn > 0)
+  const [workers, run, ...parts] = await workerRows()
+  assert.deepEqual([workers.label, workers.description, workers.collapsibleState], ['Workers', '2 at work', 2])
+  assert.deepEqual([run.label, run.description, run.collapsibleState], ['AB-12: night sky', 'at work', 2])
+  assert.deepEqual(parts.map(row => [row.label, row.description, row.iconPath.id]), [
+    ['page', 'Claude, at work, 0 of 15 min', 'loading~spin'], ['sky', 'Codex, at work, 3 of 15 min', 'loading~spin'],
+    ['later', 'Claude, waits for its turn', 'clock'],
+  ])
+
+  await keep('page/record.json', { result: 'passed', seconds: 130 })
+  await keep('sky/record.json', { result: 'failed', seconds: 40, reason: 'Stopped' })
+  await fs.mkdir(inRun('later'))
+  await keep('later/record.json', { result: 'not_started', seconds: 0, reason: 'The run stopped first' })
+  await keep('run.json', { result: 'failed', reason: 'Not every part passed', checks: [] })
+  await until(() => !view.runs[0].isRunning)
+  const [after, failed, ...done] = await workerRows()
+  assert.deepEqual([after.description, after.id, failed.description, failed.id], ['', workers.id, 'failed', run.id]) // stays open
+  assert.match(failed.tooltip, /Not every part passed/)
+  assert.deepEqual(done.map(row => [row.description, row.iconPath.id, row.tooltip]), [
+    ['Claude, passed, 2 min', 'pass', 'Claude, passed, 2 min'], ['Codex, failed, under 1 min', 'error', 'Stopped'],
+    ['Claude, not started', 'circle-slash', 'The run stopped first'],
+  ])
+  view.startingUntil = 0
+  await view.follow()
+  assert.equal(view.next, null)
+  for (const [result, checks, expected] of [
+    ['joined', [], 'joined, not checked'], ['joined', [{ result: 'failed' }, { result: 'passed' }], 'check passed'],
+  ]) {
+    await keep('run.json', { result, checks })
+    await until(() => view.runs[0].state === expected) // nobody has to refresh the list after a check
+    assert.equal((await workerRows())[1].description, expected)
+  }
+  await fs.rm(inRun(), { recursive: true })
+  await until(() => view.runs.length === 1)
+  await view.follow()
+  await assert.rejects(fs.access(inRun()))
+})
+
+test('nothing looks at the workers when none is at work', async () => {
+  await startRun()
+  await until(() => view.runs[0]?.isRunning && view.next)
+  view.startingUntil = 0
+  await view.follow()
+  assert.ok(view.next) // a worker is at work
+  let drawn = 0
+  view.onDidChangeTreeData(() => drawn++)
+  await view.follow()
+  assert.equal(drawn, 0) // nothing is new
+  await keep('run.json', { result: 'running', process: { pid: process.pid, start: '1' } }) // another process has its number
+  await until(() => view.next === null)
+  assert.deepEqual((await workerRows()).map(row => row.description), [
+    '', 'stopped', 'Claude, stopped', 'Codex, stopped', 'Claude, not started',
+  ])
+  await startRun()
+  view.dispose()
+  await view.follow()
+  assert.equal(view.next, null) // VS Code is closing
+})
+
+test('the owner watches a worker while it works, and sees how it ended', async () => {
+  await startRun()
+  await keep('page/stdout.log', claudeSays('I start') + claudeSays('Grün').slice(0, 75))
+  await commands['agentHub.openWorker']({ run: RUN, part: 'page' })
+  const [panel] = panels
+  panel.receive({ type: 'ready' })
+  assert.equal(panel.title, 'page (AB-12)')
+  const { items, state, saved } = panel.last('all')
+  assert.deepEqual(items.map(({ kind, text }) => [kind, text]), [['you', 'Goal: the page'], ['text', 'I start']])
+  assert.deepEqual(state, { isWorker: true, is: 'working', about: 'Claude, at work, 0 of 15 min' })
+
+  const reads = id => line({
+    type: 'assistant', message: { id, content: [{ type: 'tool_use', id, name: 'Read', input: { file_path: inRun('trees/page/a.js') } }] },
+  })
+  const result = line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'one', content: 'x' }] } })
+  const answer = line({ type: 'result', subtype: 'success', result: 'Grün' }) // the same again
+  await keep('page/stdout.log', claudeSays('I start') + claudeSays('Grün') + reads('one') + result + reads('two') + answer)
+  await Promise.all([view.follow(), view.follow()]) // each line is read once
+  await until(shownIn(panel, 'Grün'))
+  // The line has a short name for its own file, and the details have what the worker really did.
+  await until(() => panel.sent.some(({ items }) => items?.some(item => item.about === 'a.js' && item.input.file_path === inRun('trees/page/a.js'))))
+  for (const tree of ['joined', 'page']) { // the worker's own folder comes first while it is there
+    await fs.mkdir(inRun('trees', tree), { recursive: true })
+    await fs.writeFile(inRun('trees', tree, 'a.js'), '')
+    for (const [href, number] of [['a.js', 1], [`${inRun('trees/page/a.js')}#L7`, 7], [`file://${inRun('trees/page/a.js')}:3`, 3]]) {
+      panel.receive({ type: 'link', href })
+      await until(() => opened.at(-1) === `${inRun('trees', tree, 'a.js')}:${number}`)
+    }
+  }
+  const web = `https://a.b${inRun('trees/page/a.js')}`
+  panel.receive({ type: 'link', href: web })
+  await until(() => opened.at(-1) === web) // not a file of the worker
+  await keep('page/stderr.log', 'no login\n')
+  await keep('page/record.json', { result: 'failed', seconds: 70, reason: 'Exited 1; inspect its stderr.log' })
+  await keep('run.json', { result: 'failed', checks: [] })
+  const end = 'Claude, failed, 1 min. Exited 1; inspect its stderr.log\nno login'
+  await until(shownIn(panel, end))
+  await view.follow()
+  await until(() => panel.last('state').state.is === 'idle')
+  panel.receive({ type: 'ready' })
+  assert.deepEqual(panel.last('all').items.map(item => item.state ?? item.text), ['Goal: the page', 'I start', 'Grün', 'done', 'stopped', end])
+  assert.ok(panel.last('all').items.at(-1).isError)
+
+  await commands['agentHub.openWorker']({ run: RUN, part: 'page' })
+  assert.deepEqual([panels.length, panel.shown], [1, 2])
+  panel.dispose()
+  assert.equal(view.workers.size, 0)
+  const back = new Panel('page') // after a restart
+  await serializer.deserializeWebviewPanel(back, saved)
+  back.receive({ type: 'ready' })
+  assert.equal(back.last('all').items.at(-1).text, end)
+  assert.equal(back.last('all').items.length, 6)
+  const gone = new Panel('x')
+  let isClosed = false
+  gone.onDidDispose(() => (isClosed = true))
+  await serializer.deserializeWebviewPanel(gone, { worker: { run: 'none', part: 'page' } })
+  assert.ok(isClosed)
+  assert.equal(started.length, 0)
+})
+
+test('a log that holds only how Claude ended shows that', async () => {
+  await startRun()
+  await keep('page/stdout.log', line({ type: 'result', subtype: 'success', result: 'All done' }))
+  await commands['agentHub.openWorker']({ run: RUN, part: 'page' })
+  await until(shownIn(panels[0], 'All done'))
+  panels[0].dispose()
+  await keep('page/stdout.log', line({ type: 'result', subtype: 'success', is_error: true, result: 'Not logged in' }))
+  await commands['agentHub.openWorker']({ run: RUN, part: 'page' })
+  await until(shownIn(panels[1], 'Not logged in'))
+  assert.ok(panels[1].sent.flatMap(({ items }) => items ?? []).find(item => item.text === 'Not logged in').isError)
+})
+
+test('the owner can stop a worker, but not write to it', async () => {
+  const bin = path.join(folder, 'bin')
+  await fs.mkdir(bin)
+  const systemctl = code => fs.writeFile(path.join(bin, 'systemctl'), `#!/bin/sh\necho "$@" >> "$HOME/stopped"\necho no bus >&2\nexit ${code}\n`, { mode: 0o755 })
+  await systemctl(1)
+  const { PATH } = process.env
+  process.env.PATH = `${bin}:${PATH}`
+  await startRun()
+  await keep('sky/stdout.log', line({ type: 'item.completed', item: { id: 'item_0', type: 'agent_message', text: 'I draw' } }))
+  await commands['agentHub.openWorker']({ run: RUN, part: 'sky' })
+  const [panel] = panels
+  await until(shownIn(panel, 'I draw'))
+  const count = () => fs.readFile(path.join(folder, 'stopped'), 'utf8').then(text => text.trim().split('\n'), () => [])
+  panel.receive({ type: 'send', text: 'hello' })
+  panel.receive({ type: 'stop' })
+  await until(() => said.length > 0)
+  assert.match(said[0], /no bus/)
+  await assert.rejects(fs.access(inRun('sky/stopped'))) // the worker goes on
+  await commands['agentHub.openWorker']({ run: RUN, part: 'page' })
+  panels[1].receive({ type: 'stop' })
+  await until(() => said.length > 1)
+  await keep('page/record.json', { result: 'passed', seconds: 70 })
+  await until(shownIn(panels[1], 'Claude, passed, 1 min.'))
+  assert.ok(!shownIn(panels[1], 'It was done before it could be stopped.')())
+  await systemctl(5) // it has ended already
+  panel.receive({ type: 'stop' })
+  for (let tries = 0; (await count()).length < 3 && tries < 100; tries++) {
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  assert.equal(await fs.readFile(inRun('sky/stopped'), 'utf8'), '') // for the task runner
+  process.env.PATH = PATH
+  await keep('sky/record.json', { result: 'passed', seconds: 40 })
+  await until(shownIn(panel, 'It was done before it could be stopped.'))
+  assert.deepEqual(await count(), ['sky', 'page', 'sky'].map(part => `--user stop agent-hub-${RUN}-${part}.scope`))
+  assert.deepEqual([said.length, started.length], [2, 0])
 })
 
 test('a link opens a web page or a file, and nothing else', async () => {

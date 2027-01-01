@@ -48,10 +48,13 @@ def write(path, text='x'):
     pathlib.Path(path).parent.mkdir(parents=True, exist_ok=True)
     pathlib.Path(path).write_text(text)
 begin = time.time()
+if agent == 'claude':
+    print(json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'I start.'}]}}), flush=True)
 exec((home / f'do-{name}.py').read_text())
 (home / f'time-{name}').write_text(json.dumps([begin, time.time()]))
 if agent == 'claude':
-    print(json.dumps({'subtype': 'success', 'result': 'Done', 'usage': {'input_tokens': 5, 'output_tokens': 7}}))
+    print(json.dumps({'type': 'result', 'subtype': 'success', 'result': 'All\u2028done',
+                      'usage': {'input_tokens': 5, 'output_tokens': 7}}, ensure_ascii=False))
 else:
     pathlib.Path(args[args.index('--output-last-message') + 1]).write_text('Done')
     print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 3, 'output_tokens': 4}}))
@@ -158,6 +161,7 @@ class RunTasksTest(unittest.TestCase):
                           picture['picture_size']))
         self.assertEqual(('claude', 'passed', 7, ['page.css']),
                          (page['agent'], page['result'], page['usage']['output_tokens'], page['changed']))
+        self.assertEqual('All\u2028done', (self.run_folder() / 'page/report.md').read_text())
         self.assertEqual(('joined', []), (self.summary()['result'], self.summary()['checks']))
         self.assertEqual(json.loads((self.home / 'plan.json').read_text()),
                          json.loads((self.run_folder() / 'plan.json').read_text()))
@@ -165,10 +169,34 @@ class RunTasksTest(unittest.TestCase):
         scopes = [f'agent-hub-{self.run_folder().name}-{name}.scope' for name in ('page', 'picture')]
         self.assertEqual(scopes, sorted((self.home / 'stopped').read_text().split()))
 
+    def test_others_can_see_what_is_going_on(self):
+        look = '''write('page.css', 'picture')
+run = pathlib.Path('../..')
+(home / 'run.json').write_text((run / 'run.json').read_text())
+(home / 'log').write_text((run / 'page/stdout.log').read_text())
+pid = json.loads((home / 'run.json').read_text())['process']['pid']
+(home / 'started').write_text(pathlib.Path(f'/proc/{pid}/stat').read_text())'''
+        self.start(self.code(does=look))
+        during = json.loads((self.home / 'run.json').read_text())
+        self.assertEqual('running', during['result'])
+        self.assertEqual(during['process']['start'], (self.home / 'started').read_text().rsplit(') ', 1)[1].split()[19])
+        self.assertIn('I start.', (self.home / 'log').read_text())  # while the worker is still at work
+        self.assertNotIn('process', self.summary())
+
+    def test_stopped_worker_is_recorded_as_stopped(self):
+        half = "write('page.css', 'picture'); write('../../page/stopped'); "
+        for end, used in {'sys.exit(1)': None, "print('{\"type\"', flush=True); os._exit(143)": None, 'pass': 7}.items():
+            with self.subTest(end):
+                self.setUp()
+                self.start(self.code(does=half + end), fails='page: failed after .*Stopped')
+                usage = self.record('page')['usage']
+                self.assertEqual(('Stopped', used), (self.record('page')['reason'], usage and usage['output_tokens']))
+
     def test_workers_cannot_start_other_agents(self):
         self.start(self.picture(), self.code())
         claude, codex = (json.loads((self.home / f'args-{name}').read_text()) for name in ('page', 'picture'))
         self.assertEqual('Read,Glob,Grep,Edit,Write', claude[claude.index('--tools') + 1])
+        self.assertEqual('stream-json', claude[claude.index('--output-format') + 1])  # so that the user can watch
         self.assertIn(['--disable', 'multi_agent'], [codex[i:i + 2] for i in range(len(codex))])
         self.assertIn('permissions.worker.network.enabled=false', codex)
         self.assertIn('generated_images', ' '.join(codex))
@@ -268,8 +296,9 @@ class RunTasksTest(unittest.TestCase):
         self.assertFalse((self.home / 'agent-hub/runs').exists())
 
     def test_stopping_a_run_stops_its_workers(self):
-        self.stop(self.command(self.code(does='time.sleep(30)')), self.home / 'args-page')
-        self.assertEqual('Stopped', self.summary()['reason'])
+        ends = 'import signal; signal.signal(signal.SIGTERM, lambda *_: os._exit(1)); write(home / "ready"); time.sleep(30)'
+        self.stop(self.command(self.code(does=ends)), self.home / 'ready')
+        self.assertEqual(('Stopped', 'Stopped'), (self.summary()['reason'], self.record('page')['reason']))
 
     def test_stopping_a_run_during_checkout_starts_no_worker(self):
         hook = self.repo / '.git/hooks/post-checkout'
