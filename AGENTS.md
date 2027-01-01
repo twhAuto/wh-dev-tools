@@ -1,7 +1,7 @@
 # wh-dev-tools: agent guidance
 
 This repository holds the agent rules that every OrdinalFrontier repository uses.
-[`README.md`](README.md) explains how the others get them.
+[`README.md`](README.md) explains how the others get them. It also holds the tools of Agent Hub.
 
 - `main` is the integration branch. Create every work branch from a freshly fetched
   `origin/main` and open its pull request with `--base main`.
@@ -11,9 +11,10 @@ This repository holds the agent rules that every OrdinalFrontier repository uses
 - This repository is public. Keep credentials, private addresses and personal data out.
 - Before opening a pull request, [run the tests](README.md#running-the-tests).
 
-`README.md` owns what is shared and how to copy it, `docs/developer/task-runner.md` how one
-task is split between agents, `docs/developer/task-records.md` what is recorded of the agents'
-work, `docs/developer/find-problems.md` how problems in it become proposals, and
+`README.md` owns what is shared and how to copy it, `docs/developer/assistant.md` the agent that
+the owner talks to, `docs/developer/task-runner.md` how one task is split between agents,
+`docs/developer/task-records.md` what is recorded of the agents' work,
+`docs/developer/find-problems.md` how problems in it become proposals, and
 `docs/developer/ai-development-policy.md` the rules for AI assistance.
 
 <!-- shared-rules:begin -->

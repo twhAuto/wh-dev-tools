@@ -1,0 +1,6 @@
+{
+  "name": "agent-hub",
+  "version": "0.1.0",
+  "description": "An assistant that leads work across your projects: /hub opens a panel to pick a project or session in.",
+  "types": "./types/index.d.ts"
+}

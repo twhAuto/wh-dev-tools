@@ -1,0 +1,11 @@
+{
+  "name": "wh-dev-tools",
+  "owner": { "name": "twhAuto" },
+  "plugins": [
+    {
+      "name": "agent-hub",
+      "source": "./mods/agent-hub",
+      "description": "An assistant that leads work across your projects."
+    }
+  ]
+}

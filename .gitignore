@@ -1,3 +1,7 @@
 __pycache__/
 *.pyc
 .env
+
+# Written by Claude Code beside a mod that it loads
+mods/*/.claude-plugin/types/
+mods/*/tsconfig.json

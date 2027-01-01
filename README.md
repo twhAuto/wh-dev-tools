@@ -16,6 +16,8 @@ review of one agent's change by the other, are in
 
 It also holds the tools of Agent Hub:
 
+- the [assistant](docs/developer/assistant.md) is the agent to talk to: pick a project or session
+  beside the chat, and it does the work or splits it between agents
 - the [task runner](docs/developer/task-runner.md) gives the parts of one task to different
   agents and joins what they hand back
 - the [task records](docs/developer/task-records.md) show what each piece of work took
@@ -64,8 +66,9 @@ Change it here in a pull request, then run `update` in each repository.
 ## Running the tests
 
 The tools need Python 3.12 and Git. The tests of the task runner and the problem finder also need
-the shared skills, which the first command fetches, and the runner's need Pillow. The tests use stand-ins for the agents and made-up logs,
-so they cost nothing.
+the shared skills, which the first command fetches, and the runner's need Pillow. The last
+command needs Claude Code. The tests use stand-ins for the agents and made-up logs, so they cost
+nothing.
 
 ```bash
 git submodule update --init .agents/shared-skills
@@ -73,6 +76,8 @@ python3 scripts/test/test-shared-files.py
 python3 scripts/test/test-run-tasks.py
 python3 scripts/test/test-task-records.py
 python3 scripts/test/test-find-problems.py
+python3 scripts/test/test-list-sessions.py
+claude plugin test mods/agent-hub
 ```
 
 ## Licence
