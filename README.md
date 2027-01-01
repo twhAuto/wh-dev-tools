@@ -14,10 +14,14 @@ with coding agents (Claude Code and Codex):
 review of one agent's change by the other, are in
 [wh-agent-skills](https://github.com/twhAuto/wh-agent-skills).
 
-It also holds the [task runner](docs/developer/task-runner.md), which gives the parts of one
-task to different agents and joins what they hand back, and the
-[task records](docs/developer/task-records.md), which show what each piece of work took, also on
-a [page](docs/developer/hub-page.md) in the browser.
+It also holds the tools of Agent Hub:
+
+- the [task runner](docs/developer/task-runner.md) gives the parts of one task to different
+  agents and joins what they hand back
+- the [task records](docs/developer/task-records.md) show what each piece of work took, also on a
+  [page](docs/developer/hub-page.md) in the browser
+- the [problem finder](docs/developer/find-problems.md) looks in them for problems that keep
+  coming back, and proposes a change to a rule or skill for each
 
 ## How a repository uses them
 
@@ -60,8 +64,8 @@ Change it here in a pull request, then run `update` in each repository.
 
 ## Running the tests
 
-The tools need Python 3.12 and Git. The task runner's tests also need Pillow and the shared
-skills, which the first command fetches. The tests use stand-ins for the agents and made-up logs,
+The tools need Python 3.12 and Git. The tests of the task runner and the problem finder also need
+the shared skills, which the first command fetches, and the runner's need Pillow. The tests use stand-ins for the agents and made-up logs,
 so they cost nothing.
 
 ```bash
@@ -69,6 +73,7 @@ git submodule update --init .agents/shared-skills
 python3 scripts/test/test-shared-files.py
 python3 scripts/test/test-run-tasks.py
 python3 scripts/test/test-task-records.py
+python3 scripts/test/test-find-problems.py
 python3 scripts/test/test-hub-page.py
 ```
 

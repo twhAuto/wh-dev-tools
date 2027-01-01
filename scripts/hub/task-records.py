@@ -238,6 +238,14 @@ def read_claude(log, entry):
             log.owner_message()
 
 
+def codex_command(item):
+    command = item['command'] if item['type'] == 'CommandExecution' else ''
+    if isinstance(command, list):  # a script for a shell, or a program with its arguments
+        script = Path(command[0]).name in SHELLS and command[1:2] in (['-c'], ['-lc'])
+        command = command[2] if script else shlex.join(command)
+    return command
+
+
 def read_codex(log, entry):
     kind, payload = entry.get('type'), entry.get('payload') or {}
     if kind == 'turn_context':
@@ -253,10 +261,7 @@ def read_codex(log, entry):
             log.sign('stopped')
     elif payload.get('type') == 'item_completed':
         item = payload['item']
-        command = item['command'] if item['type'] == 'CommandExecution' else ''
-        if isinstance(command, list):  # a script for a shell, or a program with its arguments
-            script = Path(command[0]).name in SHELLS and command[1:2] in (['-c'], ['-lc'])
-            command = command[2] if script else shlex.join(command)
+        command = codex_command(item)
         changes = item.get('changes') if item['type'] == 'FileChange' else None
         log.name(command, '\n'.join(changes if isinstance(changes, dict) else []))
         log.spend_time(seconds(entry['timestamp']))
@@ -433,7 +438,8 @@ def build(state):
                 place = f'{name}/{log.session}'
                 found = record(place, project=name, session=log.session)
             found['agents'] = sorted({*found['agents'], log.agent})
-            found['sessions'].append({'agent': log.agent, 'session': log.session, 'helper': log.helper, 'log': path,
+            found['sessions'].append({'agent': log.agent, 'session': log.session, 'helper': log.helper,
+                                      'folder': main.get(log.session, log.folder), 'log': path,
                                       'last': iso(max(last for _, last in part['spans'])) if part['spans'] else None})
             add_tokens(found['tokens'], part['tokens'])
             found['commits'] += [{'time': iso(commit['time']), 'log': path, 'line': commit['line'],
@@ -470,15 +476,17 @@ def write(path, value):
 
 
 def update():
+    """Return whether the records are complete, which they are not without GitHub."""
     started, place = time.monotonic(), RECORDS / 'state.json'
     state = (json.loads(place.read_text(encoding='utf-8')) if place.exists() else
              {'since': time.time() - FIRST_DAYS * DAY, 'logs': {}, 'pulls': {}, 'pulls_read': {}})
     state['logs'] = {name: Log.saved(fields) for name, fields in state['logs'].items()}
-    size = read_logs(state['logs'], state['since'], skip_list())
+    size, complete = read_logs(state['logs'], state['since'], skip_list()), True
     try:
         read_pulls(state['pulls'], state['pulls_read'], state['since'])
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f'GitHub could not be read, so pull requests may be out of date. {error}', file=sys.stderr)
+        complete = False
     records = build(state)
     for name, value in records.items():
         write(RECORDS / f'{name}.json', value)
@@ -496,15 +504,20 @@ def update():
         print(f'Pull requests that name no ticket, or several, and are in no record: {loose}.')
     if unreadable:
         print(f'Log lines that had an unknown form and were not counted: {unreadable}.', file=sys.stderr)
+    return complete
 
 
-def limited_update():
-    """Run the update in a systemd scope, so that it cannot slow the computer down."""
+def limited(script, *arguments, options=()):
+    """Start this command again in a systemd scope, so that it cannot slow the computer down."""
     if os.environ.get('AGENT_HUB_LIMITED') != 'yes':
         environment = {'XDG_RUNTIME_DIR': f'/run/user/{os.getuid()}', **os.environ, 'AGENT_HUB_LIMITED': 'yes'}
         os.execvpe('systemd-run', ['systemd-run', '--user', '--scope', '--quiet', '--nice=10',
-                                   *[f'--property={limit}' for limit in LIMITS], '--',
-                                   sys.executable, str(Path(__file__).resolve()), 'update'], environment)
+                                   *[f'--property={limit}' for limit in LIMITS], *options, '--',
+                                   sys.executable, str(Path(script).resolve()), *arguments], environment)
+
+
+def limited_update():
+    limited(__file__, 'update')
     HUB.mkdir(mode=0o700, exist_ok=True)
     RECORDS.mkdir(mode=0o700, exist_ok=True)
     with (RECORDS / 'lock').open('w') as lock:
@@ -512,7 +525,7 @@ def limited_update():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise ValueError('Another update is running') from None
-        update()
+        return update()
 
 
 def saved_records():

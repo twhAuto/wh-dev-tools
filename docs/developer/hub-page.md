@@ -20,8 +20,9 @@ It needs what the task records need. In WSL it opens the browser of Windows.
 - **Time and tokens** are those of all sessions on a piece of work, and have the limits that the
   [task records](task-records.md#one-record-per-piece-of-work) describe. What cross-reviews and the
   task runner used is only in the records.
-- **Problems** come from `~/agent-hub/problems/notes.json`, which the problem finder writes. Without
-  that file the page says that none were reported. Declined problems are not shown.
+- **Problems** come from `~/agent-hub/problems/notes.json`, which the [problem finder](find-problems.md)
+  writes. Without that file the page says that none were reported. Declined problems are not
+  shown.
 
 The page is `~/agent-hub/index.html`, which only the user can read. It is one file without a
 server, and the browser may not load or send anything for it. It quotes messages and names

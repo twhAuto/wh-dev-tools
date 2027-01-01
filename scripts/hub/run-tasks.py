@@ -158,14 +158,18 @@ def stop_scopes(pattern):
         raise RuntimeError(f'Could not stop {pattern}: {result.stderr.strip()}')
 
 
+def claude_command(executable, model, effort, tools):
+    """Claude with these tools only, and with nothing from the user's own setup."""
+    return [executable, '-p', '--model', model, '--effort', effort, '--restricted', '--tools', tools,
+            '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '',
+            '--settings', '{"disableAllHooks":true}', '--disable-slash-commands',
+            '--no-session-persistence', '--output-format', 'json']
+
+
 def worker_command(agent, executable, model, tree, report, picture):
     """Claude gets file tools in its worktree and no shell. Codex gets a shell that sees only its worktree."""
     if agent == 'claude':
-        return [executable, '-p', '--model', model, '--effort', EFFORT, '--restricted',
-                '--tools', 'Read,Glob,Grep,Edit,Write', '--permission-mode', 'acceptEdits',
-                '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '',
-                '--settings', '{"disableAllHooks":true}', '--disable-slash-commands',
-                '--no-session-persistence', '--output-format', 'json']
+        return [*claude_command(executable, model, EFFORT, 'Read,Glob,Grep,Edit,Write'), '--permission-mode', 'acceptEdits']
     installed = Path(executable).resolve()
     runtime = installed.parent.parent if installed.suffix == '.js' else installed.parent
     readable = {':minimal': 'read', ':workspace_roots': 'write', str(runtime): 'read'}
