@@ -166,7 +166,8 @@
   const model = make('select', { title: 'Model', onchange: () => post('model', { value: model.value || null }) })
   const sendButton = button('Send', () => send(), 'primary')
   const stopButton = button('Stop', () => post('stop'))
-  document.body.append(log, make('footer', {}, box, make('div', { className: 'buttons' }, sendButton, stopButton, status, make('span', { className: 'space' }), mode, model)))
+  const hint = make('p', { className: 'hint', hidden: true }, 'You can watch this worker and stop it. To change something, write to the chat that started the task.')
+  document.body.append(log, make('footer', {}, box, hint, make('div', { className: 'buttons' }, sendButton, stopButton, status, make('span', { className: 'space' }), mode, model)))
 
   const saved = vscode.getState()
   box.value = saved?.draft ?? ''
@@ -208,9 +209,15 @@
   }
 
   const showState = state => {
-    status.textContent = STATES[state.is]
+    status.textContent = state.about ?? STATES[state.is]
     status.className = `status ${state.is}`
     stopButton.hidden = state.is === 'idle'
+    hint.hidden = !state.isWorker
+    box.hidden = sendButton.hidden = mode.hidden = model.hidden = state.isWorker ?? false
+    if (state.isWorker) {
+      empty.textContent = 'This worker has not started.'
+      return
+    }
     mode.value = state.mode
     empty.textContent = `A chat in ${state.folder}`
     const names = state.models.some(({ value }) => value === 'default') ? state.models : [{ value: '', name: 'Default model' }, ...state.models]

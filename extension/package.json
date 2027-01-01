@@ -28,6 +28,7 @@
       { "command": "agentHub.refresh", "title": "Refresh", "category": "Agent Hub", "icon": "$(refresh)" },
       { "command": "agentHub.newChat", "title": "New Chat in This Project", "category": "Agent Hub", "icon": "$(add)" },
       { "command": "agentHub.openSession", "title": "Open Session", "category": "Agent Hub" },
+      { "command": "agentHub.openWorker", "title": "Watch Worker", "category": "Agent Hub" },
       { "command": "agentHub.show", "title": "Show Chat", "category": "Agent Hub" }
     ],
     "menus": {
@@ -39,6 +40,7 @@
       "commandPalette": [
         { "command": "agentHub.newChat", "when": "false" },
         { "command": "agentHub.openSession", "when": "false" },
+        { "command": "agentHub.openWorker", "when": "false" },
         { "command": "agentHub.show", "when": "false" }
       ]
     },

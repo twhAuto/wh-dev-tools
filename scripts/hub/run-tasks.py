@@ -158,18 +158,20 @@ def stop_scopes(pattern):
         raise RuntimeError(f'Could not stop {pattern}: {result.stderr.strip()}')
 
 
-def claude_command(executable, model, effort, tools):
+def claude_command(executable, model, effort, tools, output=('json',)):
     """Claude with these tools only, and with nothing from the user's own setup."""
     return [executable, '-p', '--model', model, '--effort', effort, '--restricted', '--tools', tools,
             '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '',
             '--settings', '{"disableAllHooks":true}', '--disable-slash-commands',
-            '--no-session-persistence', '--output-format', 'json']
+            '--no-session-persistence', '--output-format', *output]
 
 
 def worker_command(agent, executable, model, tree, report, picture):
     """Claude gets file tools in its worktree and no shell. Codex gets a shell that sees only its worktree."""
     if agent == 'claude':
-        return [*claude_command(executable, model, EFFORT, 'Read,Glob,Grep,Edit,Write'), '--permission-mode', 'acceptEdits']
+        # One message per line as it works, so that the user can watch. This format needs --verbose.
+        return [*claude_command(executable, model, EFFORT, 'Read,Glob,Grep,Edit,Write', ('stream-json', '--verbose')),
+                '--permission-mode', 'acceptEdits']
     installed = Path(executable).resolve()
     runtime = installed.parent.parent if installed.suffix == '.js' else installed.parent
     readable = {':minimal': 'read', ':workspace_roots': 'write', str(runtime): 'read'}
@@ -231,10 +233,30 @@ def changed_files(tree, commit, part):
     return paths
 
 
+def claude_result(folder):
+    """The line of Claude's log that holds its answer and token use, or None when it did not get that far."""
+    for line in reversed((folder / 'stdout.log').read_text(encoding='utf-8', errors='replace').split('\n')):
+        try:
+            if json.loads(line)['type'] == 'result':
+                return line
+        except (ValueError, TypeError, KeyError):
+            pass  # not a message, or cut off when the worker was stopped
+    return None
+
+
+def tokens(review, agent, folder):
+    if agent == 'codex':
+        return review.reviewer_usage(agent, folder)
+    result = claude_result(folder)
+    return review.claude_usage(result) if result else None
+
+
 def explain(error, minutes):
     text = str(error)
     if 'timed out' in text:
         return f'Out of time after {minutes} minutes'
+    if re.search(r'exited (-15|143)\b', text):  # both mean that it was asked to end
+        return 'Stopped'
     return text.replace('Reviewer exited', 'Exited').replace('private stderr.log', 'its stderr.log')
 
 
@@ -263,7 +285,7 @@ def run_part(review, repo, commit, plan, part, run, stop):
         run_limited(review, argv, text, tree, WORKER_LIMITS, part['minutes'], f'agent-hub-{run.name}-{part["name"]}',
                     (folder / 'stdout.log', folder / 'stderr.log'))
         if agent == 'claude':
-            report = review.claude_report((folder / 'stdout.log').read_text(encoding='utf-8'))
+            report = review.claude_report(claude_result(folder) or '{}')
             (folder / 'report.md').write_text(report, encoding='utf-8')
         # Git runs commands that a changed pointer could name, so look before using git here again.
         if (tree / '.git').is_symlink() or (tree / '.git').read_text(encoding='utf-8') != pointer:
@@ -280,7 +302,7 @@ def run_part(review, repo, commit, plan, part, run, stop):
     finally:
         record['seconds'] = round(time.monotonic() - started)
         if (folder / 'stdout.log').exists():
-            record['usage'] = review.reviewer_usage(agent, folder)
+            record['usage'] = tokens(review, agent, folder)
         write_json(folder / 'record.json', record)
         print(f'{part["name"]}: {record["result"]} after {record["seconds"]}s. {record.get("reason", "")}', flush=True)
     return record
@@ -333,7 +355,15 @@ def now():
 
 
 def write_json(path, value):
-    path.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
+    """Write the file in one step, because the VS Code extension may be reading it."""
+    temporary = path.with_suffix('.new')
+    temporary.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
+    temporary.replace(path)
+
+
+def this_process():
+    """This process for others to look up: its number, and its start, because numbers are used again."""
+    return {'pid': os.getpid(), 'start': Path('/proc/self/stat').read_text().rsplit(') ', 1)[1].split()[19]}
 
 
 def run_plan(review, repo, plan, source, run):
@@ -350,6 +380,7 @@ def run_plan(review, repo, plan, source, run):
     (run / 'plan.json').write_bytes(source)
     summary = {'run': run.name, 'ticket': plan['ticket'], 'base': commit, 'branch': plan['branch'],
                'result': 'failed', 'checks': []}
+    write_json(run / 'run.json', summary | {'result': 'running', 'process': this_process()})
     stop = threading.Event()
     try:
         with ThreadPoolExecutor(WORKERS) as pool:

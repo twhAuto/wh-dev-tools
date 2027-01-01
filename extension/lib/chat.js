@@ -249,9 +249,7 @@ class Chat extends EventEmitter {
     this.#current = null
     this.#choices.clear()
     this.#background.clear()
-    for (const item of this.items.list.filter(one => one.isOpen || one.state === 'running')) {
-      this.items.put({ ...item, isOpen: false, ...(item.state && { state: 'stopped' }) })
-    }
+    this.items.stop()
     if (wasWorking) {
       const words = this.#words.trim()
       this.items.add('note', { isError: true, text: `Claude Code ended before it was done (${why}).${words ? `\n${words}` : ''}` })
