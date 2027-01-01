@@ -1,0 +1,298 @@
+'use strict'
+const assert = require('node:assert/strict')
+const { spawn } = require('node:child_process')
+const fs = require('node:fs/promises')
+const Module = require('node:module')
+const os = require('node:os')
+const path = require('node:path')
+const { after, afterEach, before, beforeEach, test } = require('node:test')
+
+const manifest = require('../package.json')
+
+// Stands for VS Code: keeps what the extension registers and shows.
+class Emitter {
+  #listeners = []
+  event = listener => (this.#listeners.push(listener), { dispose() {} })
+  fire = value => this.#listeners.forEach(listener => listener(value))
+}
+class Panel {
+  active = true
+  sent = []
+  shown = 1
+  #received = new Emitter()
+  #disposed = new Emitter()
+  onDidDispose = this.#disposed.event
+  webview = {
+    cspSource: 'https://csp', asWebviewUri: uri => uri.path, onDidReceiveMessage: this.#received.event,
+    postMessage: message => void this.sent.push(structuredClone(message)),
+  }
+  constructor(title) {
+    this.title = title
+  }
+  reveal = () => void this.shown++
+  dispose = () => this.#disposed.fire()
+  receive = message => this.#received.fire(message)
+  last = type => this.sent.findLast(message => message.type === type)
+}
+const at = file => ({ path: file })
+let commands, settings, panels, said, press, tree, view, serializer, opened
+const say = (...words) => (said.push(words[0]), Promise.resolve(press))
+const vscode = {
+  EventEmitter: Emitter,
+  TreeItem: class { constructor(label, collapsibleState) { Object.assign(this, { label, collapsibleState }) } },
+  ThemeIcon: class { constructor(id) { this.id = id } },
+  Position: class { constructor(line) { this.line = line } },
+  Range: class { constructor(start) { this.start = start } },
+  TreeItemCollapsibleState: { None: 0, Collapsed: 1 },
+  ViewColumn: { Active: -1, Beside: -2 },
+  Uri: { joinPath: (base, ...parts) => at(path.join(base.path, ...parts)), file: at, parse: at },
+  commands: { registerCommand: (name, action) => ((commands[name] = action), { dispose() {} }) },
+  env: { openExternal: uri => void opened.push(uri.path) },
+  workspace: { getConfiguration: () => ({ get: name => settings[name] }) },
+  window: {
+    createTreeView: (id, { treeDataProvider }) => ((view = treeDataProvider), (tree = { id, onDidChangeVisibility: () => ({ dispose() {} }), dispose() {} })),
+    createWebviewPanel: (type, title) => (panels.push(new Panel(title)), panels.at(-1)),
+    registerWebviewPanelSerializer: (type, made) => ((serializer = made), { dispose() {} }),
+    showErrorMessage: say, showInformationMessage: say, showWarningMessage: say,
+    showTextDocument: (uri, { selection }) => void opened.push(`${uri.path}:${selection.start.line + 1}`),
+  },
+}
+const load = Module._load
+Module._load = (name, ...rest) => (name === 'vscode' ? vscode : load(name, ...rest))
+
+const chats = require('../lib/chat')
+const hub = require('../lib/hub')
+let started, limits, running
+chats.Chat = class extends chats.Chat {
+  constructor(options) {
+    const start = (program, args, more) => {
+      const from = args.indexOf('--') // after the limits
+      started.push({ limits: args.slice(0, from), args: args.slice(from + 2), folder: more.cwd })
+      return running = spawn(process.execPath, [path.join(__dirname, 'fake-claude.js'), ...args.slice(from + 2)], more)
+    }
+    super({ ...options, start })
+  }
+}
+hub.limitAll = async all => void limits.push(all)
+const extension = require('../extension')
+
+const SESSION = '11111111-2222-4333-8444-555555555555'
+let folder, context, sessions
+const until = async isTrue => {
+  for (let tries = 0; !isTrue(); tries++) {
+    assert.ok(tries < 300, `waited too long for ${isTrue}`)
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+}
+const is = (panel, state) => () => panel.last('state')?.state.is === state
+const texts = panel => panel.sent.flatMap(message => message.items ?? []).filter(item => item.kind === 'text').map(item => item.text)
+const rows = async node => (await view.getChildren(node)).map(one => [one, view.getTreeItem(one)])
+const argument = (name, from = started.at(-1)) => from.args[from.args.indexOf(name) + 1]
+
+before(async () => {
+  folder = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-hub-'))
+  await fs.mkdir(path.join(folder, 'dev-tools/scripts/hub'), { recursive: true })
+  await fs.mkdir(path.join(folder, 'game/tree'), { recursive: true })
+  await fs.writeFile(path.join(folder, 'game/a.js'), '')
+  await fs.writeFile(path.join(folder, 'log.jsonl'), JSON.stringify({ type: 'user', message: { role: 'user', content: 'Earlier' } }))
+  hub.findHome = async () => path.join(folder, 'dev-tools')
+})
+after(() => fs.rm(folder, { recursive: true }))
+
+beforeEach(async () => {
+  ;[commands, panels, said, started, limits, opened, press] = [{}, [], [], [], [], [], undefined]
+  settings = { permissionMode: 'manual', assistantFolder: '', memory: 3, cores: 2, claude: 'claude' }
+  const now = Date.now() / 1000
+  const log = path.join(folder, 'log.jsonl')
+  sessions = [
+    { id: SESSION, agent: 'claude', name: 'Fix login', folder: path.join(folder, 'game/tree'), log, last: now - 7200, in_use: false },
+    { id: SESSION.replace('1', '2'), agent: 'claude', name: 'Busy', folder: path.join(folder, 'gone'), log, last: now, in_use: true },
+    { id: 'codex-1', agent: 'codex', name: 'Paint', folder, log, last: now - 200_000, in_use: false },
+  ]
+  const list = JSON.stringify({ projects: [{ name: 'game', folder: path.join(folder, 'game'), last: now - 600, sessions }] })
+  await fs.writeFile(path.join(folder, 'dev-tools/scripts/hub/list-sessions.py'), `print(${JSON.stringify(list)})`)
+  const kept = {}
+  context = {
+    extensionUri: at('/ext'), subscriptions: [],
+    globalState: { get: name => kept[name], update: async (name, value) => void (kept[name] = value) },
+  }
+  await extension.activate(context)
+})
+afterEach(() => context.subscriptions.forEach(one => one.dispose()))
+
+test('every command, view and setting has the same name in the manifest and the code', async () => {
+  assert.deepEqual(Object.keys(commands).sort(), manifest.contributes.commands.map(one => one.command).sort())
+  assert.equal(tree.id, manifest.contributes.views.agentHub[0].id)
+  assert.deepEqual(Object.keys(settings).sort(), Object.keys(manifest.contributes.configuration.properties).map(name => name.split('.')[1]).sort())
+  for (const setting of Object.values(manifest.contributes.configuration.properties)) {
+    assert.equal(setting.scope, 'machine') // a project must not choose the program or its permissions
+  }
+})
+
+test('the list shows the assistant, and the projects with their sessions', async () => {
+  const [[, assistant], [project, row]] = await rows()
+  assert.equal(assistant.label, 'Assistant')
+  assert.deepEqual([row.label, row.description, row.collapsibleState], ['game', '10 min', 1])
+  assert.deepEqual((await rows(project)).map(([, one]) => [one.label, one.description, one.iconPath.id]), [
+    ['Fix login', 'Claude, 2 h', 'history'], ['Busy', 'Claude, in use', 'pulse'], ['Paint', 'Codex, 2 days', 'history'],
+  ])
+  assert.match((await rows(project))[0][1].tooltip, new RegExp(`claude --resume ${SESSION}$`))
+})
+
+test('when the projects cannot be read, the assistant is still there', async () => {
+  await fs.writeFile(path.join(folder, 'dev-tools/scripts/hub/list-sessions.py'), 'raise SystemExit("no logs")')
+  const list = await rows()
+  assert.deepEqual(list.map(([node]) => node.kind), ['assistant', 'problem'])
+  assert.match(list[1][1].description, /no logs/)
+})
+
+test('the assistant starts around the clone, with its rules and limits, and comes back later', async () => {
+  await Promise.all([commands['agentHub.assistant'](), commands['agentHub.assistant']()]) // two quick clicks
+  assert.equal(panels.length, 1)
+  const [panel] = panels
+  panel.receive({ type: 'ready' })
+  assert.deepEqual([panel.last('all').items, panel.last('all').state.name], [[], 'Assistant'])
+  assert.equal(started.length, 0) // nothing runs before the first message
+  panel.receive({ type: 'send', text: 'hello' })
+  await until(is(panel, 'idle'))
+  assert.equal(texts(panel).at(-1), 'Hello')
+  assert.equal(started[0].folder, folder)
+  assert.match(argument('--append-system-prompt'), /the assistant of Agent Hub/)
+  assert.ok(started[0].limits.includes('--property=MemoryMax=3G'))
+  assert.deepEqual(limits, [{ memory: 3, cores: 2 }])
+
+  panel.dispose()
+  assert.equal(view.conversations.size, 0)
+  hub.findLog = async session => (session === SESSION ? path.join(folder, 'log.jsonl') : null)
+  await commands['agentHub.assistant']()
+  panels[1].receive({ type: 'ready' })
+  assert.equal(panels[1].last('all').items[0].text, 'Earlier')
+  panels[1].receive({ type: 'send', text: 'hello' })
+  await until(is(panels[1], 'idle'))
+  assert.equal(argument('--resume'), SESSION)
+
+  await commands['agentHub.newAssistant']()
+  panels[2].receive({ type: 'ready' })
+  assert.deepEqual(panels[2].last('all').items, [])
+  assert.equal(view.conversations.size, 1)
+})
+
+test('an assistant at work is not thrown away', async () => {
+  await commands['agentHub.assistant']()
+  panels[0].receive({ type: 'send', text: 'long' })
+  await commands['agentHub.newAssistant']()
+  assert.match(said[0], /still at work/)
+  assert.equal(panels.length, 1)
+})
+
+test('a session goes on where it was', async () => {
+  const [, [project]] = await rows()
+  const [[session]] = await rows(project)
+  await commands['agentHub.openSession'](session)
+  await commands['agentHub.openSession'](session)
+  assert.deepEqual([panels.length, panels[0].shown], [1, 2])
+  panels[0].receive({ type: 'send', text: 'hello' })
+  await until(is(panels[0], 'idle'))
+  assert.deepEqual([argument('--resume'), started[0].folder], [SESSION, path.join(folder, 'game/tree')])
+  assert.ok(!started[0].args.includes('--append-system-prompt'))
+})
+
+test('a session in use opens only after a yes, in the project when its own folder is gone', async () => {
+  const [, [project]] = await rows()
+  const [, [session]] = await rows(project)
+  await commands['agentHub.openSession'](session)
+  assert.match(said[0], /used a moment ago/)
+  assert.equal(panels.length, 0)
+  press = 'Open anyway'
+  await commands['agentHub.openSession'](session)
+  panels[0].receive({ type: 'send', text: 'hello' })
+  await until(is(panels[0], 'idle'))
+  assert.equal(started[0].folder, path.join(folder, 'game'))
+})
+
+test('a Codex session goes on in a new chat that knows its log', async () => {
+  const [, [project]] = await rows()
+  const [, , [session]] = await rows(project)
+  await commands['agentHub.openSession'](session)
+  panels[0].receive({ type: 'send', text: 'hello' })
+  await until(is(panels[0], 'idle'))
+  assert.ok(!started[0].args.includes('--resume'))
+  assert.ok(argument('--append-system-prompt').includes(path.join(folder, 'log.jsonl')))
+})
+
+test('a chat goes on without its tab, and says when it needs an answer', async () => {
+  const [, [project]] = await rows()
+  await commands['agentHub.newChat'](project)
+  const [panel] = panels
+  panel.receive({ type: 'send', text: 'write' })
+  panel.dispose()
+  press = 'Open'
+  await until(() => panels.length === 2) // "Open" in the message shows it again
+  assert.deepEqual([said[0], tree.badge.value], ['write needs your answer.', 1])
+  const [, [chat, row]] = await rows()
+  assert.deepEqual([chat.kind, row.label, row.description, row.iconPath.id], ['chat', 'write', 'game', 'bell-dot'])
+  panels[1].receive({ type: 'ready' })
+  const asked = panels[1].last('all').items.find(item => item.isOpen)
+  panels[1].receive({ type: 'answer', id: asked.id, answer: { allow: true } })
+  await until(is(panels[1], 'idle'))
+  assert.equal(tree.badge, undefined)
+  panels[1].dispose()
+  assert.equal(view.conversations.size, 0)
+
+  await commands['agentHub.newChat'](project)
+  panels[2].receive({ type: 'send', text: 'hello' })
+  panels[2].dispose()
+  assert.equal(view.conversations.size, 1)
+  await until(() => view.conversations.size === 0) // it is done, and nobody looks at it
+})
+
+test('a tab comes back after a restart, and nothing runs before the next message', async () => {
+  hub.findLog = async () => path.join(folder, 'log.jsonl')
+  const panel = new Panel('game')
+  await serializer.deserializeWebviewPanel(panel, { session: SESSION, folder, name: 'Fix login', isAssistant: false })
+  panel.receive({ type: 'ready' })
+  assert.deepEqual([panel.last('all').items.length, panel.last('all').saved.session, started.length], [1, SESSION, 0])
+  for (const saved of [undefined, { folder: '/no/such/folder' }]) {
+    const other = new Panel('x')
+    let isClosed = false
+    other.onDidDispose(() => (isClosed = true))
+    await Promise.resolve(serializer.deserializeWebviewPanel(other, saved)).catch(() => {})
+    assert.ok(isClosed)
+  }
+})
+
+test('a link opens a web page or a file, and nothing else', async () => {
+  const [, [project]] = await rows()
+  await commands['agentHub.newChat'](project)
+  for (const href of ['https://a.b/c', 'a.js#L7', `file://${folder}/game/a.js`, 'a.js:3:1']) {
+    const count = opened.length
+    panels[0].receive({ type: 'link', href })
+    await until(() => opened.length > count)
+  }
+  const file = path.join(folder, 'game/a.js')
+  assert.deepEqual(opened, ['https://a.b/c', `${file}:7`, `${file}:1`, `${file}:3`])
+  for (const href of ['command:workbench.action.quit', 'vscode://x', 'none.js', '.', '%']) {
+    const count = said.length
+    panels[0].receive({ type: 'link', href })
+    await until(() => said.length > count)
+  }
+  assert.equal(opened.length, 4)
+})
+
+test('the page runs only its own two scripts', async () => {
+  await commands['agentHub.assistant']()
+  const { html, options } = panels[0].webview
+  assert.match(html, /default-src 'none'; style-src https:\/\/csp; script-src 'nonce-[0-9a-f]{32}'"/)
+  assert.equal(html.match(/<script nonce="[0-9a-f]{32}" src="\/ext\/media\/\w+\.js"><\/script>/g).length, 2)
+  assert.deepEqual(options.localResourceRoots.map(root => root.path), ['/ext/media'])
+})
+
+test('what is still at work ends with VS Code', async () => {
+  await commands['agentHub.assistant']()
+  panels[0].receive({ type: 'send', text: 'long' })
+  await until(() => panels[0].last('items')?.items.some(item => item.kind === 'tool'))
+  context.subscriptions.at(-1).dispose()
+  await until(is(panels[0], 'idle'))
+  assert.match(panels[0].last('items').items.at(-1).text, /closed/)
+  await until(() => running.signalCode === 'SIGTERM')
+})
