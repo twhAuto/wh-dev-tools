@@ -11,7 +11,8 @@ import { ours } from '../../extension/lib/chat.js'
 
 export const SLICE = 'agenthubapp.slice' // all agents together share its limits
 const LOOK = 1000 // milliseconds between two looks whether the program still runs
-const AGAIN = 20 // milliseconds until the next try when the pipe is full
+const AGAIN = 20 // milliseconds until the next try when the pipe to the program is full
+const PATIENCE = 3000 // how long an Agent Hub that ends waits for a program to take a long message
 const LAST_WORDS = 2000
 
 export type Limits = { memory: number; cores: number }
@@ -144,6 +145,13 @@ export class Program extends EventEmitter<{ line: [string]; sent: [Message]; end
   /** Write as much as the pipe takes. A long message needs several times. */
   #push() {
     clearTimeout(this.#sending)
+    if (!this.#write()) {
+      this.#sending = setTimeout(() => this.#push(), AGAIN)
+    }
+  }
+
+  /** Write until all is sent or the pipe is full, and say whether all is sent. */
+  #write() {
     try {
       while (this.#unsent.length > 0) {
         this.#unsent = this.#unsent.subarray(fs.writeSync(this.#input, this.#unsent))
@@ -152,8 +160,13 @@ export class Program extends EventEmitter<{ line: [string]; sent: [Message]; end
       if ((error as NodeJS.ErrnoException).code !== 'EAGAIN') {
         throw error
       }
-      this.#sending = setTimeout(() => this.#push(), AGAIN) // the pipe is full
     }
+    return !this.isSending
+  }
+
+  /** True while the program has not taken all that was sent. */
+  get isSending() {
+    return this.#unsent.length > 0
   }
 
   /** The end of what it wrote to its error output. */
@@ -179,10 +192,14 @@ export class Program extends EventEmitter<{ line: [string]; sent: [Message]; end
     clearInterval(this.#timer ?? undefined)
     clearTimeout(this.#sending)
     this.#watcher?.close()
-    fs.closeSync(this.#input)
-    if (this.#unsent.length > 0) {
+    const end = Date.now() + PATIENCE
+    while (startOf(this.#process.pid) === this.#process.start && !this.#write() && Date.now() < end) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, AGAIN) // nothing else may happen in between
+    }
+    if (this.isSending) {
       fs.writeFileSync(path.join(this.folder, 'unsent'), this.#unsent, { mode: 0o600 }) // for the next Agent Hub
     }
+    fs.closeSync(this.#input)
     this.#hasEnded = true
     fs.closeSync(this.#log)
   }

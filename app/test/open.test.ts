@@ -5,7 +5,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { promisify } from 'node:util'
 
-import { hideAgents, makeHome, removeHome } from './world.ts'
+import { hideAgents, makeHome, removeHome, until } from './world.ts'
 
 const OPEN = path.join(import.meta.dirname, '../server/open.ts')
 const OFFLINE = '--import=data:text/javascript,globalThis.fetch=()=>Promise.reject(Error())' // no look for new versions
@@ -15,7 +15,15 @@ beforeEach(() => {
   home = makeHome().home
   hideAgents(home)
   fs.mkdirSync(path.join(home, 'agent-hub'))
-  fs.writeFileSync(path.join(home, 'agent-hub/app.json'), '{"port": 0}')
+  const browser = path.join(home, 'browser')
+  fs.writeFileSync(
+    browser,
+    '#!/usr/bin/env bash\necho "$1" >"$HOME/window.new"; mv "$HOME/window.new" "$HOME/window"',
+    {
+      mode: 0o755,
+    },
+  )
+  fs.writeFileSync(path.join(home, 'agent-hub/app.json'), JSON.stringify({ port: 0, browser }))
 })
 afterEach(async () => {
   await hub('end')
@@ -44,7 +52,11 @@ test('after an end and a restart it works again at once', async () => {
   await assert.rejects(enter(before))
   await hub('address')
   await hub('restart')
-  assert.equal(await enter(await hub('address')), 200)
+  const window = path.join(home, 'window')
+  await until(() => fs.existsSync(window))
+  const address = fs.readFileSync(window, 'utf8').trim()
+  assert.match(address, /^--app=http/)
+  assert.equal(await enter(address.replace('--app=', '')), 200)
 })
 
 test('other words show what can be done', async () => {

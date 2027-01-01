@@ -1,13 +1,14 @@
 // What Agent Hub starts on this computer beside the agents: short programs, a terminal, VS Code.
 import { execFile, spawn } from 'node:child_process'
 import fs from 'node:fs'
+import type { Socket } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
 import { promisify } from 'node:util'
 
 import { environment } from '../../extension/lib/chat.js'
-import { root } from './settings.ts'
+import { readSettings, root } from './settings.ts'
 
 const run = promisify(execFile)
 
@@ -74,15 +75,21 @@ export const talk = <T>(command: string[], first: object, answer: (line: string,
   })
 
 /**
- * The number of the user whose program made a connection to a port of this computer, or null when Linux does
- * not know: a browser on Windows is not in its list, or is there as root.
+ * The number of the user whose program made this connection, or null when Linux does not list it. A browser
+ * on Windows is not in the list, or is there as root.
  */
-export const userOf = (from: number, to: number) => {
-  const end = (port: number) => `:${port.toString(16).toUpperCase().padStart(4, '0')}`
+export const userOf = ({ remoteAddress = '', remotePort = 0, localAddress = '', localPort = 0 }: Socket) => {
+  const hex = (number: number, length: number) => number.toString(16).toUpperCase().padStart(length, '0')
+  // The list has the bytes of an address backwards, and in the list of IPv6 something before them.
+  const place = (address: string, port: number) => {
+    const bytes = address.split('.').map(byte => hex(Number(byte), 2))
+    return `${bytes.reverse().join('')}:${hex(port, 4)}`
+  }
+  const [from, to] = [place(remoteAddress, remotePort), place(localAddress, localPort)]
   for (const list of ['/proc/net/tcp', '/proc/net/tcp6'].filter(one => fs.existsSync(one))) {
     for (const line of fs.readFileSync(list, 'utf8').split('\n').slice(1)) {
       const [, local, remote, , , , , user] = line.trim().split(/\s+/)
-      if (local?.endsWith(end(from)) && remote.endsWith(end(to))) {
+      if (local?.endsWith(from) && remote.endsWith(to)) {
         return Number(user)
       }
     }
@@ -140,7 +147,8 @@ export const openFile = (href: string, folders: string[]) => {
 export const openWindow = (address: string) => {
   const edge = '/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
   const names = ['microsoft-edge', 'google-chrome', 'chromium']
-  const browser = fs.existsSync(edge) ? edge : names.map(name => which(name)).find(Boolean)
+  const found = fs.existsSync(edge) ? edge : names.map(name => which(name)).find(Boolean)
+  const browser = readSettings().browser || found
   if (browser) {
     start(browser, [`--app=${address}`])
   }

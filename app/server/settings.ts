@@ -19,6 +19,8 @@ const DEFAULTS = {
   assistantFolder: '',
   /** The Claude Code program. Empty: the newest one on this computer. */
   claude: '',
+  /** The browser that shows the window; it has to know --app. Empty: Edge, or Chrome. */
+  browser: '',
   /** Folders whose Claude Code settings the owner trusts. */
   trusted: [] as string[],
   /** The session that is the assistant's. */

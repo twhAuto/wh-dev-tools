@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import http from 'node:http'
+import type { Socket } from 'node:net'
 import path from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 
+import { userOf } from '../server/computer.ts'
 import { Hub } from '../server/hub.ts'
 import { Web } from '../server/web.ts'
 import type { Event } from '../shared/types.ts'
@@ -126,6 +128,11 @@ test('another user of this computer is refused, even with the address', async t 
   assert.equal((await post('enter', { code }, {})).status, 403)
   other.mock.restore()
   assert.equal((await post('enter', { code }, {})).status, 200)
+  delete process.env.WSL_DISTRO_NAME // where an unknown one can be a browser on Windows
+  const ends = { remoteAddress: '127.0.0.9', remotePort: 1, localAddress: '127.0.0.1', localPort: 2 }
+  assert.equal(userOf(ends as Socket), null)
+  t.mock.method(fs, 'readFileSync', () => 'nothing is listed')
+  assert.equal((await post('enter', { code: web.invite().split('#')[1] }, {})).status, 403)
 })
 
 test('another web page is refused, also when it has the key', async () => {

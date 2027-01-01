@@ -72,19 +72,31 @@ test('a program that is silent for a while has not ended', async () => {
 })
 
 test('a long message arrives whole, also when Agent Hub ends while the program is not reading yet', async () => {
-  const first = start(`setTimeout(() => { ${ECHO} }, 300)`)
-  listen(first)
   const long = { say: 'x'.repeat(1024 * 1024) }
-  first.send(long)
-  first.send({ say: 'short' })
-  first.leave()
-  const after = listen(find())
-  await until(() => after.length === 4)
-  assert.deepEqual(
-    after.filter(line => line.startsWith('{')),
-    [JSON.stringify(long), '{"say":"short"}'],
-  )
-  assert.ok(!fs.existsSync(path.join(folder, 'unsent')))
+  const whole = [JSON.stringify(long), '{"say":"short"}', '']
+  const begin = (delay: number) => {
+    const program = start(`setTimeout(() => { ${ECHO} }, ${delay})`)
+    listen(program)
+    program.send(long)
+    program.send({ say: 'short' })
+    program.leave()
+  }
+  const unsent = path.join(folder, 'unsent')
+  const log = () => fs.readFileSync(path.join(folder, 'log'), 'utf8').split('\n')
+  begin(300)
+  assert.ok(!fs.existsSync(unsent)) // Agent Hub waited for it
+  await until(() => log().length === 3)
+  assert.deepEqual(log(), whole)
+  find().stop()
+
+  begin(3500)
+  assert.ok(fs.existsSync(unsent)) // Agent Hub could not wait that long, and the next one sends the rest
+  const second = find()
+  listen(second)
+  assert.ok(second.isSending)
+  await until(() => log().length === 3)
+  assert.deepEqual(log(), whole)
+  assert.ok(!second.isSending && !fs.existsSync(unsent))
 })
 
 test('what it writes while nobody reads is not lost, and neither is its end', async () => {

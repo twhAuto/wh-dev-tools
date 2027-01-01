@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
@@ -197,14 +198,15 @@ test('a session that is open elsewhere is only taken over after yes', async () =
   assert.deepEqual(await hub.send(id, 'hello', { trusts: project }), { ask: 'elsewhere' })
   assert.equal(await hub.send(id, 'hello', { goesOn: true }), null)
   assert.equal(await hub.send(id, 'hello', {}), null) // it was asked already
-  // Opened elsewhere once more, while the program of this session still runs.
-  const file = path.join(running, `${pid}.json`)
-  const open2 = fs.readFileSync(file, 'utf8')
-  fs.rmSync(file)
-  assert.equal(await hub.send(id, 'hello', {}), null)
-  fs.writeFileSync(file, open2)
+  // That one ends, and the session is opened in another one, while the program of this session still runs.
+  fs.rmSync(path.join(running, `${pid}.json`))
+  const other = spawn('sleep', ['60'])
+  const startOther = fs.readFileSync(`/proc/${other.pid}/stat`, 'utf8').split(') ')[1].split(' ')[19]
+  const file = { sessionId: CLAUDE, pid: other.pid, procStart: startOther }
+  fs.writeFileSync(path.join(running, `${other.pid}.json`), JSON.stringify(file))
   assert.equal((await hub.chat(id)).isRunning, true)
   assert.deepEqual(await hub.send(id, 'hello', {}), { ask: 'elsewhere' })
+  other.kill()
 })
 
 test('a session that went on in a terminal stays in the list', async () => {
@@ -213,12 +215,14 @@ test('a session that went on in a terminal stays in the list', async () => {
   await until(() => chat.state().is === 'idle' && chat.session.claude)
   chat.session.last = 1
   const last = Date.now() / 1000 - 60
+  const list = () => rows(hub).map(row => [row.id, row.last])
   listed([{ id: chat.session.claude, last }])
   await hub.readProjects()
-  assert.deepEqual(
-    rows(hub).map(row => [row.id, row.last]),
-    [[chat.session.id, last]],
-  )
+  assert.deepEqual(list(), [[chat.session.id, last]])
+  // It was started in a folder inside the project, which is a project of its own in the app.
+  chat.session.project = path.join(project, 'pots')
+  fs.mkdirSync(chat.session.project)
+  assert.deepEqual(list(), [[chat.session.id, last]])
 })
 
 test('what Claude Code said while Agent Hub was away is kept', async () => {

@@ -190,7 +190,7 @@ export class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
   leave() {
     clearTimeout(this.#rest)
     clearTimeout(this.#news)
-    const isIdle = this.state().is === 'idle'
+    const isIdle = this.#isDone
     if (isIdle) {
       this.close()
     }
@@ -198,6 +198,11 @@ export class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
     if (isIdle) {
       fs.rmSync(this.#folder, { recursive: true, force: true })
     }
+  }
+
+  /** Nothing is lost when the program ends now. */
+  get #isDone() {
+    return this.state().is === 'idle' && !this.#program?.isSending
   }
 
   get #folder() {
@@ -304,7 +309,7 @@ export class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
     clearTimeout(this.#news)
     if (!isWorking && this.#program) {
       const { rest = REST, patience = PATIENCE } = this.#options
-      this.#rest = setTimeout(() => this.state().is === 'idle' && this.close(), rest).unref()
+      this.#rest = setTimeout(() => this.#isDone && this.close(), rest).unref()
       if ([...this.#background.values()].includes(true)) {
         this.#news = setTimeout(() => this.#told(), patience).unref()
       }

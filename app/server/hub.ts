@@ -12,9 +12,9 @@ import {
   findLog,
   goOnRules,
   isInside,
-  isOpenElsewhere,
   isSessionId,
   newestClaude,
+  programsWith,
   readProjects,
 } from '../../extension/lib/hub.js'
 import type { Agent, Ask, Files, HubState, Model, Project, Row } from '../shared/types.ts'
@@ -58,7 +58,7 @@ const claudeOfCode = () => {
 
 const ownRules = (folder: string) => `This session has a folder of its own: ${folder}
 - Keep notes.md in it short and current: what was decided, what is done and what comes next. Read it first when you go on with the session, and when your context was shortened.
-- Put scratch files there, not in the project. The owner sees this folder beside the chat.`
+- Put your own scratch files there. What the owner asks for belongs in the project, unless they say otherwise. They see this folder beside the chat.`
 
 /** Event: `changed` when something in the list is different. */
 export class Hub extends EventEmitter<{ changed: [] }> {
@@ -80,8 +80,8 @@ export class Hub extends EventEmitter<{ changed: [] }> {
   #telling: NodeJS.Timeout | undefined
   #loading = new Map<string, Promise<Chat>>()
   #sending = new Map<string, Promise<unknown>>()
-  /** Sessions that the owner goes on with here, although they are open elsewhere. */
-  #shared = new Set<string>()
+  /** The other programs with the same session that the owner knows of. */
+  #known = new Map<string, string[]>()
 
   constructor({ limits }: { limits?: Limits | null } = {}) {
     super()
@@ -189,18 +189,19 @@ export class Hub extends EventEmitter<{ changed: [] }> {
 
   /** The projects, latest first, with the folders in which a session was only started here. */
   #projects(found: Found[]) {
+    // A session can have gone on in a terminal, and is then listed where that was.
+    const logs = new Map(found.flatMap(({ sessions }) => sessions.map(({ id, last }) => [id, last])))
     const mine = [...this.#sessions.values()].filter(one => !one.isAssistant).map(({ project }) => project)
     const others = [...new Set(mine)].filter(folder => !found.some(one => one.folder === folder) && isFolder(folder))
     const more = others.map(folder => ({ name: path.basename(folder), folder, last: 0, sessions: [] }))
     return [...found, ...more]
-      .map(project => this.#project(project))
+      .map(project => this.#project(project, logs))
       .filter(({ last }) => last > 0)
       .sort((a, b) => b.last - a.last)
   }
 
-  #project({ name, folder, last, sessions }: Found): Project {
+  #project({ name, folder, last, sessions }: Found, logs: Map<string, number>): Project {
     const all = [...this.#sessions.values()]
-    const logs = new Map(sessions.map(log => [log.id, log.last])) // it can have gone on in a terminal
     const own = all
       .filter(one => one.project === folder && !one.isAssistant)
       .map(one => ({ ...this.#row(one), last: Math.max(one.last, logs.get(one.claude ?? '') ?? 0) }))
@@ -426,13 +427,11 @@ export class Hub extends EventEmitter<{ changed: [] }> {
       }
       session.folder = folder // not the name it was opened by, which can lead somewhere else since the question
     }
-    if (!session.claude || !(await isOpenElsewhere(session.claude))) {
-      this.#shared.delete(id)
-    } else if (goesOn) {
-      this.#shared.add(id)
-    } else if (!this.#shared.has(id)) {
+    const others: string[] = session.claude ? await programsWith(session.claude) : []
+    if (!goesOn && others.some(one => !this.#known.get(id)?.includes(one))) {
       return { ask: 'elsewhere' }
     }
+    this.#known.set(id, others)
     session.last = now()
     fs.mkdirSync(this.#folder(id), { recursive: true, mode: 0o700 })
     this.#save(session)

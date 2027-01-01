@@ -414,3 +414,25 @@ test('what idled ends with Agent Hub, and what is at work goes on', async () => 
   assert.equal(second.resume(), true)
   assert.equal(second.state().is, 'working')
 })
+
+test('a program that has not taken the whole next message yet is not ended', async () => {
+  const script = `
+    let text = ''
+    let isPaused = false
+    process.stdin.on('data', data => {
+      text += data
+      if (!isPaused && text.includes('hello')) {
+        isPaused = true
+        process.stdin.pause()
+        console.log('{"type":"result","subtype":"success","is_error":false,"result":""}')
+        setTimeout(() => process.stdin.resume(), 1000)
+      }
+      text.includes('the end') && require('node:fs').writeFileSync('got', '')
+    })`
+  const chat = make({ claude: [process.execPath, '-e', script, '--'] })
+  await chat.send('hello')
+  await chat.send(`${'x'.repeat(1024 * 1024)} the end`)
+  await now(chat, 'idle')
+  chat.leave()
+  await until(() => fs.existsSync(path.join(project, 'got')))
+})

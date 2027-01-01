@@ -109,8 +109,8 @@ Everything stays on this computer, in `~/agent-hub`, which only you can read:
 
 The chats of programs that have ended are only in the logs of Claude Code. Apart from the agents, the app asks the
 network for one thing: the newest version of each agent, every six hours and when you press **Look
-again**. It reads no logs of folders that the [task records](task-records.md#privacy) leave out, so of
-these the list only has the sessions that you started in the app.
+again**. Folders that the [task records](task-records.md#privacy) leave out are not in the list, except
+for sessions that you started or went on with in the app.
 
 ## Who can use it
 

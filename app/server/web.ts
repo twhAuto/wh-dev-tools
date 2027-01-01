@@ -141,8 +141,9 @@ export class Web {
     const name = url.pathname.slice('/api/'.length)
     if (name === 'enter' && request.method === 'POST') {
       // Others on this computer can see the address while the browser starts, because it is in its command.
-      const user = userOf(request.socket.remotePort ?? 0, Number(own))
-      if (user && user !== process.getuid?.()) {
+      const user = userOf(request.socket)
+      const isFromWindows = user === null && Boolean(process.env.WSL_DISTRO_NAME)
+      if (user !== process.getuid?.() && user !== 0 && !isFromWindows) {
         throw new Refused(403, 'Agent Hub belongs to another user of this computer.')
       }
       return this.#send(response, { key: this.#enter(text(await readBody(request), 'code')) })
