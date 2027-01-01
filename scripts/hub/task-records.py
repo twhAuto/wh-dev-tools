@@ -7,6 +7,7 @@ ticket, or a session that named none. Records hold counts and the places of log 
 from a log. What is recorded and how is in docs/developer/task-records.md.
 """
 import argparse
+from copy import deepcopy
 from datetime import datetime, timezone
 import fcntl
 import json
@@ -38,14 +39,16 @@ PREFIXES = '|'.join(REPOSITORIES)
 # A ticket in the name of a branch or worktree, such as feat/ab-12-sky or wh-dev-tools-ah-3.
 WORK_NAME = re.compile(rf'(?:^|[/-])({PREFIXES.lower()})-(\d+)(?!\d)', re.MULTILINE)
 TITLE = re.compile(rf'\b(?:{PREFIXES})-\d+')
+GIT = r'git(?:\s+-[cC]\s+\S+)*\s+'
 # Parts of a command that say nothing about the work being done: text for a file or another program,
 # and Git commands that only look.
-ASIDE = re.compile(r'<<-?\s*(["\']?)(\w+)\1.*?^\s*\2$|'
-                   r'\bgit(?:\s+-[cC]\s+\S+)*\s+(?:branch|diff|log|ls-files|ls-tree|rev-list|rev-parse|show|status)\b'
-                   r'[^;&|\n]*',
-                   re.MULTILINE | re.DOTALL)
-COMMIT = re.compile(r'\bgit(?:\s+-[cC]\s+\S+)*\s+commit(?![\w-])')
-PULL = re.compile(r'\bgh\s+pr\s+create\b')
+HERE_TEXT = re.compile(r'(<<-?\s*(["\']?)(\w+)\2[^\n]*)\n.*?^\s*\3$', re.MULTILINE | re.DOTALL)
+LOOK = re.compile(rf'\b{GIT}(?:branch|diff|log|ls-files|ls-tree|rev-list|rev-parse|show|status)\b[^;&|\n]*')
+QUOTED = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*\"""")
+# Where a command starts: on a new line or after another one, perhaps behind settings for it.
+START = r'(?:^|[;&|(]|\b(?:do|then|else)\s)\s*(?:\w+=\S*\s+)*'
+COMMIT = re.compile(rf'{START}{GIT}commit(?![\w-])', re.MULTILINE)
+PULL = re.compile(rf'{START}gh\s+pr\s+create\b', re.MULTILINE)
 SUBJECT = re.compile(rf'\b(?:{PREFIXES})-\d+(?=: )')  # as the title of a commit or pull request starts
 VERDICT = re.compile(r'\b(AGREED|CHANGES_REQUESTED|NEEDS_USER_DECISION)\b')
 PULLS = '''query($owner: String!, $name: String!, $after: String) {
@@ -71,8 +74,13 @@ def iso(moment):
 
 def ticket(text):
     """The ticket that a branch, folder or command names. Naming several says nothing about the work."""
-    named = {f'{prefix}-{number}'.upper() for prefix, number in WORK_NAME.findall(ASIDE.sub(' ', text))}
+    named = {f'{prefix}-{number}'.upper() for prefix, number in WORK_NAME.findall(LOOK.sub(' ', HERE_TEXT.sub(r'\1', text)))}
     return named.pop() if len(named) == 1 else None
+
+
+def runs(what, command):
+    """Whether the command runs this, rather than mentions it in a search or in text for a file."""
+    return bool(what.search(QUOTED.sub('quoted', HERE_TEXT.sub(r'\1', command))))
 
 
 def new_part():
@@ -113,7 +121,7 @@ class Log:
 
     def name(self, command, file=''):
         """Go over to the ticket that a command or file path names, if it names one."""
-        subjects = set(SUBJECT.findall(command)) if COMMIT.search(command) or PULL.search(command) else set()
+        subjects = set(SUBJECT.findall(command)) if runs(COMMIT, command) or runs(PULL, command) else set()
         named = subjects.pop() if len(subjects) == 1 else ticket(f'{command}\n{file}')
         if named:
             self.settle(named)
@@ -124,18 +132,28 @@ class Log:
         open_part = self.parts.pop(OPEN, None)
         if open_part:
             part = self.parts.setdefault(work, new_part())
+            # What was done for this work before the message led to the first commit after it.
+            following = (open_part['commits'] or [open_part['since_commit']])[0]
+            for key, value in part['since_commit'].items():
+                following[key] += value
+            part['since_commit'] = open_part['since_commit']
             add_tokens(part['tokens'], open_part['tokens'])
             for key in ('spans', 'commits', 'signs'):
                 part[key] += open_part[key]
-            for key, value in open_part['since_commit'].items():
-                part['since_commit'][key] += value
             self.timed = work if self.timed == OPEN else self.timed
 
     def owner_message(self):
         """The owner may have asked for something else, so wait for the next name of a ticket."""
         self.settle(self.home)
-        self.work = OPEN
+        self.work = self.timed = OPEN
+        self.part()['spans'].append([self.time, self.time])
         self.sign('message')
+
+    def settled_parts(self):
+        """The parts as they are so far. Work that may still name a ticket counts for the session."""
+        log = deepcopy(self)
+        log.settle(log.home)
+        return {work: part for work, part in log.parts.items() if part['tokens'] or part['signs'] or part['commits']}
 
     def spend_time(self, moment):
         part, gap = self.part(), moment - self.time
@@ -184,7 +202,7 @@ def read_claude(log, entry):
                 command = str(block['input'].get('command', ''))
                 # Only these: other fields can hold text that mentions a ticket.
                 log.name(command, str(block['input'].get('file_path', '')))
-                if COMMIT.search(command):
+                if runs(COMMIT, command):
                     log.commits.append(block['id'])
         log.spend_time(seconds(entry['timestamp']))
         usage = message.get('usage')
@@ -233,7 +251,8 @@ def read_codex(log, entry):
     elif payload.get('type') == 'item_completed':
         item = payload['item']
         command = item['command'] if item['type'] == 'CommandExecution' else ''
-        command = command if isinstance(command, str) else ' '.join(command)
+        if isinstance(command, list):  # a script for a shell, or a program with its arguments
+            command = command[-1] if command[1:2] in (['-c'], ['-lc']) else ' '.join(command)
         changes = item.get('changes') if item['type'] == 'FileChange' else None
         log.name(command, '\n'.join(changes if isinstance(changes, dict) else []))
         log.spend_time(seconds(entry['timestamp']))
@@ -241,7 +260,7 @@ def read_codex(log, entry):
             log.owner_message()
         elif item.get('status') in ('failed', 'declined'):
             log.sign('failed' if item['status'] == 'failed' else 'refused')
-        elif COMMIT.search(command):
+        elif runs(COMMIT, command):
             log.commit()
 
 
@@ -401,8 +420,7 @@ def build(state):
     spans = {}
     main = {log.session: log.folder for log in state['logs'].values() if not log.helper}
     for path, log in state['logs'].items():
-        for work, part in log.parts.items():
-            work = log.home if work == OPEN else work
+        for work, part in log.settled_parts().items():
             if work != SESSION:
                 place, found = f'{work.split("-")[0]}/{work}', of_ticket(work)
             else:
@@ -410,9 +428,7 @@ def build(state):
                 place = f'{name}/{log.session}'
                 found = record(place, project=name, session=log.session)
             found['agents'] = sorted({*found['agents'], log.agent})
-            session = {'agent': log.agent, 'session': log.session, 'helper': log.helper, 'log': path}
-            if session not in found['sessions']:
-                found['sessions'].append(session)
+            found['sessions'].append({'agent': log.agent, 'session': log.session, 'helper': log.helper, 'log': path})
             add_tokens(found['tokens'], part['tokens'])
             found['commits'] += [{'time': iso(commit['time']), 'log': path, 'line': commit['line'],
                                   'output_tokens': commit['output'], 'minutes': round(commit['seconds'] / 60)}
@@ -505,11 +521,12 @@ def add_up(record, key):
 
 
 def show(name):
-    found = {path: record for path, record in saved_records().items() if path.stem.lower().startswith(name.lower())}
-    exact = {path: record for path, record in found.items() if path.stem.lower() == name.lower()}
-    if len(exact or found) != 1:
-        raise ValueError(f'{len(found)} records have a name that starts with {name}')
-    (path, record), = (exact or found).items()
+    whole = TITLE.fullmatch(name.upper())  # AB-1 must not find AB-12
+    found = [(path, record) for path, record in saved_records().items()
+             if (path.stem == name.upper() if whole else path.stem.startswith(name))]
+    if len(found) != 1:
+        raise ValueError(f'{len(found)} records have the name {name}, or start with it')
+    (path, record), = found
     counts = record['counts']
     print(f'{path.stem}: {record["active_minutes"]} active minutes from {record["first"]} to {record["last"]}')
     print(f'Sessions: {len({item["session"] for item in record["sessions"]})} ({", ".join(record["agents"])}), '

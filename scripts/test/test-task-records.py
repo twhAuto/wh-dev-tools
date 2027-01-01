@@ -154,6 +154,26 @@ class TaskRecordsTest(unittest.TestCase):
         self.assertEqual([(50, 3), (16, 6)], [(commit['output_tokens'], commit['minutes'])
                                               for commit in self.record('garden/s1')['commits']])
 
+    def test_only_commands_that_run_git_commit_are_commits(self):
+        session = Session(self)
+        for step, command in enumerate(("rg -F 'git commit' docs", 'echo "then git commit -m x"', 'rg commit | git commit-tree',
+                                        "cat > a.sh <<'EOF'\ngit commit -m x\nEOF", 'echo git commit')):
+            session.runs(2 * step, command, 1)
+        session.runs(10, 'cd a && GIT_EDITOR=true git -C "b c" -c user.name=x commit --amend', 1)
+        session.runs(12, "git add .\ngit commit -F - <<'EOF'\nIt's done\nEOF", 1)
+        self.update()
+        self.assertEqual([6, 1], [commit['output_tokens'] for commit in self.record('garden/s1')['commits']])
+
+    def test_work_before_a_message_counts_towards_the_commit_after_it(self):
+        session = Session(self)
+        session.runs(0, 'make', 100).says(2).runs(3, 'git commit --amend --no-edit', 7)
+        self.update()
+        self.assertEqual([(107, 4)], [(commit['output_tokens'], commit['minutes'])
+                                      for commit in self.record('garden/s1')['commits']])
+        session.says(5).runs(6, 'make', 30).says(8).runs(9, 'git commit -m x', 1)
+        self.update()
+        self.assertEqual([107, 31], [commit['output_tokens'] for commit in self.record('garden/s1')['commits']])
+
     def test_helpers_count_in_the_session_that_started_them(self):
         Session(self).answers(0, 10).answers(4, 10)
         Session(self, helper='agent-1', folder='garden/shed').answers(2, 3).answers(6, 4)
@@ -207,6 +227,23 @@ class TaskRecordsTest(unittest.TestCase):
         self.update()
         self.assertEqual(['AB/AB-7', 'AB/AB-8', 'AB/AB-9'], self.places())
         self.assertEqual((301, 3), (self.output('AB/AB-9'), self.record('AB/AB-9')['active_minutes']))
+
+    def test_a_message_without_an_answer_yet(self):
+        session = Session(self)
+        session.runs(0, 'cd .worktrees/ab-7').says(30)
+        self.update()
+        self.assertEqual(['AB/AB-7', 'garden/s1'], self.places())
+        self.assertEqual(1, self.record('garden/s1')['counts']['message'])
+        session.runs(31, 'cd .worktrees/ab-8')
+        self.update()
+        self.assertEqual(['AB/AB-7', 'AB/AB-8'], self.places())
+        self.assertEqual(2, self.record('AB/AB-8')['active_minutes'])
+
+    def test_a_session_that_goes_to_a_ticket_leaves_no_empty_record(self):
+        Session(self).says(0).answers(1).runs(2, 'cd .worktrees/ab-7')
+        self.update()
+        self.assertEqual(['AB/AB-7'], self.places())
+        self.assertEqual(3, self.record('AB/AB-7')['active_minutes'])
 
     def test_a_session_in_the_folder_of_a_ticket_belongs_to_it(self):
         Session(self, folder='garden/.worktrees/ab-7').says(0).answers(1, 20)
@@ -372,9 +409,13 @@ class TaskRecordsTest(unittest.TestCase):
         self.update()
         self.assertIn('20 output', self.tool('show', 'abc1'))
         self.tool('show', 'abc', fails='2 records')
+        Session(self, 's3').runs(0, 'cd .worktrees/ab-12')
+        self.update()
+        self.assertIn('AB-12', self.tool('show', 'AB-12'))
+        self.tool('show', 'ab-1', fails='0 records')
         self.assertRegex(self.tool('summary'), r'garden +2 ')
         shutil.rmtree(self.home / '.claude')
-        self.assertIn('2 records', self.update())
+        self.assertIn('3 records', self.update())
 
 
 if __name__ == '__main__':

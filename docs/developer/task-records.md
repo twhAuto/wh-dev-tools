@@ -48,8 +48,8 @@ the owner it waits for the next name, and work that gets none goes to the sessio
   line to look at. A failed tool call can be harmless, such as a search that finds nothing.
 
 The first update covers the days before it that `FIRST_DAYS` sets. Later ones go on from there.
-To read everything again, delete `~/agent-hub/records/state.json`; work whose logs are gone is
-then lost.
+Deleting `~/agent-hub/records/state.json` makes the next update a first one again: it reads that
+many days anew and deletes the records of everything older, and of work whose logs are gone.
 
 ## Privacy
 
@@ -58,5 +58,6 @@ the text of a message, command or result. Only the user can read them. Keep them
 repositories all the same.
 
 To leave out a project, put its folder in `~/agent-hub/skip.txt`, one per line, such as
-`~/diary`. The next update also deletes what was recorded of it. Work that such a session did
-for a ticket is left out as well.
+`~/diary`. Sessions that started there are not read, and the next update deletes what was
+recorded of them, including work on tickets. The list covers sessions only: a ticket still gets
+its pull requests from GitHub, its reviews and its task runner parts.
