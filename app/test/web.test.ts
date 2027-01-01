@@ -1,0 +1,255 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import http from 'node:http'
+import path from 'node:path'
+import { afterEach, beforeEach, test } from 'node:test'
+
+import { Hub } from '../server/hub.ts'
+import { Web } from '../server/web.ts'
+import type { Event } from '../shared/types.ts'
+import { makeHome, removeHome, until } from './world.ts'
+
+let home: string
+let project: string
+let hub: Hub
+let web: Web
+let key: string
+
+beforeEach(async () => {
+  ;({ home, project } = makeHome())
+  const pages = path.join(home, 'pages')
+  fs.mkdirSync(pages)
+  fs.writeFileSync(path.join(pages, 'index.html'), '<h1>Agent Hub</h1>')
+  fs.writeFileSync(path.join(home, 'secret.html'), 'secret')
+  fs.writeFileSync(path.join(pages, 'index.js.map'), 'secret') // not of a kind that the page needs
+  hub = new Hub()
+  web = new Web(hub, pages)
+  await web.listen(0)
+  key = JSON.parse((await post('enter', { code: web.invite().split('#')[1] }, {})).text).key
+})
+afterEach(() => {
+  web.close()
+  hub.end()
+  removeHome(home)
+})
+
+type Reply = { status: number; text: string; headers: http.IncomingHttpHeaders }
+/** A request as any program could make it. fetch would not let a test choose the host. */
+const request = (method: string, url: string, headers: Record<string, string>, body = '') =>
+  new Promise<Reply>((resolve, reject) => {
+    const { port } = new URL(web.address)
+    const asked = http.request({ host: '127.0.0.1', port, path: url, method, headers }, reply => {
+      let text = ''
+      reply.on('data', data => {
+        text += data
+      })
+      reply.on('end', () => resolve({ status: reply.statusCode ?? 0, text, headers: reply.headers }))
+    })
+    asked.on('error', reject)
+    asked.end(body)
+  })
+const signed = () => ({ Authorization: `Bearer ${key}` })
+const post = (name: string, body: object, headers: Record<string, string> = signed()) =>
+  request('POST', `/api/${name}`, headers, JSON.stringify(body))
+
+/** The events of a window, as they come. */
+const listen = async (shown: Record<string, string>) => {
+  const end = new AbortController()
+  const url = `${web.address}/api/events?${new URLSearchParams(shown)}`
+  const reply = await fetch(url, { headers: signed(), signal: end.signal })
+  const heard: Event[] = []
+  ;(async () => {
+    let rest = ''
+    for await (const part of reply.body!.pipeThrough(new TextDecoderStream())) {
+      const lines = (rest + part).split('\n')
+      rest = lines.pop()!
+      heard.push(...lines.map(line => JSON.parse(line)))
+    }
+  })().catch(() => {})
+  return { heard, close: () => end.abort() }
+}
+
+test('the page is there for everybody, and can load nothing from elsewhere', async () => {
+  const { status, text, headers } = await request('GET', '/', {})
+  assert.deepEqual([status, text], [200, '<h1>Agent Hub</h1>'])
+  assert.match(String(headers['content-security-policy']), /default-src 'none'.*frame-ancestors 'none'/)
+})
+
+test('nothing outside the pages is handed out', async () => {
+  for (const url of [
+    '/../secret.html',
+    '/%2e%2e/secret.html',
+    '/..%2fsecret.html',
+    '//secret.html',
+    '/index.html/..',
+    '/nothing.js',
+    '/index.js.map',
+  ]) {
+    const { status, text } = await request('GET', url, {})
+    assert.ok(status === 404 || text.includes('<h1>'), url)
+    assert.ok(!text.includes('secret'), url)
+  }
+})
+
+test('without the key, nothing can be read or done', async () => {
+  for (const Authorization of ['', 'Bearer ', 'Bearer 1234', `Bearer ${key}0`, key]) {
+    assert.equal((await post('new', { project }, { Authorization })).status, 401)
+    assert.equal((await request('GET', '/api/events', { Authorization })).status, 401)
+  }
+  assert.equal((await request('GET', `/api/events?key=${key}`, {})).status, 401)
+  assert.equal((await post('new', { project })).status, 200)
+})
+
+test('an address works once, and not for long', async t => {
+  const code = web.invite().split('#')[1]
+  const given = await post('enter', { code }, {})
+  assert.equal(JSON.parse(given.text).key, key)
+  assert.equal((await post('enter', { code }, {})).status, 401)
+  assert.equal((await post('enter', { code: 'guess' }, {})).status, 401)
+  const late = web.invite().split('#')[1]
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 61_000 })
+  assert.equal((await post('enter', { code: late }, {})).status, 401)
+})
+
+test('the key changes with each start', async () => {
+  const other = new Web(hub, home)
+  await other.listen(0)
+  const reply = await fetch(`${other.address}/api/new`, { method: 'POST', headers: signed(), body: '{}' })
+  assert.equal(reply.status, 401)
+  other.close()
+})
+
+test('another web page is refused, also when it has the key', async () => {
+  const { port, host } = new URL(web.address)
+  assert.equal((await post('new', { project }, { ...signed(), Origin: 'https://example.com' })).status, 403)
+  assert.equal((await post('new', { project }, { ...signed(), Origin: 'null' })).status, 403)
+  assert.equal((await post('new', { project }, { ...signed(), Origin: 'http://127.0.0.1:1' })).status, 403)
+  assert.equal((await post('new', { project }, { ...signed(), Host: `example.com:${port}` })).status, 403) // a name that leads here
+  assert.equal((await post('new', { project }, { ...signed(), Origin: `http://${host}` })).status, 200)
+  const { headers } = await request('OPTIONS', '/api/new', { Origin: 'https://example.com' })
+  assert.equal(headers['access-control-allow-origin'], undefined)
+})
+
+test('it listens only on this computer', () => {
+  assert.equal(new URL(web.address).hostname, '127.0.0.1')
+})
+
+test('wrong requests are refused in words', async () => {
+  assert.deepEqual(await post('nothing', {}).then(({ status }) => status), 404)
+  assert.equal((await post('constructor', {})).status, 404)
+  assert.equal((await request('GET', '/api/new', signed())).status, 404)
+  assert.equal((await post('send', { session: 'x' })).status, 400)
+  assert.equal((await post('new', { project: 7 })).status, 400)
+  assert.equal((await request('POST', '/api/new', signed(), 'null')).status, 400)
+  assert.equal((await request('POST', '/api/new', signed(), `"${'x'.repeat(9 * 1024 * 1024)}"`)).status, 413)
+  assert.equal((await request('POST', '/api/new', signed(), 'oh no')).status, 400)
+  const { session } = JSON.parse((await post('new', { project })).text)
+  assert.equal((await post('mode', { session, mode: 'bypassPermissions' })).status, 400)
+  const gone = await post('new', { project: '/no/such/folder' })
+  assert.deepEqual([gone.status, JSON.parse(gone.text).error], [409, 'There is no folder /no/such/folder.'])
+})
+
+test('a window hears the list, the chat and what changes in it', async () => {
+  const { session } = JSON.parse((await post('new', { project })).text)
+  const { heard, close } = await listen({ session })
+  await until(() => heard.length >= 2)
+  assert.deepEqual(
+    heard.slice(0, 2).map(({ type }) => type),
+    ['hub', 'all'],
+  )
+  assert.equal(hub.windows, 1)
+  const first = await post('send', { session, text: 'write' })
+  assert.deepEqual(JSON.parse(first.text), { ask: 'trust', folder: project })
+  await post('send', { session, text: 'write', trusts: project })
+  const items = () => heard.flatMap(event => (event.type === 'items' ? event.items : []))
+  const asked = await until(() => items().find(item => item.kind === 'ask'))
+  await until(() =>
+    heard.some(event => event.type === 'state' && 'mode' in event.state && event.state.is === 'waiting'),
+  )
+  await post('answer', { session, item: asked.id, answer: { allow: true } })
+  await until(() => items().some(item => item.kind === 'tool' && item.state === 'done'))
+  const { folder } = hub.files(session)
+  fs.writeFileSync(path.join(folder, 'notes.md'), 'Buy milk')
+  await until(() => heard.some(event => event.type === 'files' && event.files.notes === 'Buy milk'))
+  close()
+  await until(() => hub.windows === 0)
+})
+
+test('an approval for the whole chat is passed on, and only when it was given', async () => {
+  const { session } = JSON.parse((await post('new', { project })).text)
+  const chat = await hub.chat(session)
+  const given = async (answer: object) => {
+    await post('send', { session, text: 'write', trusts: project })
+    const asked = await until(() => chat.items.find(item => item.kind === 'ask' && item.isOpen))
+    await post('answer', { session, item: asked.id, answer })
+    await until(() => chat.state().is === 'idle')
+    const item = chat.items.find(({ id }) => id === asked.id)
+    return item?.kind === 'ask' && item.answer
+  }
+  assert.deepEqual(await given({ allow: false, message: 'No tea' }), { allow: false, always: false, message: 'No tea' })
+  assert.deepEqual(await given({ allow: true }), { allow: true, always: false, message: '' })
+  assert.deepEqual(await given({ allow: true, always: true }), { allow: true, always: true, message: '' })
+})
+
+test('the assistant stays the same one until a new one is asked for', async () => {
+  const open = async (body: object) => JSON.parse((await post('assistant', body)).text).session
+  const first = await open({})
+  assert.equal(await open({}), first)
+  assert.notEqual(await open({ isNew: true }), first)
+})
+
+test('every window hears what changes in the list, and a closed one is forgotten', async () => {
+  const { session } = JSON.parse((await post('new', { project })).text)
+  const chat = await hub.chat(session)
+  const before = [hub.listenerCount('changed'), chat.listenerCount('item'), chat.listenerCount('state')]
+  const windows = await Promise.all([listen({ session }), listen({})])
+  await until(() => windows.every(({ heard }) => heard.some(({ type }) => type === 'hub')))
+  const told = windows.map(({ heard }) => heard.length)
+  await until(() => hub.watched.get(session) === 1)
+  hub.change()
+  await until(() => windows.every(({ heard }, index) => heard.slice(told[index]).some(({ type }) => type === 'hub')))
+  windows.forEach(({ close }) => close())
+  await until(() => hub.windows === 0 && hub.watched.get(session) === 0)
+  assert.deepEqual([hub.listenerCount('changed'), chat.listenerCount('item'), chat.listenerCount('state')], before)
+})
+
+test('a window shows a worker while it works', async () => {
+  const run = path.join(home, 'agent-hub/runs/20270102-120000-ah-5')
+  fs.mkdirSync(path.join(run, 'pot'), { recursive: true })
+  const start = fs.readFileSync(`/proc/${process.pid}/stat`, 'utf8').split(') ')[1].split(' ')[19]
+  const parts = [{ name: 'pot', agent: 'claude', minutes: 20 }]
+  fs.writeFileSync(path.join(run, 'plan.json'), JSON.stringify({ ticket: 'AH-5', branch: 'feat/ah-5-pot', parts }))
+  fs.writeFileSync(
+    path.join(run, 'run.json'),
+    JSON.stringify({ result: 'running', process: { pid: process.pid, start } }),
+  )
+  fs.writeFileSync(path.join(run, 'pot/brief.txt'), 'Make a pot')
+  const { heard, close } = await listen({ run: path.basename(run), part: 'pot' })
+  const first = await until(() => heard.find(event => event.type === 'all'))
+  assert.deepEqual([first.items.length, first.state.kind, first.files], [1, 'worker', null])
+  const said = { type: 'assistant', message: { id: 'm', content: [{ type: 'text', text: 'Done' }] } }
+  fs.writeFileSync(path.join(run, 'pot/stdout.log'), `${JSON.stringify(said)}\n`)
+  await until(() => heard.some(event => event.type === 'items' && JSON.stringify(event.items).includes('Done')))
+  close()
+})
+
+test('a window that shows something gone is told so', async () => {
+  const { heard, close } = await listen({ session: 'gone' })
+  await until(() => heard.some(({ type }) => type === 'gone'))
+  close()
+  const worker = await listen({ run: '../..', part: 'x' })
+  await until(() => worker.heard.some(({ type }) => type === 'gone'))
+  worker.close()
+})
+
+test('a link opens a file of the project or of the session in VS Code, and nothing else', async () => {
+  const { session } = JSON.parse((await post('new', { project })).text)
+  fs.writeFileSync(path.join(project, 'my list.md'), 'tea')
+  const opened = path.join(home, 'opened')
+  assert.equal((await post('file', { session, href: 'my%20list.md#L7' })).status, 200)
+  await until(() => fs.existsSync(opened) && fs.readFileSync(opened, 'utf8'))
+  assert.equal(fs.readFileSync(opened, 'utf8'), `--goto ${project}/my list.md:7\n`)
+  const gone = await post('file', { session, href: 'gone.md' })
+  assert.deepEqual([gone.status, JSON.parse(gone.text).error], [409, `There is no file ${project}/gone.md.`])
+  assert.equal((await post('file', { session, href: '/etc' })).status, 409)
+})

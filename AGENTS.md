@@ -11,8 +11,9 @@ This repository holds the agent rules that every OrdinalFrontier repository uses
 - This repository is public. Keep credentials, private addresses and personal data out.
 - Before opening a pull request, [run the tests](README.md#running-the-tests).
 
-`README.md` owns what is shared and how to copy it, `docs/developer/assistant.md` the VS Code
-extension and its assistant, `docs/developer/task-runner.md` how one task is split between agents,
+`README.md` owns what is shared and how to copy it, `docs/developer/app.md` the app and its
+sessions, `docs/developer/assistant.md` the VS Code extension and its assistant,
+`docs/developer/task-runner.md` how one task is split between agents,
 `docs/developer/task-records.md` what is recorded of the agents' work,
 `docs/developer/find-problems.md` how problems in it become proposals, and
 `docs/developer/ai-development-policy.md` the rules for AI assistance.

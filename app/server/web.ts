@@ -1,0 +1,345 @@
+// What the page asks of Agent Hub. Agents can change files and run commands, so nobody else may use this:
+// it listens only on this computer, every request needs the key, and a request that comes from another
+// web page is refused. The key is in no file and no address. A window gets it for a code that works once.
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import http from 'node:http'
+import path from 'node:path'
+
+import type { Answer, Event, Files, Item, Mode } from '../shared/types.ts'
+import type { Chat } from './chat.ts'
+import { openFile } from './computer.ts'
+import type { Hub } from './hub.ts'
+import type { Worker } from './workers.ts'
+
+const CODE = 60 * 1000 // how long a code can be used
+const FLUSH = 50 // milliseconds between updates of the page while an answer streams in
+const LOOK = 1000
+const ALIVE = 15 * 1000
+const FULL = 64 * 1024 * 1024 // a window that does not read any more
+const LONG = 8 * 1024 * 1024
+const MODES = ['manual', 'acceptEdits', 'plan', 'auto']
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+}
+const SAFE = {
+  'Content-Security-Policy':
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Cache-Control': 'no-store',
+}
+
+class Refused extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+type Body = Record<string, unknown>
+
+const text = (body: Body, name: string) => {
+  const value = body[name]
+  if (typeof value !== 'string' || !value) {
+    throw new Refused(400, `${name} is missing.`)
+  }
+  return value
+}
+
+const readBody = async (request: http.IncomingMessage): Promise<Body> => {
+  const parts: Buffer[] = []
+  let size = 0
+  for await (const part of request) {
+    size += part.length
+    if (size <= LONG) {
+      parts.push(part)
+    }
+  }
+  if (size > LONG) {
+    throw new Refused(413, 'This is too long.') // not before all of it was read, or the page would not hear it
+  }
+  try {
+    const body = JSON.parse(Buffer.concat(parts).toString('utf8'))
+    if (body && typeof body === 'object') {
+      return body
+    }
+  } catch {
+    // Said below.
+  }
+  throw new Refused(400, 'This is not a message of the page.')
+}
+
+export class Web {
+  #hub: Hub
+  #pages: string
+  #key = crypto.randomBytes(32).toString('hex')
+  #codes = new Map<string, number>()
+  #server = http.createServer((request, response) => {
+    this.#answer(request, response).catch(error => this.#refuse(response, error))
+  })
+
+  constructor(hub: Hub, pages: string) {
+    this.#hub = hub
+    this.#pages = pages
+  }
+
+  get address() {
+    const { port } = this.#server.address() as { port: number }
+    return `http://127.0.0.1:${port}`
+  }
+
+  listen(port: number) {
+    return new Promise<void>((resolve, reject) => {
+      this.#server.once('error', reject)
+      this.#server.listen(port, '127.0.0.1', resolve)
+    })
+  }
+
+  close() {
+    this.#server.close()
+    this.#server.closeAllConnections()
+  }
+
+  /** The address for one more window. */
+  invite() {
+    const code = crypto.randomBytes(32).toString('hex')
+    this.#codes.set(code, Date.now() + CODE)
+    return `${this.address}/#${code}`
+  }
+
+  #refuse(response: http.ServerResponse, error: Error) {
+    const status = error instanceof Refused ? error.status : 500
+    if (!response.headersSent) {
+      response.writeHead(status, { ...SAFE, 'Content-Type': 'application/json' })
+      response.end(JSON.stringify({ error: error.message }))
+    } else {
+      response.destroy()
+    }
+  }
+
+  async #answer(request: http.IncomingMessage, response: http.ServerResponse) {
+    const { host, origin } = request.headers
+    const own = new URL(this.address).port
+    // Another name for this computer could belong to a web page that wants to get in.
+    if (host !== `127.0.0.1:${own}` && host !== `localhost:${own}`) {
+      throw new Refused(403, 'This address is not known here.')
+    }
+    if (origin && origin !== `http://${host}`) {
+      throw new Refused(403, 'Another page may not use Agent Hub.')
+    }
+    const url = new URL(request.url ?? '/', `http://${host}`)
+    if (!url.pathname.startsWith('/api/')) {
+      return this.#page(url.pathname, response)
+    }
+    const name = url.pathname.slice('/api/'.length)
+    if (name === 'enter' && request.method === 'POST') {
+      return this.#send(response, { key: this.#enter(text(await readBody(request), 'code')) })
+    }
+    if (!this.#knows(request.headers.authorization)) {
+      throw new Refused(401, 'The key is missing or old.')
+    }
+    if (name === 'events' && request.method === 'GET') {
+      return this.#events(url.searchParams, response)
+    }
+    const action = request.method === 'POST' && Object.hasOwn(this.#actions, name) ? this.#actions[name] : null
+    if (!action) {
+      throw new Refused(404, 'There is no such thing.')
+    }
+    const body = await readBody(request)
+    try {
+      this.#send(response, (await action(body)) ?? {})
+    } catch (error) {
+      throw error instanceof Refused ? error : new Refused(409, (error as Error).message)
+    }
+  }
+
+  #send(response: http.ServerResponse, value: object) {
+    response.writeHead(200, { ...SAFE, 'Content-Type': 'application/json' })
+    response.end(JSON.stringify(value))
+  }
+
+  #enter(code: string) {
+    const until = this.#codes.get(code) ?? 0
+    this.#codes.delete(code)
+    if (until < Date.now()) {
+      throw new Refused(401, 'This address was used already or is too old.')
+    }
+    return this.#key
+  }
+
+  #knows(header = '') {
+    const [given, right] = [header, `Bearer ${this.#key}`].map(one => crypto.createHash('sha256').update(one).digest())
+    return crypto.timingSafeEqual(given, right)
+  }
+
+  #page(name: string, response: http.ServerResponse) {
+    const file = path.join(this.#pages, name === '/' ? 'index.html' : path.normalize(name))
+    const type = TYPES[path.extname(file)]
+    if (!type || !file.startsWith(`${this.#pages}${path.sep}`) || !fs.existsSync(file)) {
+      throw new Refused(404, 'There is no such page.')
+    }
+    response.writeHead(200, { ...SAFE, 'Content-Type': type })
+    response.end(fs.readFileSync(file))
+  }
+
+  #chat(body: Body) {
+    return this.#hub.chat(text(body, 'session'))
+  }
+
+  #actions: Record<string, (body: Body) => Promise<object | undefined | null> | object | undefined> = {
+    new: body => ({ session: this.#hub.newSession(text(body, 'project')) }),
+    open: body => ({ session: this.#hub.openLog(text(body, 'project'), text(body, 'log')) }),
+    assistant: body => ({ session: this.#hub.openAssistant(body.isNew === true) }),
+    send: body => {
+      const said = { trusts: body.trusts as string | undefined, goesOn: body.goesOn === true }
+      return this.#hub.send(text(body, 'session'), text(body, 'text'), said)
+    },
+    answer: async body => {
+      const { allow, always, message, answers } = body.answer as Record<string, unknown>
+      const answer: Answer = { allow: allow === true, always: always === true, message: String(message ?? '') }
+      if (answers) {
+        answer.answers = Object.fromEntries(Object.entries(answers).map(([name, one]) => [name, String(one)]))
+      }
+      await (await this.#chat(body)).answer(text(body, 'item'), answer)
+      return undefined
+    },
+    stop: async body => {
+      await (body.run
+        ? (await this.#worker(text(body, 'run'), text(body, 'part'))).stop()
+        : (await this.#chat(body)).stop())
+      return undefined
+    },
+    mode: async body => {
+      const mode = text(body, 'mode')
+      if (!MODES.includes(mode)) {
+        throw new Refused(400, 'There is no such mode.')
+      }
+      ;(await this.#chat(body)).setMode(mode as Mode)
+      return undefined
+    },
+    model: async body => {
+      ;(await this.#chat(body)).setModel(body.model ? text(body, 'model') : null)
+      return undefined
+    },
+    file: async body => {
+      const href = text(body, 'href')
+      if (body.run) {
+        const { folders } = await this.#worker(text(body, 'run'), text(body, 'part'))
+        // The files of a worker can have moved since it named them.
+        const own = href.replace(/^file:\/\//, '').replace(`${folders[0]}/`, '')
+        openFile(own, folders)
+      } else {
+        const chat = await this.#chat(body)
+        openFile(href, [chat.session.folder, path.join(chat.home, 'files')])
+      }
+      return undefined
+    },
+    tool: async body => {
+      await this.#hub.pressTool(text(body, 'tool'))
+      return undefined
+    },
+    look: async () => {
+      await Promise.all([this.#hub.readProjects(), this.#hub.checkTools(), this.#hub.readUsage()])
+      return undefined
+    },
+  }
+
+  async #worker(run: string, part: string) {
+    const worker = await this.#hub.worker(run, part)
+    if (!worker) {
+      throw new Error('This worker is gone.')
+    }
+    return worker
+  }
+
+  /** Everything that one window shows: the list, and the chat or worker in the middle. */
+  async #events(shown: URLSearchParams, response: http.ServerResponse) {
+    const hub = this.#hub
+    const [session, run, part] = ['session', 'run', 'part'].map(name => shown.get(name))
+    const chat = session ? await hub.chat(session).catch(() => null) : null
+    const worker = run && part ? await hub.worker(run, part) : null
+    response.writeHead(200, { ...SAFE, 'Content-Type': 'application/x-ndjson' })
+    const say = (event: Event) => {
+      response.write(`${JSON.stringify(event)}\n`)
+      if (response.writableLength > FULL) {
+        response.destroy()
+      }
+    }
+    const tellHub = () => say({ type: 'hub', hub: hub.state() })
+    tellHub()
+    hub.on('changed', tellHub)
+    hub.windows++
+    hub.readProjects()
+    const stops = [() => hub.off('changed', tellHub), this.#repeat(ALIVE, () => say({ type: 'alive' }))]
+    if (chat && session) {
+      hub.seen(session, 1)
+      stops.push(
+        () => hub.seen(session, -1),
+        this.#show(chat, say, () => hub.files(session)),
+      )
+    } else if (worker) {
+      stops.push(
+        this.#show(worker, say),
+        this.#repeat(LOOK, () => worker.follow().catch(() => {})),
+      )
+    } else if (session || run) {
+      say({ type: 'gone' })
+    }
+    response.on('close', () => {
+      hub.windows--
+      stops.forEach(stop => stop())
+    })
+  }
+
+  #repeat(time: number, action: () => void) {
+    const timer = setInterval(action, time)
+    return () => clearInterval(timer)
+  }
+
+  /** Tell a window about a chat or worker: first all of it, and then what changes. */
+  #show(one: Chat | Worker, say: (event: Event) => void, readFiles?: () => Files) {
+    const changed = new Map<string, Item>()
+    let timer: NodeJS.Timeout | undefined
+    let files = readFiles?.() ?? null
+    say({ type: 'all', items: one.items, state: one.state(), files })
+    const flush = () => {
+      clearTimeout(timer)
+      timer = undefined
+      if (changed.size > 0) {
+        say({ type: 'items', items: [...changed.values()] })
+        changed.clear()
+      }
+    }
+    const put = (item: Item) => {
+      changed.set(item.id, item)
+      timer ??= setTimeout(flush, FLUSH)
+    }
+    const tell = () => {
+      flush() // the items that led to the state come first
+      say({ type: 'state', state: one.state() })
+    }
+    const stop = this.#repeat(LOOK, () => {
+      const next = readFiles?.()
+      if (next && JSON.stringify(next) !== JSON.stringify(files)) {
+        files = next
+        say({ type: 'files', files })
+      }
+    })
+    const source = one as Chat
+    source.on('item', put)
+    source.on('state', tell)
+    return () => {
+      stop()
+      clearTimeout(timer)
+      source.off('item', put)
+      source.off('state', tell)
+    }
+  }
+}

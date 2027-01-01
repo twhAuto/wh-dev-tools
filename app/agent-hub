@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Opens Agent Hub. `agent-hub help` lists what else it can do.
+exec node "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/server/open.ts" "$@"

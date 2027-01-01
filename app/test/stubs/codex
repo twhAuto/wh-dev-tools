@@ -1,0 +1,22 @@
+#!/usr/bin/env node
+// Stands for the codex command: says its version, that the owner is signed in, and what was used.
+import readline from 'node:readline'
+
+const [what] = process.argv.slice(2)
+if (what === '--version') {
+  console.log('codex-cli 0.100.0')
+}
+if (what === 'app-server') {
+  const say = value => console.log(JSON.stringify(value))
+  readline.createInterface({ input: process.stdin }).on('line', line => {
+    const { id, method } = JSON.parse(line)
+    if (method === 'initialize') {
+      say({ id, result: {} })
+    }
+    if (method === 'account/rateLimits/read') {
+      say({ method: 'something/else' })
+      const resetsAt = Math.round(Date.now() / 1000) + 3 * 24 * 60 * 60
+      say({ id, result: { rateLimits: { primary: { usedPercent: 7, windowDurationMins: 10080, resetsAt }, secondary: null } } })
+    }
+  })
+}

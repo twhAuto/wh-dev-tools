@@ -1,0 +1,167 @@
+// The left side: the assistant, the projects with their sessions, and what is left of the limits.
+import { useState } from 'react'
+
+import type { HubState, Project, Row } from '../shared/types.ts'
+import type { Shown } from './api.ts'
+import { Limit } from './Limit.tsx'
+
+const AGENTS = { claude: 'Claude', codex: 'Codex' }
+const STATES = {
+  working: 'at work',
+  background: 'at work',
+  waiting: 'needs your answer',
+  idle: 'open',
+}
+
+const age = (last: number) => {
+  const minutes = Math.max(0, Math.round((Date.now() / 1000 - last) / 60))
+  const hours = Math.round(minutes / 60)
+  return minutes < 60 ? `${minutes} min` : hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} days`
+}
+
+/** Every session that Agent Hub knows by itself. */
+export const ownRows = ({ assistant, projects }: HubState) => [
+  ...(assistant ? [assistant] : []),
+  ...(projects ?? []).flatMap(({ sessions }) => sessions.filter(({ id }) => id)),
+]
+
+const Session = ({ row, isShown, open }: { row: Row; isShown: boolean; open: () => void }) => {
+  const name = row.name ?? 'New session'
+  const about = row.is && row.is !== 'idle' ? STATES[row.is] : row.isInUse ? 'in use elsewhere' : age(row.last)
+  return (
+    <button
+      type="button"
+      className="row"
+      aria-current={isShown}
+      onClick={open}
+      title={`${name}\n${row.folder}${row.log ? `\nIn the terminal: ${row.agent === 'codex' ? 'codex resume' : 'claude --resume'} ${row.log}` : ''}`}
+    >
+      <span className={`dot ${row.is ?? ''} ${row.hasNews ? 'news' : ''}`} />
+      <span className="name">{name}</span>
+      <span className="hint">
+        {row.hasNews && 'new, '}
+        {row.agent === 'codex' && `${AGENTS.codex}, `}
+        {about}
+      </span>
+    </button>
+  )
+}
+
+/** Start in a folder that is not in the list. */
+const Other = ({ start }: { start: Props['start'] }) => {
+  const [folder, setFolder] = useState<string | null>(null)
+  if (folder === null) {
+    return (
+      <button type="button" className="row" onClick={() => setFolder('')}>
+        <span className="name hint">Another folder…</span>
+      </button>
+    )
+  }
+  return (
+    <input
+      type="text"
+      aria-label="Folder"
+      placeholder="~/src/my-project, then Enter"
+      // biome-ignore lint/a11y/noAutofocus: the owner just asked for this field
+      autoFocus
+      value={folder}
+      onChange={event => setFolder(event.target.value)}
+      onBlur={() => folder || setFolder(null)}
+      onKeyDown={event => {
+        if (event.key === 'Enter' && folder.trim()) {
+          start('new', { project: folder })
+          setFolder(null)
+        }
+      }}
+    />
+  )
+}
+
+type Props = {
+  hub: HubState
+  shown: Shown | null
+  show: (shown: Shown) => void
+  start: (action: 'new' | 'open' | 'assistant', body?: object) => void
+  look: () => void
+  showTools: () => void
+}
+
+export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
+  const isShown = (row: Row) => shown !== null && 'session' in shown && shown.session === row.id
+  const updates = hub.tools.filter(({ next }) => next).length
+  const group = (project: Project) => (
+    <details key={project.folder} open={project.sessions.some(row => isShown(row) || (row.is && row.is !== 'idle'))}>
+      <summary title={project.folder}>
+        <span className="name">{project.name}</span>
+        <span className="hint">{age(project.last)}</span>
+        <button
+          type="button"
+          aria-label={`New session in ${project.name}`}
+          title="New session"
+          onClick={event => {
+            event.preventDefault()
+            start('new', { project: project.folder })
+          }}
+        >
+          +
+        </button>
+      </summary>
+      {project.sessions.map(row => (
+        <Session
+          key={row.id ?? row.log}
+          row={row}
+          isShown={isShown(row)}
+          open={() => (row.id ? show({ session: row.id }) : start('open', { project: project.folder, log: row.log }))}
+        />
+      ))}
+      {project.sessions.length === 0 && <p className="hint">No sessions yet.</p>}
+    </details>
+  )
+  return (
+    <nav aria-label="Projects and sessions">
+      <div className="top">
+        <strong>Agent Hub</strong>
+        <button type="button" title="Look again" aria-label="Look again" onClick={look}>
+          ↻
+        </button>
+      </div>
+      <div className="lead">
+        {hub.assistant ? (
+          <Session row={hub.assistant} isShown={isShown(hub.assistant)} open={() => start('assistant')} />
+        ) : (
+          <button type="button" className="row" onClick={() => start('assistant')}>
+            <span className="dot" />
+            <span className="name">Assistant</span>
+            <span className="hint">all projects</span>
+          </button>
+        )}
+        {hub.assistant && (
+          <button
+            type="button"
+            title="New assistant session"
+            aria-label="New assistant session"
+            onClick={() => start('assistant', { isNew: true })}
+          >
+            +
+          </button>
+        )}
+      </div>
+      <div className="projects">
+        {hub.problem && <p className="error">The projects could not be read: {hub.problem}</p>}
+        {!hub.projects && !hub.problem && <p className="hint">Reading the projects…</p>}
+        {hub.projects?.map(group)}
+        {hub.projects && <Other start={start} />}
+      </div>
+      <div className="limits">
+        {hub.usage
+          .filter(({ used }) => used >= 1)
+          .map(usage => (
+            <Limit key={`${usage.agent} ${usage.limit}`} usage={usage} isShort />
+          ))}
+        <button type="button" onClick={showTools}>
+          Agents and limits{updates > 0 && ` (${updates} to do)`}
+        </button>
+      </div>
+    </nav>
+  )
+}

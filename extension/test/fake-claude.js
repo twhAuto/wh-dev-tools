@@ -66,6 +66,15 @@ const scenes = {
   crash: () => (process.stderr.write('out of memory'), process.exit(3)),
   noise: () => (process.stdout.write('not json\n'), say({ type: 'something_new' }), text(['ok']), done()),
   other: () => say({ type: 'control_request', request_id: 'q4', request: { subtype: 'mcp_message' } }),
+  later: () => setTimeout(scenes.other, 200),
+  foreground: () => {
+    use('tool-3', 'Bash', { command: 'ls' })
+    say({ type: 'system', subtype: 'task_started', task_id: 't6', tool_use_id: 'tool-3' })
+    say({ type: 'system', subtype: 'task_notification', task_id: 't6', tool_use_id: 'tool-3' })
+    result('tool-3', 'a.txt')
+    text(['One file'])
+    done()
+  },
 }
 
 readline.createInterface({ input: process.stdin }).on('line', line => {

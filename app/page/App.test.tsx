@@ -1,0 +1,382 @@
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+
+import type { ChatState, Event, Files, HubState, Item, Row } from '../shared/types.ts'
+import { App } from './App.tsx'
+
+// Stands for Agent Hub: answers what the page asks, and says what happens.
+let calls: { action: string; body: Record<string, unknown> }[]
+let answers: Record<string, () => { status?: number; body: object }>
+let say: (...events: Event[]) => Promise<void>
+let streams: string[]
+let breakOff: () => void
+
+const KEY = 'agent-hub-key'
+const row = (more: Partial<Row>): Row => ({
+  ...{ id: null, log: null, agent: 'claude', name: 'Old', folder: '/tea', last: Date.now() / 1000 - 7200 },
+  ...{ isInUse: false, is: null, hasNews: false, ...more },
+})
+const HUB: HubState = {
+  assistant: null,
+  projects: [
+    {
+      ...{ name: 'tea', folder: '/tea', last: Date.now() / 1000 },
+      sessions: [row({ id: 's1', name: 'Pot' }), row({ log: 'c1', agent: 'codex', name: 'Cup' })],
+    },
+  ],
+  problem: null,
+  runs: [
+    {
+      ...{ name: 'run-1', title: 'AH-5: tea', state: 'at work', reason: '', isRunning: true },
+      parts: [{ name: 'pot', agent: 'claude', state: 'working', about: 'Claude, at work, 1 of 20 min', reason: '' }],
+    },
+  ],
+  tools: [
+    {
+      ...{ id: 'claude', name: 'Claude Code', version: '1.0.0', newest: '2.0.0', isSignedIn: true },
+      ...{ next: { does: 'update', command: 'claude update' }, isBusy: false, said: null },
+    },
+    {
+      ...{ id: 'grok', name: 'Grok', version: null, newest: '1.0.0', isSignedIn: null },
+      ...{ next: { does: 'install', command: 'curl x | bash' }, isBusy: false, said: null },
+    },
+  ],
+  usage: [
+    {
+      ...{ agent: 'Codex', limit: 'week', used: 50, resets: Date.now() / 1000 + 86400 },
+      pace: { used: 60, per: 'day', atReset: 110 },
+    },
+  ],
+}
+const CHAT: ChatState = {
+  ...{ kind: 'chat', is: 'idle', name: 'Pot', folder: '/tea', mode: 'manual', model: null },
+  models: [
+    { value: 'default', name: 'Default', about: '' },
+    { value: 'small', name: 'Small', about: 'Fast' },
+  ],
+}
+const FILES: Files = { folder: '/home/files', notes: '', files: [] }
+
+beforeEach(() => {
+  ;[calls, streams, answers] = [[], [], {}]
+  sessionStorage.clear()
+  sessionStorage.setItem(KEY, 'the key')
+  const serve = async (url: string, options: RequestInit = {}) => {
+    const action = new URL(url, 'http://x').pathname.replace('/api/', '')
+    if (action === 'events') {
+      const headers = options.headers as Record<string, string>
+      if (headers.Authorization !== 'Bearer the key') {
+        return new Response('{}', { status: 401 })
+      }
+      streams.push(url)
+      const body = new ReadableStream({
+        start: one => {
+          say = async (...events) => {
+            await act(async () => {
+              const text = events.map(event => `${JSON.stringify(event)}\n`).join('')
+              const middle = Math.floor(text.length / 2) // it can come in any pieces
+              one.enqueue(new TextEncoder().encode(text.slice(0, middle)))
+              one.enqueue(new TextEncoder().encode(text.slice(middle)))
+              await new Promise(resolve => setTimeout(resolve, 5))
+            })
+          }
+          breakOff = () => one.close()
+        },
+      })
+      return new Response(body)
+    }
+    calls.push({ action, body: JSON.parse(String(options.body)) })
+    const { status = 200, body } = answers[action]?.() ?? { body: {} }
+    return new Response(JSON.stringify(body), { status })
+  }
+  vi.stubGlobal('fetch', vi.fn(serve))
+  Element.prototype.scrollTo = vi.fn() as never
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true
+  }
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false
+    this.dispatchEvent(new window.Event('close'))
+  }
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+const start = async () => {
+  const user = userEvent.setup()
+  render(<App />)
+  await waitFor(() => expect(streams).toHaveLength(1))
+  await say({ type: 'hub', hub: HUB })
+  return user
+}
+/** Open the first session, with these items in it. */
+const openChat = async (items: Item[] = [], state: Partial<ChatState> = {}) => {
+  const user = await start()
+  await user.click(screen.getByText('tea'))
+  await user.click(screen.getByRole('button', { name: /Pot/ }))
+  await waitFor(() => expect(streams).toHaveLength(2))
+  await say({ type: 'hub', hub: HUB }, { type: 'all', items, state: { ...CHAT, ...state }, files: FILES })
+  return user
+}
+const last = () => calls.at(-1)
+const asked = (more: object): Item =>
+  ({
+    id: 'a1',
+    request: 'r',
+    tool: 'Write',
+    about: 'a.txt',
+    input: {},
+    always: [],
+    isOpen: true,
+    kind: 'ask',
+    ...more,
+  }) as Item
+
+test('the code in the address becomes the key, and leaves the address', async () => {
+  sessionStorage.clear()
+  location.hash = '#once'
+  answers.enter = () => ({ body: { key: 'the key' } })
+  // The page exchanges the code once, when it is loaded.
+  vi.resetModules()
+  const { App: Fresh } = await import('./App.tsx')
+  render(<Fresh />)
+  await waitFor(() => expect(streams).toHaveLength(1))
+  expect(calls).toEqual([{ action: 'enter', body: { code: 'once' } }])
+  expect(location.hash).toBe('')
+})
+
+test('a window without a key says how to open one', async () => {
+  sessionStorage.setItem(KEY, 'an old key')
+  render(<App />)
+  expect(await screen.findByText(/cannot talk to Agent Hub/)).toBeTruthy()
+  expect(screen.getByText('agent-hub')).toBeTruthy()
+})
+
+test('a lost connection is found again, and the window shows the same session', async () => {
+  await openChat()
+  breakOff()
+  expect(await screen.findByText(/does not answer/)).toBeTruthy()
+  await waitFor(() => expect(streams).toHaveLength(3), { timeout: 3000 })
+  expect(streams[2]).toBe(streams[1])
+  await say({ type: 'hub', hub: HUB })
+  expect(screen.queryByText(/does not answer/)).toBeNull()
+})
+
+test('sessions open from the list: known ones at once, others through Agent Hub', async () => {
+  const user = await start()
+  answers.open = () => ({ body: { session: 's2' } })
+  await user.click(screen.getByText('tea'))
+  await user.click(screen.getByRole('button', { name: /Cup/ }))
+  expect(last()).toEqual({ action: 'open', body: { project: '/tea', log: 'c1' } })
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s2'))
+})
+
+test('a new session starts in a project or in another folder', async () => {
+  const user = await start()
+  answers.new = () => ({ body: { session: 's3' } })
+  await user.click(screen.getByRole('button', { name: 'New session in tea' }))
+  expect(last()).toEqual({ action: 'new', body: { project: '/tea' } })
+  await waitFor(() => expect(streams).toHaveLength(2))
+  await say({ type: 'hub', hub: HUB })
+  await user.click(screen.getByText('Another folder…'))
+  await user.type(screen.getByLabelText('Folder'), '~/pot{Enter}')
+  expect(last()).toEqual({ action: 'new', body: { project: '~/pot' } })
+})
+
+test('a message goes out with Enter, and a new line with Shift', async () => {
+  const user = await openChat()
+  const box = screen.getByLabelText('Message') as HTMLTextAreaElement
+  await user.type(box, 'one{Shift>}{Enter}{/Shift}two{Enter}')
+  expect(last()).toEqual({ action: 'send', body: { session: 's1', text: 'one\ntwo' } })
+  expect(box.value).toBe('')
+  await user.type(box, '  {Enter}')
+  expect(calls).toHaveLength(1) // nothing to send
+})
+
+test('trust is asked first: a yes sends the message, a no gives it back', async () => {
+  const user = await openChat()
+  const box = screen.getByLabelText('Message') as HTMLTextAreaElement
+  answers.send = () => ({ body: { ask: 'trust', folder: '/tea' } })
+  await user.type(box, 'hello{Enter}')
+  await user.click(await screen.findByRole('button', { name: 'Do not send' }))
+  expect(box.value).toBe('hello')
+  await user.type(box, '{Enter}')
+  answers.send = () => ({ body: { ask: 'elsewhere' } })
+  await user.click(await screen.findByRole('button', { name: 'Trust this folder' }))
+  expect(last()?.body).toEqual({ session: 's1', text: 'hello', trusts: '/tea' })
+  answers.send = () => ({ body: {} })
+  await user.click(await screen.findByRole('button', { name: 'Go on anyway' }))
+  expect(last()?.body).toEqual({ session: 's1', text: 'hello', trusts: '/tea', goesOn: true })
+  expect(box.value).toBe('')
+})
+
+test('a message that could not be sent comes back with the reason', async () => {
+  const user = await openChat()
+  answers.send = () => ({ status: 409, body: { error: 'There is no folder /tea.' } })
+  await user.type(screen.getByLabelText('Message'), 'hello{Enter}')
+  expect((await screen.findByRole('alert')).textContent).toContain('There is no folder /tea.')
+  expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('hello')
+})
+
+test('an answer grows in its place, and its text never becomes part of the page', async () => {
+  await openChat([
+    { id: 'y', kind: 'you', text: 'hi' },
+    { id: 't', kind: 'text', text: 'Hel' },
+  ])
+  await say({
+    type: 'items',
+    items: [
+      { id: 't', kind: 'text', text: '**Hello** <img src=x onerror=alert(1)>' },
+      { id: 'n', kind: 'note', text: 'Stopped.' },
+    ],
+  })
+  const log = screen.getByRole('log')
+  expect(log.querySelector('strong')?.textContent).toBe('Hello')
+  expect(log.querySelector('img')).toBeNull()
+  expect([...log.children].map(one => one.textContent)).toEqual([
+    'hi',
+    'Hello <img src=x onerror=alert(1)>',
+    'Stopped.',
+  ])
+})
+
+test('a link opens a web page in the browser and a file in VS Code, and runs nothing', async () => {
+  const text = '[web](https://example.com) [file](a.md:3) [bad](javascript:alert(1))'
+  const user = await openChat([{ id: 't', kind: 'text', text }])
+  const web = screen.getByRole('link', { name: 'web' })
+  expect([web.getAttribute('href'), web.getAttribute('rel')]).toEqual(['https://example.com', 'noopener noreferrer'])
+  await user.click(screen.getByRole('button', { name: 'file' }))
+  expect(last()).toEqual({ action: 'file', body: { session: 's1', href: 'a.md:3' } })
+  expect(screen.queryByRole('link', { name: 'bad' })).toBeNull()
+})
+
+test('an approval shows everything that will happen', async () => {
+  const always = [{ type: 'addRules', rules: [{ toolName: 'Write', ruleContent: 'a.txt' }] }]
+  const user = await openChat([asked({ input: { file_path: 'a.txt', content: 'one\ntwo' }, always })])
+  const card = screen.getByText('May I use Write?').closest('section')!
+  expect(card.textContent).toContain('a.txt+ one+ two')
+  await user.click(screen.getByRole('button', { name: 'Allow for this chat: Write(a.txt)' }))
+  expect(last()?.body).toEqual({ session: 's1', item: 'a1', answer: { allow: true, always: true } })
+  await user.click(screen.getByRole('button', { name: 'Allow' }))
+  expect(last()?.body.answer).toEqual({ allow: true })
+  await user.type(screen.getByLabelText('Reason'), 'Use b.txt{Enter}')
+  expect(last()?.body.answer).toEqual({ allow: false, message: 'Use b.txt' })
+  await say({ type: 'items', items: [asked({ isOpen: false, answer: { allow: false, message: 'Use b.txt' } })] })
+  expect(screen.getByText('Not allowed: Write a.txt (Use b.txt)')).toBeTruthy()
+})
+
+test('a changed file shows what goes and what comes, and a command is shown whole', async () => {
+  const edit = { file_path: 'a.txt', old_string: 'tea', new_string: 'pot', replace_all: true }
+  await openChat([asked({ input: edit }), asked({ id: 'a2', input: { command: 'rm x\nrm y', timeout: 5 } })])
+  const [first, second] = [...screen.getByRole('log').querySelectorAll('section')]
+  expect(first.textContent).toContain('Everywhere in the file:- tea+ pot')
+  expect(second.textContent).toContain('rm x\nrm y\n{\n  "timeout": 5\n}')
+})
+
+test('questions need an answer each: a choice, several, or own words', async () => {
+  const questions = [
+    { question: 'Tea?', options: [{ label: 'Green' }, { label: 'Black' }] },
+    { question: 'With?', multiSelect: true, options: [{ label: 'Milk' }, { label: 'Sugar' }] },
+  ]
+  const user = await openChat([asked({ kind: 'question', input: { questions } })])
+  await user.click(screen.getByLabelText('Green'))
+  await user.click(screen.getByRole('button', { name: 'Send answer' }))
+  expect(screen.getByText('Please answer every question.')).toBeTruthy()
+  expect(calls).toHaveLength(0)
+  const [own, more] = screen.getAllByLabelText('Something else')
+  await user.type(own, 'Mint') // instead of Green
+  await user.click(screen.getByLabelText('Milk'))
+  await user.click(screen.getByLabelText('Sugar'))
+  await user.type(more, 'Honey')
+  await user.click(screen.getByRole('button', { name: 'Send answer' }))
+  expect(last()?.body.answer).toEqual({ allow: true, answers: { 'Tea?': 'Mint', 'With?': 'Milk, Sugar, Honey' } })
+})
+
+test('a plan is started or changed', async () => {
+  const user = await openChat([asked({ kind: 'plan', input: { plan: '# Buy tea' } })])
+  expect(screen.getByRole('heading', { name: 'Buy tea' })).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Start' }))
+  expect(last()?.body.answer).toEqual({ allow: true })
+})
+
+test('mode, model and stop', async () => {
+  const user = await openChat([], { is: 'working' })
+  await user.selectOptions(screen.getByLabelText('Model'), 'small')
+  expect(last()).toEqual({ action: 'model', body: { session: 's1', model: 'small' } })
+  await user.selectOptions(screen.getByLabelText('When it asks for your approval'), 'plan')
+  expect(last()).toEqual({ action: 'mode', body: { session: 's1', mode: 'plan' } })
+  expect((screen.getByLabelText('Model') as HTMLSelectElement).value).toBe('default') // until Agent Hub says so
+  await user.click(screen.getByRole('button', { name: 'Stop' }))
+  expect(last()).toEqual({ action: 'stop', body: { session: 's1' } })
+  await say({ type: 'state', state: CHAT })
+  expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+})
+
+test('a worker can be watched and stopped, but takes no messages', async () => {
+  const user = await start()
+  await user.click(screen.getByRole('button', { name: /pot.*at work/ }))
+  await waitFor(() => expect(streams.at(-1)).toContain('run=run-1&part=pot'))
+  const state = { kind: 'worker', is: 'working', name: 'pot', about: 'Claude, at work' } as const
+  await say({ type: 'hub', hub: HUB }, { type: 'all', items: [], state, files: null })
+  expect(screen.queryByLabelText('Message')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Stop' }))
+  expect(last()).toEqual({ action: 'stop', body: { run: 'run-1', part: 'pot' } })
+})
+
+test('the notes and files of the session are beside the chat', async () => {
+  const user = await openChat()
+  await say({ type: 'files', files: { ...FILES, notes: '# Next', files: [{ name: 'list.txt', size: 2048 }] } })
+  const side = within(screen.getByRole('complementary'))
+  expect(side.getByRole('heading', { name: 'Next' })).toBeTruthy()
+  await user.click(side.getByRole('button', { name: /list\.txt.*2 KB/ }))
+  expect(last()).toEqual({ action: 'file', body: { session: 's1', href: '/home/files/list.txt' } })
+})
+
+test('the agents show their version, their button and the command behind it', async () => {
+  const user = await start()
+  await user.click(screen.getByRole('button', { name: 'Agents and limits (2 to do)' }))
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByText('version 1.0.0, newest 2.0.0, signed in')).toBeTruthy()
+  expect(dialog.getByText('curl x | bash')).toBeTruthy()
+  await user.click(dialog.getByRole('button', { name: 'Update' }))
+  expect(last()).toEqual({ action: 'tool', body: { tool: 'claude' } })
+  await user.click(dialog.getByRole('button', { name: 'Close' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test('a limit that will not last is marked with the time when it is used up', async () => {
+  await start()
+  expect(screen.getByText(/⚠ about 60% a day, used up .*, starts again/)).toBeTruthy()
+  expect((screen.getByRole('meter') as HTMLMeterElement).value).toBe(50)
+})
+
+test('the title counts the sessions that need the owner, and Windows tells once', async () => {
+  const told: string[] = []
+  class Note {
+    static permission = 'granted'
+    constructor(text: string) {
+      told.push(text)
+    }
+  }
+  vi.stubGlobal('Notification', Note)
+  vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+  await start()
+  const [project] = HUB.projects!
+  const waiting = { ...HUB, projects: [{ ...project, sessions: [row({ id: 's1', name: 'Pot', is: 'waiting' })] }] }
+  await say({ type: 'hub', hub: waiting }, { type: 'hub', hub: { ...waiting } })
+  expect(document.title).toBe('(1) Agent Hub')
+  expect(told).toEqual(['Pot needs your answer.'])
+  await say({ type: 'hub', hub: HUB })
+  expect(document.title).toBe('Agent Hub')
+})
+
+test('a session that is gone leaves the window', async () => {
+  sessionStorage.setItem('agent-hub-shown', '{"session":"old"}')
+  await start()
+  await say({ type: 'gone' })
+  expect(screen.getByText(/Pick a session/)).toBeTruthy()
+  await waitFor(() => expect(streams).toHaveLength(2))
+})

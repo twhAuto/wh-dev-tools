@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Stands for systemd-run: starts the command without limits, and writes down the unit and what it was given.
+echo "$*" >>"$HOME/started"
+for word; do
+  shift
+  [[ $word == --unit=* ]] && echo $$ >"$HOME/${word#--unit=}"
+  [[ $word == -- ]] && break
+done
+exec "$@"

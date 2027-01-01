@@ -1,0 +1,147 @@
+# App
+
+The Agent Hub app is a window of its own for working with coding agents. Each project can have any
+number of sessions, and all of them can be at work at the same time. A session is a chat with Claude
+Code on this computer, with your login, settings and skills. Work goes on when you close the window,
+and also when you start the app again.
+
+## Install it
+
+It needs Linux or WSL with systemd, Python 3.12, Node.js 22.18 or newer, and Claude Code. Run this in
+a clone of this repository that stays where it is:
+
+```bash
+app/install.sh
+```
+
+It builds the page and makes the command `agent-hub` in `~/.local/bin`. After a `git pull`, run it
+again, and then `agent-hub restart`.
+
+To remove it, run `agent-hub end` and delete `~/.local/bin/agent-hub`. Your sessions are in
+`~/agent-hub/sessions`.
+
+## Open it
+
+| Command | What it does |
+| --- | --- |
+| `agent-hub` | opens a window in Edge or Chrome, without tabs or address bar |
+| `agent-hub address` | shows an address for a browser tab; it works once, within a minute |
+| `agent-hub restart` | starts the app again, and opens a window |
+| `agent-hub end` | ends the app; sessions at work go on, and the next start shows them again |
+
+The same page runs in both, so you can change between a window and a tab at any time, or use several
+at once.
+
+## Use it
+
+**On the left** are the assistant, which leads the work in all projects, and your projects with their
+sessions. **+** starts a session, and **Another folder…** starts one anywhere else: a project needs
+neither tickets nor Git. Earlier sessions from the terminal and VS Code are listed, too. A Claude
+session goes on where it stopped. For a Codex session, a new Claude session reads its log first.
+
+**In the middle** is the chat. Below it you choose the model and how often the session asks before it
+changes a file or runs a command. **Allow for this chat** is forgotten when the session's program
+ends, and is never written to the settings of a project.
+
+**On the right** are the notes of the session, its files, and the workers of tasks that the
+[task runner](task-runner.md) split. A worker takes no messages, because its brief holds all it may
+do. To change something, write to the session that started the task.
+
+- Before the first message in a folder, the app asks whether you trust it: the Claude Code settings of
+  a folder can run programs without asking. A yes counts for everything inside it. Folders that you
+  trusted in Claude Code count as well, except your whole home folder.
+- Each session has a folder of its own, with its notes and scratch files. The agent keeps the notes
+  short and current, and reads them when it goes on later. It may write there without asking.
+- When a session needs an answer, the title of the window says how many wait, and your computer tells
+  you if you allowed that.
+- Two programs that go on with the same session can mix up their work. The app asks before it sends a
+  message to a session that is open elsewhere.
+
+## Agents and limits
+
+**Agents and limits** shows Claude Code, Codex, Antigravity and Grok: whether each is installed and
+signed in, its version and the newest one. A button does the next step that is missing:
+
+| Button | What it does |
+| --- | --- |
+| **Install**, **Update** | runs the command that its maker gives for this, and then checks that the agent still answers |
+| **Sign in** | opens a terminal window in which you sign in; the app never sees the login |
+
+An agent cannot be updated while it is at work in the app or the task runner. Claude Code is compared
+with the stable version if you chose that in its settings.
+
+Below that is what you have used of each limit, how fast it rises, and when it starts again. If it
+goes on like this and would run out before, the app says so. Claude Code, Codex and Antigravity name
+these numbers themselves, without a message to a model. Grok does not.
+
+## What it costs the computer
+
+- The app itself may use 1 GB of memory and two processor cores. It ends when no window was open and
+  nothing was at work for ten minutes.
+- A session has one Claude Code program, which ends after 20 minutes without work. A command that runs
+  in the background counts as work. The next message starts it again.
+- Each session, with the commands it runs, has a limit for memory and processor cores, and all sessions
+  together have another. When a session needs more memory than that, Linux ends one of its programs,
+  and the rest of the computer goes on. What a session starts with the task runner comes on top, with
+  the runner's own limits.
+
+The limits are in `~/agent-hub/app.json`. Write only what you want to change, and run
+`agent-hub restart`. [`settings.ts`](../../app/server/settings.ts) lists all settings with their
+defaults:
+
+```json
+{ "memory": 6, "allMemory": 16 }
+```
+
+## What it keeps
+
+Everything stays on this computer, in `~/agent-hub`, which only you can read:
+
+| | |
+| --- | --- |
+| `sessions/<id>/session.json` | its name, folder, model and mode, and which Claude Code session it is |
+| `sessions/<id>/files` | its notes and scratch files |
+| `sessions/<id>/program` | what a running program reads and writes; it is deleted when the program ends |
+| `app.json` | your settings, and the folders you trust |
+| `usage.jsonl` | what was used of each limit, for 60 days |
+
+The chats themselves are only in the logs of Claude Code. Apart from the agents, the app asks the
+network for one thing: the newest version of each agent, every six hours and when you press **Look
+again**. Folders that the [task records](task-records.md#privacy) leave out are not in the list either.
+
+## Who can use it
+
+Whoever can talk to the app can run commands as you. So it listens only on this computer, and every
+request needs a key. The key is new at each start, and is in no file and no address: a window gets it
+for a code that works once. The app refuses requests from other web pages, and from other names for
+this computer.
+
+This does not protect you from a program that already runs as you. It could ask for a code, as the
+command `agent-hub` does, but it could also start an agent without the app.
+
+An answer can hold text from anywhere, such as a web page. The page therefore builds everything from
+plain text, runs no script but its own, and loads nothing from other addresses.
+
+## Where things are
+
+| | |
+| --- | --- |
+| `app/server/open.ts`, `main.ts` | the command, and the program behind the window |
+| `app/server/web.ts` | who may ask, and everything the page can ask for |
+| `app/server/hub.ts` | the sessions, the projects, trust and limits |
+| `app/server/chat.ts` | one chat: what it sends to Claude Code, and what follows from each answer |
+| `app/server/program.ts` | the program of a session, which goes on without the app |
+| `app/server/workers.ts` | what the task runner wrote down |
+| `app/server/tools.ts`, `usage.ts` | the agents with their buttons, and their limits |
+| `app/page` | the page, in React |
+| `app/test`, `app/page/*.test.tsx` | the tests, with stand-ins for the agents |
+| `extension/lib`, `extension/media/markdown.js` | what the app shares with the [extension](assistant.md): items, history, and how text is shown |
+
+The program of a session reads from a named pipe and writes to a log. The app writes down what it
+sends, with the place in that log. After a restart it reads both again in the same order, and so comes
+to the same state. That only works as long as everything a chat shows follows from these two, so the
+code that reads a line must not do anything else.
+
+Node.js runs the program from its TypeScript files, without a build. Only the page needs one: after a
+change, run `npm run build` in `app`, and `agent-hub restart`. The
+[tests](../../README.md#running-the-tests) cost nothing.

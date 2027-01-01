@@ -3,3 +3,5 @@ __pycache__/
 .env
 extension/home.json
 *.vsix
+app/node_modules/
+app/dist/

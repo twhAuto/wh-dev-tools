@@ -32,8 +32,8 @@ const readEnd = async log => {
   }
 }
 
-/** The last items of the session. A tool that never answered was stopped. */
-const readHistory = async log => {
+/** The last items of the session, up to a time. A tool that never answered was stopped. */
+const readHistory = async (log, until = Infinity) => {
   const items = new Items()
   for (const line of await readEnd(log)) {
     let entry
@@ -41,6 +41,9 @@ const readHistory = async log => {
       entry = JSON.parse(line)
     } catch {
       continue // the last line, while it is being written
+    }
+    if (Date.parse(entry.timestamp) >= until) {
+      break
     }
     const { attachment } = entry
     if (attachment?.type === 'queued_command' && attachment.origin?.kind === 'human') {

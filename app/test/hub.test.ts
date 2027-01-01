@@ -1,0 +1,306 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { afterEach, beforeEach, test } from 'node:test'
+
+import { Hub } from '../server/hub.ts'
+import type { Item, Row } from '../shared/types.ts'
+import { CLAUDE, hideAgents, makeHome, removeHome, until } from './world.ts'
+
+let home: string
+let project: string
+let hubs: Hub[]
+
+beforeEach(() => {
+  ;({ home, project } = makeHome())
+  hubs = []
+})
+afterEach(() => {
+  hubs.forEach(hub => hub.end())
+  removeHome(home)
+})
+
+const open = async () => {
+  const hub = new Hub()
+  hubs.push(hub)
+  await hub.start()
+  return hub
+}
+/** Start a session in the project, and send a message that the owner trusts the folder for. */
+const begin = async (hub: Hub, text: string, folder = project) => {
+  const id = hub.newSession(folder)
+  assert.equal(await hub.send(id, text, { trusts: folder }), null)
+  return { id, chat: await hub.chat(id) }
+}
+const listed = (sessions: object[]) => {
+  const last = Date.now() / 1000
+  const all = sessions.map(one => ({
+    agent: 'claude',
+    name: 'Old',
+    folder: project,
+    log: '/log',
+    last,
+    in_use: false,
+    ...one,
+  }))
+  fs.writeFileSync(
+    path.join(home, 'projects.json'),
+    JSON.stringify({ projects: [{ name: 'tea', folder: project, last, sessions: all }] }),
+  )
+}
+const rows = (hub: Hub): Row[] => (hub.state().projects ?? []).flatMap(({ sessions }) => sessions)
+const texts = (items: Item[]) => items.flatMap(item => ('text' in item ? [item.text] : []))
+
+test('a folder has to be trusted before anything starts in it', async () => {
+  const hub = await open()
+  const id = hub.newSession(project)
+  assert.deepEqual(await hub.send(id, 'hello', {}), { ask: 'trust', folder: project })
+  assert.deepEqual(await hub.send(id, 'hello', { trusts: home }), { ask: 'trust', folder: project }) // another one
+  assert.equal((await hub.chat(id)).isRunning, false)
+  assert.equal(await hub.send(id, 'hello', { trusts: project }), null)
+  const inside = path.join(project, 'inside')
+  fs.mkdirSync(inside)
+  assert.equal(await hub.send(hub.newSession(inside), 'hello', {}), null) // a yes counts for everything inside
+  const beside = path.join(home, 'tea-pot')
+  fs.mkdirSync(beside)
+  assert.deepEqual(await hub.send(hub.newSession(beside), 'hello', {}), { ask: 'trust', folder: beside })
+  const link = path.join(project, 'link')
+  fs.symlinkSync(beside, link)
+  assert.deepEqual(await hub.send(hub.newSession(link), 'hello', {}), { ask: 'trust', folder: beside }) // where it leads
+})
+
+test('a folder that Claude Code was told to trust counts, but not the whole home', async () => {
+  const projects = { [project]: { hasTrustDialogAccepted: true }, [home]: { hasTrustDialogAccepted: true } }
+  fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ projects }))
+  const hub = await open()
+  assert.equal(await hub.send(hub.newSession(project), 'hello', {}), null)
+  const other = path.join(home, 'other')
+  fs.mkdirSync(other)
+  assert.deepEqual(await hub.send(hub.newSession('~/other'), 'hello', {}), { ask: 'trust', folder: other })
+  assert.throws(() => hub.newSession('~/nowhere'), /no folder/)
+})
+
+test('any number of sessions work at the same time, each in limits of its own', async () => {
+  const hub = await open()
+  const all = await Promise.all([1, 2, 3, 4].map(() => begin(hub, 'long')))
+  await until(() => all.every(({ chat }) => chat.state().is === 'working'))
+  assert.equal(hub.busy, 4)
+  const given = () => fs.readFileSync(path.join(home, 'started'), 'utf8')
+  assert.match(given(), /set-property --runtime agenthubapp\.slice MemoryMax=12G CPUQuota=1600%/)
+  for (const { id } of all) {
+    await until(() => new RegExp(`--unit=agent-hub-${id}-\\w+\\.scope .*MemoryMax=4G`).test(given()))
+  }
+})
+
+test('messages go out in the order in which they were written', async () => {
+  const hub = await open()
+  const id = hub.newSession(project)
+  await Promise.all(['hello', 'noise', 'helper'].map(text => hub.send(id, text, { trusts: project })))
+  const { items } = await hub.chat(id)
+  assert.deepEqual(
+    items.flatMap(item => (item.kind === 'you' ? [item.text] : [])),
+    ['hello', 'noise', 'helper'],
+  )
+})
+
+test('a session keeps its name, folder, notes and choices for the next Agent Hub', async () => {
+  const first = await open()
+  const { id, chat } = await begin(first, 'hello')
+  await until(() => chat.state().is === 'idle' && chat.session.claude)
+  chat.setMode('plan')
+  await until(() => chat.state().mode === 'plan')
+  const { folder } = first.files(id)
+  fs.writeFileSync(path.join(folder, 'notes.md'), 'Buy milk')
+  fs.writeFileSync(path.join(folder, 'list.txt'), 'tea')
+  first.end()
+  const second = await open()
+  listed([])
+  await second.readProjects()
+  const [row] = rows(second)
+  assert.deepEqual([row.id, row.name, row.folder, row.is], [id, 'hello', project, null])
+  const { session } = await second.chat(id)
+  assert.deepEqual([session.claude, session.mode], [CLAUDE, 'plan'])
+  assert.deepEqual(second.files(id), { folder, notes: 'Buy milk', files: [{ name: 'list.txt', size: 3 }] })
+})
+
+test('a session that is at work goes on, and the next Agent Hub shows it at once', async () => {
+  const first = await open()
+  const { id, chat } = await begin(first, 'write')
+  await until(() => chat.state().is === 'waiting')
+  first.end()
+  const second = await open()
+  assert.equal(second.chats.get(id)?.state().is, 'waiting')
+  assert.equal(second.isAtWork, true)
+})
+
+test('a session whose files are damaged does not keep the others from starting', async t => {
+  const log = t.mock.method(console, 'error', () => {})
+  const first = await open()
+  const { id, chat } = await begin(first, 'long')
+  await until(() => chat.state().is === 'working')
+  const broken = path.join(home, 'agent-hub/sessions/0')
+  fs.cpSync(path.join(home, 'agent-hub/sessions', id, 'session.json'), path.join(broken, 'session.json'))
+  fs.cpSync(
+    path.join(home, 'agent-hub/sessions', id, 'program/process.json'),
+    path.join(broken, 'program/process.json'),
+  )
+  first.end()
+  const next = await open()
+  assert.equal(next.busy, 1)
+  assert.equal(log.mock.callCount(), 1)
+})
+
+test('the earlier messages are shown once, also when the program still runs', async () => {
+  const logs = path.join(home, '.claude/projects/tea')
+  fs.mkdirSync(logs, { recursive: true })
+  const write = (time: string, text: string) =>
+    fs.appendFileSync(
+      path.join(logs, `${CLAUDE}.jsonl`),
+      `${JSON.stringify({ type: 'user', timestamp: time, message: { role: 'user', content: text } })}\n`,
+    )
+  write('2020-01-01T00:00:00Z', 'before')
+  const first = await open()
+  const { chat } = await begin(first, 'write')
+  await until(() => chat.state().is === 'waiting' && chat.session.claude)
+  write(new Date(Date.now() + 1000).toISOString(), 'write') // Claude Code writes the same down
+  first.end()
+  const second = await open()
+  const again = await second.chat(chat.session.id)
+  assert.deepEqual(texts(again.items), ['before', 'write'])
+})
+
+test('an earlier session goes on in its folder, or in the project when that is gone', async () => {
+  const sessions = ['a', 'b'].map(letter => CLAUDE.replaceAll('1', letter))
+  listed([{ id: sessions[0] }, { id: sessions[1], folder: path.join(home, 'gone') }])
+  const hub = await open()
+  await hub.readProjects()
+  for (const session of sessions) {
+    const id = hub.openLog(project, session)
+    const chat = await hub.chat(id)
+    assert.deepEqual([chat.session.claude, chat.session.folder, chat.session.name], [session, project, 'Old'])
+    assert.equal(hub.openLog(project, session), id) // the same one
+  }
+  assert.equal(rows(hub).length, 2) // each is listed once
+  assert.throws(() => hub.openLog(project, 'unknown'), /no longer in the list/)
+})
+
+test('a session that is open elsewhere is only taken over after yes', async () => {
+  const { pid } = process
+  const start = fs.readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].split(' ')[19]
+  const running = path.join(home, '.claude/sessions')
+  fs.mkdirSync(running, { recursive: true })
+  fs.writeFileSync(path.join(running, `${pid}.json`), JSON.stringify({ sessionId: CLAUDE, pid, procStart: start }))
+  listed([{ id: CLAUDE }])
+  const hub = await open()
+  await hub.readProjects()
+  const id = hub.openLog(project, CLAUDE)
+  assert.deepEqual(await hub.send(id, 'hello', { trusts: project }), { ask: 'elsewhere' })
+  assert.equal(await hub.send(id, 'hello', { goesOn: true }), null)
+})
+
+test('a Codex session goes on in a chat that is told where its log is', async () => {
+  listed([{ id: 'codex-1', agent: 'codex', name: 'Pot', log: '/logs/codex-1' }])
+  const hub = await open()
+  await hub.readProjects()
+  const id = hub.openLog(project, 'codex-1')
+  await hub.send(id, 'arguments', { trusts: project })
+  const chat = await hub.chat(id)
+  await until(() => chat.state().is === 'idle' && chat.items.length === 2)
+  assert.match(texts(chat.items)[1], /log is \\"\/logs\/codex-1/)
+  assert.match(texts(chat.items)[1], /notes\.md/)
+  assert.ok(!texts(chat.items)[1].includes('--resume'))
+  assert.equal(hub.openLog(project, 'codex-1'), id)
+})
+
+test('there is one assistant, and a new one only when the old one is done', async () => {
+  fs.mkdirSync(path.join(home, 'agent-hub'))
+  fs.writeFileSync(path.join(home, 'agent-hub/app.json'), JSON.stringify({ assistantFolder: project }))
+  const hub = await open()
+  const id = hub.openAssistant(false)
+  assert.equal(hub.openAssistant(false), id)
+  await hub.send(id, 'arguments', { trusts: project })
+  const chat = await hub.chat(id)
+  await until(() => chat.items.length === 2)
+  assert.match(texts(chat.items)[1], /assistant of Agent Hub/)
+  assert.equal(hub.state().assistant?.id, id)
+  assert.deepEqual(rows(hub), [])
+  await hub.send(id, 'long', {})
+  assert.throws(() => hub.openAssistant(true), /still at work/)
+  chat.stop()
+  await until(() => chat.state().is === 'idle')
+  const next = hub.openAssistant(true)
+  assert.notEqual(next, id)
+  await hub.send(next, 'hello', {})
+  hub.end()
+  assert.equal((await open()).openAssistant(false), next)
+})
+
+test('a session has news when it is done and no window shows it', async () => {
+  const hub = await open()
+  listed([])
+  await hub.readProjects()
+  const { id, chat } = await begin(hub, 'hello')
+  await until(() => rows(hub)[0].hasNews)
+  hub.seen(id, 1)
+  assert.equal(rows(hub)[0].hasNews, false)
+  await hub.send(id, 'hello', {})
+  await until(() => chat.items.length === 4 && chat.state().is === 'idle')
+  assert.equal(rows(hub)[0].hasNews, false)
+})
+
+test('a folder where a session was only started here is listed, too', async () => {
+  const hub = await open()
+  await hub.readProjects()
+  assert.deepEqual(hub.state().projects, [])
+  await begin(hub, 'hello')
+  assert.deepEqual(
+    hub.state().projects?.map(({ name, folder }) => [name, folder]),
+    [['tea', project]],
+  )
+})
+
+test('when the projects cannot be read, the list says why', async () => {
+  fs.writeFileSync(path.join(home, 'projects.json'), 'oh no')
+  const hub = await open()
+  await hub.readProjects()
+  assert.match(hub.state().problem ?? '', /JSON/)
+})
+
+test('Claude Code is not updated while a session is at work', async () => {
+  const hub = await open()
+  const { chat } = await begin(hub, 'long')
+  await until(() => chat.state().is === 'working')
+  await assert.rejects(hub.pressTool('claude'), /at work/)
+})
+
+test('it looks by itself at the agents, their use, their models and the split tasks', async t => {
+  hideAgents(home)
+  t.mock.method(globalThis, 'fetch', async () => new Response('{"latest": "9.9.9"}'))
+  const run = path.join(home, 'agent-hub/runs/20270102-120000-ah-5')
+  fs.mkdirSync(run, { recursive: true })
+  const start = fs.readFileSync(`/proc/${process.pid}/stat`, 'utf8').split(') ')[1].split(' ')[19]
+  const parts = [{ name: 'pot', agent: 'codex', minutes: 20 }]
+  fs.writeFileSync(path.join(run, 'plan.json'), JSON.stringify({ ticket: 'AH-5', branch: 'feat/ah-5-pot', parts }))
+  fs.writeFileSync(
+    path.join(run, 'run.json'),
+    JSON.stringify({ result: 'running', process: { pid: process.pid, start } }),
+  )
+  const hub = await open()
+  const chat = await hub.chat(hub.newSession(project))
+  let told = 0
+  hub.on('changed', () => told++)
+  assert.equal(hub.isAtWork, true) // it does not know the agents yet
+  hub.watch()
+  const tool = (id: string) => hub.state().tools.find(one => one.id === id)
+  await until(() => !hub.isAtWork && hub.state().usage.length === 1 && hub.state().runs.length === 1)
+  await until(() => chat.models.length === 2)
+  assert.deepEqual(
+    [hub.state().usage[0].agent, tool('codex')?.version, tool('grok')?.version],
+    ['Codex', '0.100.0', null],
+  )
+  await until(() => told > 0)
+  // The worker is Codex, so only Claude Code can be updated.
+  await assert.rejects(hub.pressTool('codex'), /at work/)
+  await hub.pressTool('claude')
+  assert.equal(tool('claude')?.version, '9.9.9')
+})
