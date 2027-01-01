@@ -31,18 +31,20 @@ no work is lost.
 
 To start using the files in a repository:
 
-1. Add these two lines to its `AGENTS.md`, where the shared rules should appear:
+1. Here, add the repository and its backlog to the table under **Tickets** in
+   [`AGENTS.md`](AGENTS.md).
+2. Add these two lines to its `AGENTS.md`, where the shared rules should appear:
 
    ```markdown
    <!-- shared-rules:begin -->
    <!-- shared-rules:end -->
    ```
 
-2. Copy [`shared-files.py`](scripts/dev/shared-files.py) to its `scripts/dev/` and run
+3. Copy [`shared-files.py`](scripts/dev/shared-files.py) to its `scripts/dev/` and run
    `update`.
-3. In the rest of its `AGENTS.md`, name its integration branch, its checks and the doc
+4. In the rest of its `AGENTS.md`, name its integration branch, its checks and the doc
    that owns each topic. The skills refer to these.
-4. Add `check` to its CI.
+5. Add `check` to its CI.
 
 ## Changing a shared file
 
