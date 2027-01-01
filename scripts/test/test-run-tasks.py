@@ -296,8 +296,9 @@ pid = json.loads((home / 'run.json').read_text())['process']['pid']
         self.assertFalse((self.home / 'agent-hub/runs').exists())
 
     def test_stopping_a_run_stops_its_workers(self):
-        self.stop(self.command(self.code(does='time.sleep(30)')), self.home / 'args-page')
-        self.assertEqual('Stopped', self.summary()['reason'])
+        ends = 'import signal; signal.signal(signal.SIGTERM, lambda *_: os._exit(1)); write(home / "ready"); time.sleep(30)'
+        self.stop(self.command(self.code(does=ends)), self.home / 'ready')
+        self.assertEqual(('Stopped', 'Stopped'), (self.summary()['reason'], self.record('page')['reason']))
 
     def test_stopping_a_run_during_checkout_starts_no_worker(self):
         hook = self.repo / '.git/hooks/post-checkout'

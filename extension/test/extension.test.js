@@ -537,6 +537,9 @@ test('the owner watches a worker while it works, and sees how it ended', async (
       await until(() => opened.at(-1) === `${inRun('trees', tree, 'a.js')}:${number}`)
     }
   }
+  const web = `https://a.b${inRun('trees/page/a.js')}`
+  panel.receive({ type: 'link', href: web })
+  await until(() => opened.at(-1) === web) // not a file of the worker
   await keep('page/stderr.log', 'no login\n')
   await keep('page/record.json', { result: 'failed', seconds: 70, reason: 'Exited 1; inspect its stderr.log' })
   await keep('run.json', { result: 'failed', checks: [] })

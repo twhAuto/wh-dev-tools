@@ -106,7 +106,7 @@ out of public repositories: they include the agents' full output.
 | `<part>/record.json` | agent, model, time, tokens, result, and the reason for a failure |
 | `<part>/brief.txt`, `report.md` | what the worker was told and what it reported |
 | `<part>/part.patch` | what it changed |
-| `<part>/stopped` | nothing; it is there when you stopped the worker in VS Code |
+| `<part>/stopped` | nothing; it means that somebody asked to stop the worker, and `record.json` says how it ended |
 | `<part>/stdout.log` | its full output as it works, one JSON message per line |
 | `<part>/stderr.log` | its warnings and errors, as plain text |
 | `check.log`, `check-errors.log` | the output of the check |

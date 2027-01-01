@@ -138,8 +138,9 @@ class Worker extends Tab {
       })
       return
     }
-    const { href } = message
-    super.received(href ? { ...message, href: href.replace(`${this.folders[0]}/`, '') } : message) // it may have moved
+    const own = `${this.folders[0]}/`
+    const file = message.href?.replace(/^file:\/\//, '')
+    super.received(file?.startsWith(own) ? { ...message, href: file.slice(own.length) } : message) // it may have moved
   }
 }
 

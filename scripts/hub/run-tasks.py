@@ -298,7 +298,7 @@ def run_part(review, repo, commit, plan, part, run, stop):
     except (OSError, RuntimeError, ValueError) as error:
         record['result'] = 'failed'
         stop.set()
-        # The VS Code extension leaves this file when the user stops a worker. The exit code does not tell.
+        # The file is there when somebody asked to stop the worker. Its exit code does not tell.
         record['reason'] = 'Stopped' if (folder / 'stopped').exists() else explain(error, part['minutes'])
     finally:
         record['seconds'] = round(time.monotonic() - started)
@@ -388,6 +388,9 @@ def run_plan(review, repo, plan, source, run):
                 records = [job.result() for job in jobs]
             except KeyboardInterrupt:
                 stop.set()
+                for part in plan['parts']:
+                    if (run / part['name']).is_dir():
+                        (run / part['name'] / 'stopped').touch()
                 # A worker that was just starting has no scope to stop yet, so ask until all have ended.
                 while wait(jobs, timeout=1).not_done:
                     stop_scopes(f'agent-hub-{run.name}-*.scope')
