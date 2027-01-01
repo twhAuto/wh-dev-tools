@@ -36,7 +36,7 @@ class Panel {
 }
 const at = file => ({ path: file })
 let commands, settings, panels, said, press, tree, view, serializer, opened
-const say = (...words) => (said.push(words[0]), Promise.resolve(press))
+const say = async (...words) => (said.push(words[0]), typeof press === 'function' ? press() : press)
 const vscode = {
   EventEmitter: Emitter,
   TreeItem: class { constructor(label, collapsibleState) { Object.assign(this, { label, collapsibleState }) } },
@@ -267,15 +267,15 @@ test('a link does not widen what the owner trusts', async () => {
   }
   const [one, two] = [path.join(folder, 'shop/one'), path.join(folder, 'shop/two')]
   await context.globalState.update('trusted', [one])
-  assert.deepEqual([await view.trusts(one), await view.trusts(two)], [true, false])
+  assert.deepEqual([await view.trusts(one), await view.trusts(two)], [one, null])
   await fs.symlink(path.join(folder, 'real'), path.join(one, 'link'))
-  assert.equal(await view.trusts(path.join(one, 'link')), false) // it leads out of the trusted folder
+  assert.equal(await view.trusts(path.join(one, 'link')), null) // it leads out of the trusted folder
   await fs.rm(one, { recursive: true })
   await fs.symlink(path.join(folder, 'shop'), one) // the trusted folder is now a link to the one around it
-  assert.deepEqual([await view.trusts(one), await view.trusts(two)], [false, false])
+  assert.deepEqual([await view.trusts(one), await view.trusts(two)], [null, null])
   assert.equal(said.at(-2), `Do you trust everything in ${path.join(folder, 'shop')}?`) // where it really is
   vscode.workspace.workspaceFolders = [{ uri: { fsPath: one } }, { uri: { fsPath: '/no/such/folder' } }]
-  assert.equal(await view.trusts(two), true) // VS Code has asked for the folder behind this link
+  assert.equal(await view.trusts(two), two) // VS Code has asked for the folder behind this link
   vscode.workspace.workspaceFolders = undefined
 })
 
@@ -308,6 +308,29 @@ test('a chat starts the newest Claude Code at that moment, or the one in the set
   assert.equal(started[0].claude, '/new/anthropic.claude-code')
   settings.claude = '/my/claude'
   assert.equal(await view.claude(), '/my/claude')
+})
+
+test('a chat starts in the folder that the owner said yes to, and in no other', async () => {
+  const [yes, other, link] = ['asked/yes', 'asked/other', 'asked/link'].map(name => path.join(folder, name))
+  await fs.mkdir(yes, { recursive: true })
+  await fs.mkdir(other)
+  await fs.symlink(yes, link)
+  await context.globalState.update('trusted', [])
+  const whileAsked = change => async () => (await change(), 'Trust this folder')
+
+  await view.start({ folder: link })
+  press = whileAsked(async () => (await fs.rm(link), await fs.symlink(other, link)))
+  panels[0].receive({ type: 'send', text: 'hello' })
+  await until(is(panels[0], 'idle'))
+  assert.deepEqual([said, started[0].folder], [[`Do you trust everything in ${yes}?`], yes])
+
+  await context.globalState.update('trusted', [])
+  await view.start({ folder: yes })
+  press = whileAsked(async () => (await fs.rm(yes, { recursive: true }), await fs.symlink(other, yes)))
+  panels[1].receive({ type: 'send', text: 'hello' })
+  await until(() => said.length === 3)
+  assert.match(said[2], /replaced by a link/)
+  assert.deepEqual([panels[1].last('unsent').text, started.length], ['hello', 1])
 })
 
 test('a limit that could not be set is told once', async () => {

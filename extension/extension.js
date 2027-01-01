@@ -85,17 +85,29 @@ class Conversation {
     })
   }
 
-  /** Send a message. Only this can start the program, so the owner is asked here what has to be asked before. */
+  /** Ask the owner what has to be asked before the program starts, and say whether it may. */
+  async mayStart() {
+    const { chat, hubView } = this
+    const folder = await hubView.trusts(chat.folder)
+    if (!folder || !(await hubView.mayGoOn(chat.session))) {
+      return false
+    }
+    chat.claude = await hubView.claude()
+    if ((await fs.realpath(folder)) !== folder) {
+      throw new Error(`${folder} was replaced by a link to another folder. Nothing was started.`)
+    }
+    chat.folder = folder // not the name it was opened by, which can lead somewhere else since the question
+    return true
+  }
+
+  /** Send a message. Only this can start the program. */
   async send(text) {
     const { chat, hubView } = this
     this.unsent++
     let maySend = false
     try {
       await this.sending // one after the other, in the order in which they were written
-      maySend = chat.isRunning || ((await hubView.trusts(chat.folder)) && (await hubView.mayGoOn(chat.session)))
-      if (!chat.isRunning) {
-        chat.claude = await hubView.claude()
-      }
+      maySend = chat.isRunning || (await this.mayStart())
     } finally {
       this.unsent--
       if (maySend && hubView.conversations.has(this)) {
@@ -299,7 +311,10 @@ class HubView {
     }
   }
 
-  /** Whether the owner trusts a folder. Claude Code asks this only in the terminal, and runs the hooks of the folder. */
+  /**
+   * Where a folder really is when the owner trusts it, and else null. Claude Code asks this only in the
+   * terminal, and runs the hooks of the folder.
+   */
   async trusts(folder) {
     const { globalState } = this.context
     const real = await fs.realpath(folder)
@@ -307,17 +322,18 @@ class HubView {
     const trusted = globalState.get('trusted') ?? []
     const open = (vscode.workspace.workspaceFolders ?? []).map(({ uri }) => fs.realpath(uri.fsPath).catch(() => null))
     if (hub.isInside(real, [...trusted, ...(await Promise.all(open)).filter(Boolean)])) { // VS Code has asked for the open ones
-      return true
+      return real
     }
     const go = 'Trust this folder'
     const pressed = await vscode.window.showWarningMessage(`Do you trust everything in ${real}?`, {
       modal: true,
       detail: 'A chat in a folder uses its Claude Code settings. They can run programs without asking you.',
     }, go)
-    if (pressed === go) {
-      await globalState.update('trusted', [...trusted, real])
+    if (pressed !== go) {
+      return null
     }
-    return pressed === go
+    await globalState.update('trusted', [...trusted, real])
+    return real
   }
 
   /** Whether to go on with a session, also when another window or terminal has it open. */
