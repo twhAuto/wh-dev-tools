@@ -21,7 +21,8 @@ extension/install.sh
 ```
 
 Then run **Developer: Reload Window**. VS Code keeps a copy of the extension, but takes the scripts
-and guides from the clone. After a `git pull`, install it again.
+and guides from the clone. After a `git pull`, install it again, in a new terminal: one that was open
+when the window was reloaded can have lost its connection to VS Code. The script says so if it has.
 
 To remove it, run `code --uninstall-extension wh-dev-tools.agent-hub`.
 
