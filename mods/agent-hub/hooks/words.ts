@@ -15,6 +15,9 @@ export const rules = (hub: string) => `The owner turned on Agent Hub in this cha
 export const off =
   'The owner turned off Agent Hub in this chat. Its rules and its picked project no longer apply.'
 
+export const cleared =
+  'In the Agent Hub panel nothing is picked any more. What was picked before no longer says what the messages of the owner are about: if a message does not say which project it means, ask.'
+
 /** What the assistant reads with the owner's next message after they picked something. */
 export const picked = ({ project, session }: Pick) => {
   // A name can hold anything that was typed in a chat, so it stays inside quotes.

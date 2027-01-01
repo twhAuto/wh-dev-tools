@@ -45,7 +45,8 @@ def project(folder):
             return place
         if (place / '.git').is_file():
             worktree = WORKTREE.fullmatch((place / '.git').read_text(encoding='utf-8'))
-            return Path(worktree[1]) if worktree else place
+            # The repository of a worktree can be gone too, for example because it was moved.
+            return Path(worktree[1]) if worktree and is_repository(Path(worktree[1])) else place
     return folder
 
 
@@ -88,41 +89,48 @@ def codex_names():
     return names
 
 
-def sessions(since):
-    """Every session that a person started and that was used since then, latest first."""
-    skipped, names, found = records.skip_list(), codex_names(), []
+def sessions(since, skipped, keep):
+    """The sessions that a person started and used since then, and the one to keep, by project."""
+    names, found = codex_names(), {}
     logs = [('claude', log) for log in records.CLAUDE_LOGS.glob('*/*.jsonl')]
     logs += [('codex', log) for log in records.CODEX_LOGS.rglob('*.jsonl')]
     for agent, path in logs:
         last = path.stat().st_mtime
-        log = records.open_log(agent, path) if last >= since else None
+        log = records.open_log(agent, path) if last >= since or keep and keep in path.name else None
         if not log or log.helper or skipped(log.folder) or Path(log.folder).is_relative_to('/tmp'):
             continue
         if agent == 'codex' and log.session not in names:  # a review or a worker, which has no name
             continue
-        found.append({'agent': agent, 'id': log.session, 'name': names.get(log.session), 'folder': log.folder,
-                      'log': str(path), 'last': last})
-    return sorted(found, key=lambda session: session['last'], reverse=True)
+        place = project(log.folder)
+        if not skipped(place):  # a worktree can be outside the folder of its repository
+            found.setdefault(place, []).append({
+                'agent': agent, 'id': log.session, 'name': names.get(log.session), 'folder': log.folder,
+                'log': str(path), 'last': last})
+    return found
 
 
-def projects(now):
+def latest(found, keep):
+    """The latest sessions, and the one to keep when it is not among them."""
+    found = sorted(found, key=lambda session: session['last'], reverse=True)
+    return found[:SESSIONS] + [session for session in found[SESSIONS:] if session['id'] == keep]
+
+
+def projects(now, keep=None):
     """The projects, latest first, each with the sessions that may have worked on it."""
-    own, used = {}, {}
-    for session in sessions(now - DAYS * records.DAY):
-        place = project(session['folder'])
-        own.setdefault(place, []).append(session)
-        used.setdefault(place, session['last'])
-    for place in list(own):
+    skipped = records.skip_list()
+    own = sessions(now - DAYS * records.DAY, skipped, keep)
+    used = {place: max(session['last'] for session in found) for place, found in own.items()}
+    for place in own:
         for repository in repositories(place):
-            used[repository] = max(used.get(repository, 0), last_git_use(repository))
+            if not skipped(repository):
+                used[repository] = max(used.get(repository, 0), last_git_use(repository))
     shown = []
     for place, last in sorted(used.items(), key=lambda item: item[1], reverse=True):
         # A session that started in the folder around a repository may have worked on the repository.
         around = own.get(place.parent, []) if is_repository(place) else []
-        latest = sorted(own.get(place, []) + around, key=lambda session: session['last'], reverse=True)[:SESSIONS]
         twin = any(other != place and other.name == place.name for other in used)
         shown.append({'name': f'{place.parent.name}/{place.name}' if twin else place.name or str(place),
-                      'folder': str(place), 'last': last, 'sessions': [dict(session) for session in latest]})
+                      'folder': str(place), 'last': last, 'sessions': [dict(session) for session in latest(own.get(place, []) + around, keep)]})
     named = {}
     for session in (session for entry in shown for session in entry['sessions']):
         if session['agent'] == 'claude' and session['log'] not in named:
@@ -133,8 +141,9 @@ def projects(now):
 
 
 def main():
-    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
-    print(json.dumps({'projects': projects(time.time())}))
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--keep', metavar='ID', help='a session to list even when it is not among the latest')
+    print(json.dumps({'projects': projects(time.time(), parser.parse_args().keep)}))
 
 
 if __name__ == '__main__':

@@ -25,9 +25,13 @@ New chats have it from then on. `claude plugin uninstall agent-hub@wh-dev-tools`
 2. Pick a project. To go on with earlier work, pick one of its sessions with **Go on here**.
 3. Say what you want done. The assistant learns what you picked together with your message.
 
-**Open** shows a Claude session in a tab of its own. It is there only in VS Code. A session that
-wrote to its log in the last five minutes is marked as in use and cannot be picked, so that no two
-agents do the same work. `/hub off` ends it in this chat.
+**Open** shows a Claude session in a tab of its own. It is there only in VS Code. `/hub off` ends it
+in this chat.
+
+A session that wrote to its log in the last five minutes is marked as in use and cannot be picked.
+This is how things were when the list was last read, so a chat that is waiting for you, or that was
+resumed a moment ago, can still look free. The list is read again just before the assistant learns
+what you picked. A pick that is in use by then, or no longer listed, is dropped and the panel says so.
 
 A project is a Git repository, or another folder in which a session started. A session that started
 in the folder around a repository is listed under each repository there, because its log does not
@@ -36,9 +40,9 @@ say which one it worked on. Folders in `~/agent-hub/skip.txt` are left out, as i
 
 ## What it reads and keeps
 
-- `scripts/hub/list-sessions.py` reads names and folders from the logs of Claude Code and Codex when
-  the panel opens, after each answer and on **Refresh**. They are kept only in the memory of the
-  chat. Nothing stays running between two readings.
+- `scripts/hub/list-sessions.py` reads names and folders from the logs of Claude Code and Codex
+  when the panel opens, after each answer, on **Refresh** and before the assistant learns of a
+  pick. They are kept only in the memory of the chat. Nothing stays running between two readings.
 - The assistant gets only the project or session that you pick. For a session it also gets the
   place of the log, and reads the end of it to see where the work stopped.
 

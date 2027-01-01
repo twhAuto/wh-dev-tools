@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Hub, Pick, Project, Session } from '../types'
-import { off, picked, rules } from './words'
+import { cleared, off, picked, rules } from './words'
 
 const PANE = 'agent-hub'
 const SESSION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
@@ -13,7 +13,7 @@ const START: Hub = {
   problem: null,
   pick: null,
   knowsRules: false,
-  knowsPick: false,
+  told: null,
 }
 const hub = atom({ plugin: 'agent-hub', key: 'hub' } as const, START, { shape: 'hub-1' })
 
@@ -23,15 +23,64 @@ const change = ($: EngineInterface, part: Partial<Hub>) =>
 /** The folder of wh-dev-tools, which holds this mod and the tools of the hub. */
 const home = ($: EngineInterface) => $.plugin.root.replace(/\/mods\/agent-hub\/?$/, '')
 
+const keyOf = (pick: Pick | null) =>
+  pick && JSON.stringify([pick.project.folder, pick.session?.id ?? null])
+
+const nameOf = (pick: Pick) =>
+  pick.session === null ? pick.project.name : (pick.session.name ?? 'a session without a name')
+
+/** What the assistant has to read so that it knows the rules and the pick. */
+const news = ($: EngineInterface, { knowsRules, pick, told }: Hub) => [
+  ...(knowsRules ? [] : [rules(home($))]),
+  ...(pick && (!knowsRules || keyOf(pick) !== told) ? [picked(pick)] : []),
+  ...(!pick && told ? [cleared] : []),
+]
+
+/** The pick as the new list has it, or null when it can no longer be picked. */
+const stillThere = ({ pick, told }: Hub, projects: Project[]): Pick | null => {
+  const project = projects.find(one => one.folder === pick?.project.folder)
+
+  if (!pick || !project || pick.session === null) {
+    return project ? { project, session: null } : null
+  }
+
+  const session = project.sessions.find(one => one.id === pick.session?.id)
+  // Once the assistant goes on with a session here, its old chat may write to the log again.
+  const isFree = session && (!session.in_use || keyOf(pick) === told)
+
+  return isFree ? { project, session } : null
+}
+
 const refresh = async ($: EngineInterface) => {
   try {
-    const list = await $.process.run(['python3', `${home($)}/scripts/hub/list-sessions.py`])
+    const kept = (await read($, hub)).pick?.session
+    const list = await $.process.run([
+      'python3',
+      `${home($)}/scripts/hub/list-sessions.py`,
+      ...(kept ? [`--keep=${kept.id}`] : []),
+    ])
 
     if (list.exitCode !== 0) {
       throw new Error(list.stderr.trim().split('\n').at(-1) || 'the script failed')
     }
 
-    await change($, { projects: JSON.parse(list.stdout).projects, problem: null })
+    const projects: Project[] = JSON.parse(list.stdout).projects
+    const lost: string[] = []
+    await update($, hub, now => {
+      // A session that was picked while the list was read may be missing from it.
+      const isRead = now.pick?.session?.id === kept?.id || now.pick?.session === null
+      const pick = isRead ? stillThere(now, projects) : now.pick
+
+      if (now.pick && !pick) {
+        lost.push(nameOf(now.pick))
+      }
+
+      return { ...now, projects, problem: null, pick }
+    })
+
+    if (lost.length > 0) {
+      $.ui.toast(`Agent Hub: ${lost[0]} is in use or no longer listed, so it is not picked any more.`)
+    }
   } catch (error) {
     await change($, { problem: error instanceof Error ? error.message : String(error) })
   }
@@ -61,12 +110,6 @@ const age = (now: number, last: number) => {
   return minutes < 48 * 60 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} days ago`
 }
 
-const isSame = (one: Pick | null, other: Pick | null) =>
-  one?.project.folder === other?.project.folder && one?.session?.id === other?.session?.id
-
-const nameOf = (pick: Pick) =>
-  pick.session === null ? pick.project.name : (pick.session.name ?? 'a session without a name')
-
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -86,41 +129,32 @@ export const register: Register = on => {
       return { text: 'Agent Hub is off in this chat.', context: [off] }
     }
 
-    await change($, { isOn: true, knowsRules: true })
+    await change($, { isOn: true })
     await $.ui.open({ id: PANE, title: 'Agent Hub' })
     await refresh($)
+    const now = await read($, hub)
+    await change($, { knowsRules: true, told: keyOf(now.pick) })
 
     return {
       text: 'Agent Hub is on. Pick a project or a session in the panel, then say what you want done.',
-      context: [rules(home($))],
+      context: news($, { ...now, knowsRules: false }),
     }
   })
 
   on('prompt.submit', async ($, e, next) => {
+    const before = await read($, hub)
+
+    if (!before.isOn || e.command || e.isMeta || news($, before).length === 0) {
+      return next(e)
+    }
+
+    // The list may be old by now, and a session that is in use again must not be handed over.
+    await refresh($)
     const now = await read($, hub)
-
-    if (!now.isOn || e.command || e.isMeta) {
-      return next(e)
-    }
-
-    const news = [
-      ...(now.knowsRules ? [] : [rules(home($))]),
-      ...(now.knowsPick || now.pick === null ? [] : [picked(now.pick)]),
-    ]
-
-    if (news.length === 0) {
-      return next(e)
-    }
-
-    const entered = await next({ ...e, context: [...(e.context ?? []), ...news] })
+    const entered = await next({ ...e, context: [...(e.context ?? []), ...news($, now)] })
 
     if (!('drop' in entered)) {
-      // The owner may have picked something else while the message was on its way.
-      await update($, hub, then => ({
-        ...then,
-        knowsRules: true,
-        knowsPick: then.knowsPick || isSame(then.pick, now.pick),
-      }))
+      await change($, { knowsRules: true, told: keyOf(now.pick) })
     }
 
     return entered
@@ -132,7 +166,7 @@ export const register: Register = on => {
 
     // One made ahead of time takes no place yet, and a helper has a chat of its own.
     if (done.messages && e.agentId === undefined && e.trigger !== 'precompute') {
-      await change($, { knowsRules: false, knowsPick: false })
+      await change($, { knowsRules: false })
     }
 
     return done
@@ -140,7 +174,7 @@ export const register: Register = on => {
 
   on('session.end', async ($, e, next) => {
     if (e.reason === 'clear') {
-      await change($, { knowsRules: false, knowsPick: false })
+      await change($, { knowsRules: false, told: null })
     }
 
     return next(e)
@@ -160,8 +194,8 @@ export const register: Register = on => {
     const now = await $.clock.now()
     const self = await $.session.id()
     const choose = (project: Project, session: Session | null) =>
-      change($, { pick: { project, session }, knowsPick: false })
-    const project = pick && (projects.find(one => one.folder === pick.project.folder) ?? pick.project)
+      change($, { pick: { project, session } })
+    const project = pick?.project
 
     const sessionRow = (within: Project, session: Session) => {
       const isSelf = session.id === self
@@ -206,7 +240,7 @@ export const register: Register = on => {
               <Button
                 key="back"
                 label="All projects"
-                onPress={() => change($, { pick: null, knowsPick: false })}
+                onPress={() => change($, { pick: null })}
               />
               {pick?.session && (
                 <Button

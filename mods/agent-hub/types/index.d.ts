@@ -25,9 +25,10 @@ export type Hub = {
   /** Why the list could not be read. */
   problem: string | null
   pick: Pick | null
-  /** Whether the assistant has read the rules, and the pick, since its memory was last cleared. */
+  /** Whether the assistant has read the rules since its memory was last cleared or shortened. */
   knowsRules: boolean
-  knowsPick: boolean
+  /** The pick that the assistant goes by, as `keyOf` writes it. */
+  told: string | null
 }
 
 declare module 'claude-code' {

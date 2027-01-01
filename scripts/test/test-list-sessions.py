@@ -43,8 +43,8 @@ class ListSessionsTest(unittest.TestCase):
             with (self.home / '.codex/session_index.jsonl').open('a') as index:
                 index.write(json.dumps({'id': name, 'thread_name': title}) + '\n')
 
-    def list(self):
-        ran = subprocess.run([sys.executable, str(TOOL)], capture_output=True, text=True, timeout=20,
+    def list(self, *options):
+        ran = subprocess.run([sys.executable, str(TOOL), *options], capture_output=True, text=True, timeout=20,
                              env={'HOME': str(self.home), 'PATH': os.environ['PATH']})
         self.assertEqual((ran.returncode, ran.stderr), (0, ''))
         return json.loads(ran.stdout)['projects']
@@ -103,6 +103,22 @@ class ListSessionsTest(unittest.TestCase):
         project, = self.list()
         self.assertEqual([session['id'] for session in project['sessions']], ['one'])
 
+    def test_a_skipped_repository_does_not_come_back_through_its_surroundings(self):
+        for name in ('all/diary', 'all/game'):
+            self.repository(name)
+        self.file('trees/diary-2/.git', f'gitdir: {self.home}/all/diary/.git/worktrees/diary-2\n')
+        self.claude('around', 'all', 1)
+        self.claude('worktree', 'trees/diary-2', 1)
+        self.file('agent-hub/skip.txt', f'{self.home}/all/diary\n')
+        projects = self.list('--keep=worktree')
+        self.assertEqual({project['name'] for project in projects}, {'all', 'game'})
+        self.assertEqual({session['id'] for project in projects for session in project['sessions']}, {'around'})
+
+    def test_a_worktree_whose_repository_is_gone_is_a_project_of_its_own(self):
+        self.file('game-12/.git', f'gitdir: {self.home}/moved/game/.git/worktrees/game-12\n')
+        self.claude('one', 'game-12', 1)
+        self.assertEqual([project['folder'] for project in self.list()], [str(self.home / 'game-12')])
+
     def test_a_worktree_belongs_to_its_repository_also_when_it_is_gone(self):
         self.repository('all/game', hours=90)
         self.file('all/game-12/.git', f'gitdir: {self.home}/all/game/.git/worktrees/game-12\n')
@@ -148,6 +164,16 @@ class ListSessionsTest(unittest.TestCase):
         for number in range(10):
             self.claude(f'{number}', 'game', number + 1)
         self.assertEqual([session['id'] for session in self.list()[0]['sessions']], list('01234567'))
+
+    def test_the_session_to_keep_is_listed_however_old_it_is(self):
+        (self.home / 'game').mkdir()
+        for number in range(9):
+            self.claude(f'{number}', 'game', number + 1)
+        self.claude('old', 'game', 40 * 24)
+        self.codex('older', 'game', 50 * 24, 'Draw')
+        for keep in ('8', 'old', 'older', '3'):
+            listed = [session['id'] for session in self.list(f'--keep={keep}')[0]['sessions']]
+            self.assertEqual(listed, [*'01234567', *([] if keep == '3' else [keep])])
 
     def test_without_any_log_the_list_is_empty(self):
         self.assertEqual(self.list(), [])

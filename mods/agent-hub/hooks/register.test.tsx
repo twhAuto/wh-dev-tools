@@ -38,6 +38,7 @@ const engine = (on: On, projects: Project[]) => {
     drop: false,
     isSkipped: false,
     whileSubmitting: async () => {},
+    whileReading: async () => {},
   }
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: SELF }))
@@ -58,8 +59,9 @@ const engine = (on: On, projects: Project[]) => {
     seen.toasts.push(String(e.text))
     return { value: undefined }
   })
-  on('process.run', (_, e) => {
+  on('process.run', async (_, e) => {
     seen.runs.push(e.argv)
+    await seen.whileReading()
     return {
       value: {
         exitCode: seen.fails ? 1 : 0,
@@ -292,6 +294,108 @@ test('a summary that leaves the chat as it is changes nothing', async ($, on) =>
   await say($)
 
   expect(seen.context).toEqual([[]])
+})
+
+describe('a pick that no longer holds', () => {
+  const pickSession = async ($: Engine) => {
+    await hub($)
+    const ui = await panel($)
+    await ui.press({ key: 'project-/home/me/game' })
+    await ui.press({ key: `go-on-${ID}` })
+    return ui
+  }
+
+  for (const [what, later] of [
+    ['a session that is in use by now', [game(session({ in_use: true }))]],
+    ['a session that is no longer listed', [game()]],
+    ['a project that is no longer listed', [tools]],
+  ] as const) {
+    test(`${what} does not reach the assistant`, async ($, on) => {
+      const seen = engine(on, [game(session({}))])
+      const ui = await pickSession($)
+
+      seen.projects = [...later]
+      await say($)
+
+      expect(seen.context).toEqual([[]])
+      expect(seen.toasts.length).toBe(1)
+      expect(seen.toasts[0]).toContain('Fix the login')
+      expect(await ui.find({ text: 'What do you want to work on?' })).toBeDefined()
+      await ui.unmount()
+    })
+  }
+
+  test('a session stays picked while the assistant goes on with it', async ($, on) => {
+    const seen = engine(on, [game(session({}))])
+    const ui = await pickSession($)
+    await say($)
+
+    seen.projects = [game(session({ in_use: true }))]
+    await finish($)
+    await say($)
+
+    expect(seen.context.map(list => list.length)).toEqual([1, 0])
+    expect(seen.runs.at(-1)).toContain(`--keep=${ID}`)
+    expect(await ui.find({ text: 'Working on: Fix the login' })).toBeDefined()
+    expect(seen.toasts).toEqual([])
+    await ui.unmount()
+  })
+
+  test('the assistant learns once that what it knew is no longer picked', async ($, on) => {
+    const seen = engine(on, [game(), tools])
+    await hub($)
+    const ui = await panel($)
+    await say($)
+    await ui.press({ key: 'project-/home/me/game' })
+    await say($)
+
+    await ui.press({ key: 'back' })
+    await say($)
+    await say($)
+    await ui.press({ key: 'project-/home/me/game' })
+    await say($)
+    seen.projects = [tools]
+    await say($)
+    await finish($)
+    await say($)
+
+    expect(seen.context.map(list => list.length)).toEqual([0, 1, 1, 0, 1, 0, 1])
+    expect(seen.context[2]?.[0]).toContain('nothing is picked any more')
+    expect(seen.context[4]?.[0]).toContain('"game"')
+    expect(seen.context[6]?.[0]).toContain('nothing is picked any more')
+    await ui.unmount()
+  })
+
+  test('a pick made while the list is read is not lost', async ($, on) => {
+    const seen = engine(on, [game(session({}), session({ id: 'late', name: 'Late' }))])
+    const ui = await pickSession($)
+    seen.projects = [game(session({}))]
+    seen.whileReading = async () => {
+      seen.whileReading = async () => {}
+      await ui.press({ key: 'go-on-late' })
+    }
+
+    await finish($)
+
+    expect(await ui.find({ text: 'Working on: Late' })).toBeDefined()
+    expect(seen.toasts).toEqual([])
+    await ui.unmount()
+  })
+
+  test('/hub typed again tells the assistant the rules and the pick', async ($, on) => {
+    const seen = engine(on, [game()])
+    await hub($)
+    const ui = await panel($)
+    await ui.press({ key: 'project-/home/me/game' })
+
+    const answer = await hub($)
+    await say($)
+
+    expect(answer.context?.length).toBe(2)
+    expect(answer.context?.[1]).toContain('"game"')
+    expect(seen.context).toEqual([[]])
+    await ui.unmount()
+  })
 })
 
 describe('the panel', () => {
