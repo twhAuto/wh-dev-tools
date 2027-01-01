@@ -432,7 +432,8 @@ def build(state):
                 place = f'{name}/{log.session}'
                 found = record(place, project=name, session=log.session)
             found['agents'] = sorted({*found['agents'], log.agent})
-            found['sessions'].append({'agent': log.agent, 'session': log.session, 'helper': log.helper, 'log': path})
+            found['sessions'].append({'agent': log.agent, 'session': log.session, 'helper': log.helper,
+                                      'folder': main.get(log.session, log.folder), 'log': path})
             add_tokens(found['tokens'], part['tokens'])
             found['commits'] += [{'time': iso(commit['time']), 'log': path, 'line': commit['line'],
                                   'output_tokens': commit['output'], 'minutes': round(commit['seconds'] / 60)}
@@ -496,13 +497,17 @@ def update():
         print(f'Log lines that had an unknown form and were not counted: {unreadable}.', file=sys.stderr)
 
 
-def limited_update():
-    """Run the update in a systemd scope, so that it cannot slow the computer down."""
+def limited(script, *arguments, options=()):
+    """Start this command again in a systemd scope, so that it cannot slow the computer down."""
     if os.environ.get('AGENT_HUB_LIMITED') != 'yes':
         environment = {'XDG_RUNTIME_DIR': f'/run/user/{os.getuid()}', **os.environ, 'AGENT_HUB_LIMITED': 'yes'}
         os.execvpe('systemd-run', ['systemd-run', '--user', '--scope', '--quiet', '--nice=10',
-                                   *[f'--property={limit}' for limit in LIMITS], '--',
-                                   sys.executable, str(Path(__file__).resolve()), 'update'], environment)
+                                   *[f'--property={limit}' for limit in LIMITS], *options, '--',
+                                   sys.executable, str(Path(script).resolve()), *arguments], environment)
+
+
+def limited_update():
+    limited(__file__, 'update')
     HUB.mkdir(mode=0o700, exist_ok=True)
     RECORDS.mkdir(mode=0o700, exist_ok=True)
     with (RECORDS / 'lock').open('w') as lock:

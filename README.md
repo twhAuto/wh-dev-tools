@@ -14,9 +14,13 @@ with coding agents (Claude Code and Codex):
 review of one agent's change by the other, are in
 [wh-agent-skills](https://github.com/twhAuto/wh-agent-skills).
 
-It also holds the [task runner](docs/developer/task-runner.md), which gives the parts of one
-task to different agents and joins what they hand back, and the
-[task records](docs/developer/task-records.md), which show what each piece of work took.
+It also holds the tools of Agent Hub:
+
+- the [task runner](docs/developer/task-runner.md) gives the parts of one task to different
+  agents and joins what they hand back
+- the [task records](docs/developer/task-records.md) show what each piece of work took
+- the [problem finder](docs/developer/find-problems.md) looks in them for problems that keep
+  coming back, and proposes a change to a rule or skill for each
 
 ## How a repository uses them
 
@@ -68,6 +72,7 @@ git submodule update --init .agents/shared-skills
 python3 scripts/test/test-shared-files.py
 python3 scripts/test/test-run-tasks.py
 python3 scripts/test/test-task-records.py
+python3 scripts/test/test-find-problems.py
 ```
 
 ## Licence
