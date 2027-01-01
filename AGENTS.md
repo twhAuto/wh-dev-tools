@@ -9,14 +9,11 @@ This repository holds the agent rules that every OrdinalFrontier repository uses
   file must fit all of them: leave the paths, checks and runbooks of one repository to its
   own `AGENTS.md`.
 - This repository is public. Keep credentials, private addresses and personal data out.
-- Before opening a pull request, run:
+- Before opening a pull request, [run the tests](README.md#running-the-tests).
 
-  ```bash
-  python3 scripts/test/test-shared-files.py
-  ```
-
-`README.md` owns what is shared and how to copy it, and
-`docs/developer/ai-development-policy.md` the rules for AI assistance.
+`README.md` owns what is shared and how to copy it, `docs/developer/task-runner.md` how one
+task is split between agents, and `docs/developer/ai-development-policy.md` the rules for AI
+assistance.
 
 <!-- shared-rules:begin -->
 ## Rules for every OrdinalFrontier repository

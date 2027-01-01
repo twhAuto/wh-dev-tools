@@ -14,6 +14,9 @@ with coding agents (Claude Code and Codex):
 review of one agent's change by the other, are in
 [wh-agent-skills](https://github.com/twhAuto/wh-agent-skills).
 
+It also holds the [task runner](docs/developer/task-runner.md), which gives the parts of one
+task to different agents and joins what they hand back.
+
 ## How a repository uses them
 
 Each repository keeps its own copy of the files, from one fixed version, so it works
@@ -51,11 +54,18 @@ To start using the files in a repository:
 
 ## Changing a shared file
 
-Change it here in a pull request, then run `update` in each repository. The tools need
-Python 3.12 and Git.
+Change it here in a pull request, then run `update` in each repository.
+
+## Running the tests
+
+The tools need Python 3.12 and Git. The task runner's tests also need Pillow and the shared
+skills, which the first command fetches. They use stand-ins for both agents, so they cost
+nothing.
 
 ```bash
+git submodule update --init .agents/shared-skills
 python3 scripts/test/test-shared-files.py
+python3 scripts/test/test-run-tasks.py
 ```
 
 ## Licence
