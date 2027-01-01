@@ -433,7 +433,8 @@ def build(state):
                 place = f'{name}/{log.session}'
                 found = record(place, project=name, session=log.session)
             found['agents'] = sorted({*found['agents'], log.agent})
-            found['sessions'].append({'agent': log.agent, 'session': log.session, 'helper': log.helper, 'log': path})
+            found['sessions'].append({'agent': log.agent, 'session': log.session, 'helper': log.helper, 'log': path,
+                                      'last': iso(max(last for _, last in part['spans'])) if part['spans'] else None})
             add_tokens(found['tokens'], part['tokens'])
             found['commits'] += [{'time': iso(commit['time']), 'log': path, 'line': commit['line'],
                                   'output_tokens': commit['output'], 'minutes': round(commit['seconds'] / 60)}

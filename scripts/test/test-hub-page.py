@@ -52,13 +52,26 @@ class HubPageTest(unittest.TestCase):
 
     def test_shows_who_was_active_in_the_last_minutes(self):
         Session(self, 'busy').answers(NOW - 8).answers(NOW - 5, 2500)
+        Session(self, 'busy', helper='agent-1').answers(NOW - 9).answers(NOW - 7)
         Session(self, 'idle').answers(NOW - 40)
         active = self.section(self.page(), 'Active in the last 10 minutes')
         self.assertIn('Session busy', active)
         self.assertIn('<dd>5 minutes ago</dd>', active)
-        self.assertIn('<dd>3 min</dd>', active)
+        self.assertIn('<dd>4 min</dd>', active)  # from 9 to 5 minutes ago
         self.assertIn('<dd>2.5K</dd>', active)
         self.assertNotIn('Session idle', active)
+
+    def test_names_only_the_agents_that_were_active(self):
+        Session(self, folder='game/ab-7-tree').answers(0)
+        path = self.home / '.codex/sessions/2027/rollout.jsonl'
+        path.parent.mkdir(parents=True)
+        path.write_text(''.join(json.dumps({'timestamp': at(NOW - 2), **entry}) + '\n' for entry in (
+            {'type': 'session_meta', 'payload': {'id': 'c1', 'cwd': str(self.home / 'game/ab-7-tree')}},
+            {'type': 'turn_context', 'payload': {'model': 'codex-test'}},
+            {'type': 'token_usage_record', 'payload': {'usage': {'input_tokens': 9, 'cached_input_tokens': 0, 'output_tokens': 2}}})))
+        page = self.page()
+        self.assertIn('AB tickets, codex</p>', self.section(page, 'Active'))
+        self.assertIn('claude, codex</td>', self.section(page, 'Work'))
 
     def test_says_when_nobody_was_active(self):
         Session(self).answers(0)
@@ -94,6 +107,11 @@ class HubPageTest(unittest.TestCase):
         page = self.page()
         self.assertIn('<b>AB-7</b> Plant a tree', self.section(page, 'Work'))
         self.assertNotIn('AB-7', self.section(page, 'Active'))
+        self.assertIn('Sessions are recorded since ', self.section(page, 'Projects'))
+
+    def test_gives_no_date_without_sessions(self):
+        self.pull('autonomous_battlefield', 5, 'feat/ab-7-tree', title='AB-7: Plant a tree')
+        self.assertNotIn('Sessions are recorded since ', self.page())
 
     def test_shows_problems_with_their_status(self):
         Session(self).answers(0)

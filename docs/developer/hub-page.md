@@ -6,7 +6,7 @@ work with its pull requests, reviews and CI results.
 
 ```bash
 python3 scripts/hub/hub-page.py             # updates the records, writes the page and opens it
-python3 scripts/hub/hub-page.py --no-open   # only writes it
+python3 scripts/hub/hub-page.py --no-open   # does the same without opening it
 ```
 
 It needs what the task records need. In WSL it opens the browser of Windows.
@@ -17,9 +17,11 @@ It needs what the task records need. In WSL it opens the browser of Windows.
   [`hub-page.py`](../../scripts/hub/hub-page.py) sets. An agent that waits for an answer drops out
   after that time, and so does one in a long step that logs nothing. Cross-reviews and workers of
   the task runner are not listed while they run.
-- **Time and tokens** are those of the whole piece of work, and have the limits that the
-  [task records](task-records.md#one-record-per-piece-of-work) describe.
-- **Problems** come from the notes of `find-problems.py`. Declined ones are not shown.
+- **Time and tokens** are those of all sessions on a piece of work, and have the limits that the
+  [task records](task-records.md#one-record-per-piece-of-work) describe. What cross-reviews and the
+  task runner used is only in the records.
+- **Problems** come from `~/agent-hub/problems/notes.json`, which the problem finder writes. Without
+  that file the page says that none were reported. Declined problems are not shown.
 
 The page is `~/agent-hub/index.html`, which only the user can read. It is one file without a
 server, and the browser may not load or send anything for it. It quotes messages and names

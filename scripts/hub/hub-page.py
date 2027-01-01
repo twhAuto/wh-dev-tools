@@ -63,7 +63,9 @@ def read_work():
             'name': ticket or f'Session {record["session"][:8]}', 'title': title, 'agents': record['agents'],
             # A ticket can have pull requests and no session.
             'last': when(record['last'] or max(pull['merged'] or pull['opened'] for pull in pulls)) if record['last'] or pulls else None,
-            'first': when(record['first']) if record['first'] else None, 'minutes': record['active_minutes'],
+            'first': when(record['first']) if record['first'] else None,
+            'sessions': [(item['agent'], when(item['last'])) for item in record['sessions'] if item['last']],
+            'minutes': record['active_minutes'],
             'models': record['tokens'], 'commits': len(record['commits']), 'pulls': pulls, 'parts': record['runner_parts'],
             'trouble': sum(record['counts'][kind] for kind in TROUBLE), 'messages': record['counts']['message'],
             'counts': record['counts'],
@@ -74,15 +76,15 @@ def read_work():
 def active_now(work, made):
     cards = []
     for item in sorted(work, key=lambda item: -item['output']):
-        ago = made - item['last'] if item['first'] else None
-        if ago is None or ago > timedelta(minutes=ACTIVE):
+        active = [(agent, last) for agent, last in item['sessions'] if made - last <= timedelta(minutes=ACTIVE)]
+        if not active:
             continue
-        minutes = max(0, round(ago.total_seconds() / 60))
+        minutes = max(0, round((made - max(last for _, last in active)).total_seconds() / 60))
         cards.append(f'''<div class="card"><strong><span class="dot"></span>{escape(item['name'])}</strong>
 <span>{escape(item['title'])}</span>
-<p class="quiet">{escape(item['project'])}, {escape(' and '.join(item['agents']))}, {escape(', '.join(item['models']))}</p>
+<p class="quiet">{escape(item['project'])}, {escape(' and '.join(sorted({agent for agent, _ in active})))}</p>
 <dl><dt>Last active</dt><dd>{counted(minutes, 'minute', 'minutes') + ' ago' if minutes else 'just now'}</dd>
-<dt>Active time</dt><dd>{duration(item['minutes'])}</dd><dt>Output tokens</dt><dd>{compact(item['output'])}</dd></dl></div>''')
+<dt>Time so far</dt><dd>{duration(item['minutes'])}</dd><dt>Output tokens so far</dt><dd>{compact(item['output'])}</dd></dl></div>''')
     return f'<div class="now">{"".join(cards)}</div>' if cards else '<p class="quiet">No agent was active.</p>'
 
 
@@ -170,9 +172,10 @@ def write_page():
     if not work:
         raise ValueError('There are no records to show')
     projects, names = project_rows(work)
+    first = min((item['first'] for item in work if item['first']), default=None)
     page = Template((HERE / 'hub-page.html').read_text(encoding='utf-8')).substitute(
         nonce=secrets.token_urlsafe(16), made=f'{date(made)}, {made:%H:%M}', minutes=ACTIVE, now=active_now(work, made),
-        since=date(min((item['first'] for item in work if item['first']), default=made)), projects=projects, problems=problem_cards(),
+        since=f'Sessions are recorded since {date(first)}. ' if first else '', projects=projects, problems=problem_cards(),
         choices=''.join(f'<option>{escape(name)}</option>' for name in names), work=work_rows(work))
     draft = PAGE.with_name(PAGE.name + '.new')
     draft.touch(mode=0o600)
@@ -191,7 +194,7 @@ def open_page():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--no-open', action='store_true', help='only write the page')
+    parser.add_argument('--no-open', action='store_true', help='update the records and the page without opening it')
     args = parser.parse_args()
     if subprocess.run([sys.executable, str(HERE / 'task-records.py'), 'update']).returncode:
         sys.exit('The records could not be updated, so the page was not written')
