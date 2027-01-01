@@ -471,27 +471,34 @@ test('a split task comes into the list by itself, with what each worker does', a
     ['Claude, passed, 2 min', 'pass', 'Claude, passed, 2 min'], ['Codex, failed, under 1 min', 'error', 'Stopped'],
     ['Claude, not started', 'circle-slash', 'The run stopped first'],
   ])
+  view.startingUntil = 0
+  await view.follow()
+  assert.equal(view.next, null)
   for (const [result, checks, expected] of [
     ['joined', [], 'joined, not checked'], ['joined', [{ result: 'failed' }, { result: 'passed' }], 'check passed'],
   ]) {
     await keep('run.json', { result, checks })
-    await commands['agentHub.refresh']()
+    await until(() => view.runs[0].state === expected) // nobody has to refresh the list after a check
     assert.equal((await workerRows())[1].description, expected)
   }
+  await fs.rm(inRun(), { recursive: true })
+  await until(() => view.runs.length === 1)
+  await view.follow()
+  await assert.rejects(fs.access(inRun()))
 })
 
 test('nothing looks at the workers when none is at work', async () => {
-  view.watcher.close()
   await startRun()
-  await commands['agentHub.refresh']()
-  assert.ok(view.next)
+  await until(() => view.runs[0]?.isRunning && view.next)
+  view.startingUntil = 0
+  await view.follow()
+  assert.ok(view.next) // a worker is at work
   let drawn = 0
   view.onDidChangeTreeData(() => drawn++)
   await view.follow()
   assert.equal(drawn, 0) // nothing is new
   await keep('run.json', { result: 'running', process: { pid: process.pid, start: '1' } }) // another process has its number
-  await commands['agentHub.refresh']()
-  assert.equal(view.next, null)
+  await until(() => view.next === null)
   assert.deepEqual((await workerRows()).map(row => row.description), [
     '', 'stopped', 'Claude, stopped', 'Codex, stopped', 'Claude, not started',
   ])
@@ -516,15 +523,19 @@ test('the owner watches a worker while it works, and sees how it ended', async (
     type: 'assistant', message: { id, content: [{ type: 'tool_use', id, name: 'Read', input: { file_path: inRun('trees/page/a.js') } }] },
   })
   const result = line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'one', content: 'x' }] } })
-  await keep('page/stdout.log', claudeSays('I start') + claudeSays('Grün') + reads('one') + result + reads('two'))
+  const answer = line({ type: 'result', subtype: 'success', result: 'Grün' }) // the same again
+  await keep('page/stdout.log', claudeSays('I start') + claudeSays('Grün') + reads('one') + result + reads('two') + answer)
   await Promise.all([view.follow(), view.follow()]) // each line is read once
   await until(shownIn(panel, 'Grün'))
-  await until(() => panel.sent.some(({ items }) => items?.some(item => item.about === 'a.js')))
+  // The line has a short name for its own file, and the details have what the worker really did.
+  await until(() => panel.sent.some(({ items }) => items?.some(item => item.about === 'a.js' && item.input.file_path === inRun('trees/page/a.js'))))
   for (const tree of ['joined', 'page']) { // the worker's own folder comes first while it is there
     await fs.mkdir(inRun('trees', tree), { recursive: true })
     await fs.writeFile(inRun('trees', tree, 'a.js'), '')
-    panel.receive({ type: 'link', href: 'a.js' })
-    await until(() => opened.at(-1) === `${inRun('trees', tree, 'a.js')}:1`)
+    for (const [href, number] of [['a.js', 1], [`${inRun('trees/page/a.js')}#L7`, 7], [`file://${inRun('trees/page/a.js')}:3`, 3]]) {
+      panel.receive({ type: 'link', href })
+      await until(() => opened.at(-1) === `${inRun('trees', tree, 'a.js')}:${number}`)
+    }
   }
   await keep('page/stderr.log', 'no login\n')
   await keep('page/record.json', { result: 'failed', seconds: 70, reason: 'Exited 1; inspect its stderr.log' })
@@ -554,11 +565,23 @@ test('the owner watches a worker while it works, and sees how it ended', async (
   assert.equal(started.length, 0)
 })
 
+test('a log that holds only how Claude ended shows that', async () => {
+  await startRun()
+  await keep('page/stdout.log', line({ type: 'result', subtype: 'success', result: 'All done' }))
+  await commands['agentHub.openWorker']({ run: RUN, part: 'page' })
+  await until(shownIn(panels[0], 'All done'))
+  panels[0].dispose()
+  await keep('page/stdout.log', line({ type: 'result', subtype: 'success', is_error: true, result: 'Not logged in' }))
+  await commands['agentHub.openWorker']({ run: RUN, part: 'page' })
+  await until(shownIn(panels[1], 'Not logged in'))
+  assert.ok(panels[1].sent.flatMap(({ items }) => items ?? []).find(item => item.text === 'Not logged in').isError)
+})
+
 test('the owner can stop a worker, but not write to it', async () => {
   const bin = path.join(folder, 'bin')
   await fs.mkdir(bin)
   const systemctl = code => fs.writeFile(path.join(bin, 'systemctl'), `#!/bin/sh\necho "$@" >> "$HOME/stopped"\necho no bus >&2\nexit ${code}\n`, { mode: 0o755 })
-  await systemctl(5)
+  await systemctl(1)
   const { PATH } = process.env
   process.env.PATH = `${bin}:${PATH}`
   await startRun()
@@ -569,16 +592,26 @@ test('the owner can stop a worker, but not write to it', async () => {
   const count = () => fs.readFile(path.join(folder, 'stopped'), 'utf8').then(text => text.trim().split('\n'), () => [])
   panel.receive({ type: 'send', text: 'hello' })
   panel.receive({ type: 'stop' })
-  for (let tries = 0; (await count()).length < 1 && tries < 100; tries++) {
+  await until(() => said.length > 0)
+  assert.match(said[0], /no bus/)
+  await assert.rejects(fs.access(inRun('sky/stopped'))) // the worker goes on
+  await commands['agentHub.openWorker']({ run: RUN, part: 'page' })
+  panels[1].receive({ type: 'stop' })
+  await until(() => said.length > 1)
+  await keep('page/record.json', { result: 'passed', seconds: 70 })
+  await until(shownIn(panels[1], 'Claude, passed, 1 min.'))
+  assert.ok(!shownIn(panels[1], 'It was done before it could be stopped.')())
+  await systemctl(5) // it has ended already
+  panel.receive({ type: 'stop' })
+  for (let tries = 0; (await count()).length < 3 && tries < 100; tries++) {
     await new Promise(resolve => setTimeout(resolve, 10))
   }
-  await systemctl(1)
-  panel.receive({ type: 'stop' })
-  await until(() => said.length > 0)
+  assert.equal(await fs.readFile(inRun('sky/stopped'), 'utf8'), '') // for the task runner
   process.env.PATH = PATH
-  assert.deepEqual(await count(), Array(2).fill(`--user stop agent-hub-${RUN}-sky.scope`))
-  assert.match(said[0], /no bus/) // 5 means that it had ended already, which is no problem
-  assert.deepEqual([said.length, started.length], [1, 0])
+  await keep('sky/record.json', { result: 'passed', seconds: 40 })
+  await until(shownIn(panel, 'It was done before it could be stopped.'))
+  assert.deepEqual(await count(), ['sky', 'page', 'sky'].map(part => `--user stop agent-hub-${RUN}-${part}.scope`))
+  assert.deepEqual([said.length, started.length], [2, 0])
 })
 
 test('a link opens a web page or a file, and nothing else', async () => {

@@ -184,11 +184,13 @@ pid = json.loads((home / 'run.json').read_text())['process']['pid']
         self.assertNotIn('process', self.summary())
 
     def test_stopped_worker_is_recorded_as_stopped(self):
-        for code in ('os.kill(os.getpid(), 15)', 'sys.exit(143)', "print('{\"type\"', flush=True); sys.exit(143)"):
-            with self.subTest(code):
+        half = "write('page.css', 'picture'); write('../../page/stopped'); "
+        for end, used in {'sys.exit(1)': None, "print('{\"type\"', flush=True); os._exit(143)": None, 'pass': 7}.items():
+            with self.subTest(end):
                 self.setUp()
-                self.start(self.code(does=code), fails='page: failed after .*Stopped')
-                self.assertEqual(('Stopped', None), (self.record('page')['reason'], self.record('page')['usage']))
+                self.start(self.code(does=half + end), fails='page: failed after .*Stopped')
+                usage = self.record('page')['usage']
+                self.assertEqual(('Stopped', used), (self.record('page')['reason'], usage and usage['output_tokens']))
 
     def test_workers_cannot_start_other_agents(self):
         self.start(self.picture(), self.code())

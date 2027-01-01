@@ -244,19 +244,10 @@ def claude_result(folder):
     return None
 
 
-def tokens(review, agent, folder):
-    if agent == 'codex':
-        return review.reviewer_usage(agent, folder)
-    result = claude_result(folder)
-    return review.claude_usage(result) if result else None
-
-
 def explain(error, minutes):
     text = str(error)
     if 'timed out' in text:
         return f'Out of time after {minutes} minutes'
-    if re.search(r'exited (-15|143)\b', text):  # both mean that it was asked to end
-        return 'Stopped'
     return text.replace('Reviewer exited', 'Exited').replace('private stderr.log', 'its stderr.log')
 
 
@@ -282,10 +273,17 @@ def run_part(review, repo, commit, plan, part, run, stop):
         (folder / 'brief.txt').write_text(text, encoding='utf-8')
         argv = worker_command(agent, shutil.which(agent), record['model'], tree, folder / 'report.md',
                               'picture' in part)
-        run_limited(review, argv, text, tree, WORKER_LIMITS, part['minutes'], f'agent-hub-{run.name}-{part["name"]}',
-                    (folder / 'stdout.log', folder / 'stderr.log'))
+        try:
+            run_limited(review, argv, text, tree, WORKER_LIMITS, part['minutes'],
+                        f'agent-hub-{run.name}-{part["name"]}', (folder / 'stdout.log', folder / 'stderr.log'))
+        finally:
+            if agent == 'claude':
+                result = claude_result(folder)
+                record['usage'] = review.claude_usage(result) if result else None
+            else:
+                record['usage'] = review.reviewer_usage(agent, folder)
         if agent == 'claude':
-            report = review.claude_report(claude_result(folder) or '{}')
+            report = review.claude_report(result or '{}')
             (folder / 'report.md').write_text(report, encoding='utf-8')
         # Git runs commands that a changed pointer could name, so look before using git here again.
         if (tree / '.git').is_symlink() or (tree / '.git').read_text(encoding='utf-8') != pointer:
@@ -294,15 +292,16 @@ def run_part(review, repo, commit, plan, part, run, stop):
             record['picture_size'] = fit_picture(tree, part['picture'])
         record['changed'] = changed_files(tree, commit, part)
         (folder / 'part.patch').write_bytes(git(tree, 'diff', '--cached', '--binary', '--no-renames', commit))
+        if (folder / 'stopped').exists():
+            raise ValueError('Stopped')  # it may have ended as if it were done
         record['result'] = 'passed'
     except (OSError, RuntimeError, ValueError) as error:
         record['result'] = 'failed'
         stop.set()
-        record['reason'] = explain(error, part['minutes'])
+        # The VS Code extension leaves this file when the user stops a worker. The exit code does not tell.
+        record['reason'] = 'Stopped' if (folder / 'stopped').exists() else explain(error, part['minutes'])
     finally:
         record['seconds'] = round(time.monotonic() - started)
-        if (folder / 'stdout.log').exists():
-            record['usage'] = tokens(review, agent, folder)
         write_json(folder / 'record.json', record)
         print(f'{part["name"]}: {record["result"]} after {record["seconds"]}s. {record.get("reason", "")}', flush=True)
     return record

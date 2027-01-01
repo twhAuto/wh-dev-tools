@@ -1,5 +1,5 @@
 'use strict'
-const { mkdirSync, watch } = require('node:fs')
+const { watch } = require('node:fs')
 const fs = require('node:fs/promises')
 const path = require('node:path')
 
@@ -159,6 +159,7 @@ class HubView {
   runs = []
   #following = Promise.resolve()
   #isClosed = false
+  #watchers = new Map() // by folder
 
   constructor(context, home) {
     Object.assign(this, { context, home })
@@ -173,16 +174,35 @@ class HubView {
   }
 
   /** Notice each new task of the task runner, also one that was started in a terminal. */
-  watchRuns() {
+  async watchRuns() {
+    await fs.mkdir(runsFolder(), { recursive: true, mode: 0o700 }).catch(() => {})
+    this.#watch(runsFolder(), () => {
+      this.startingUntil = Date.now() + STARTING
+      this.follow()
+    })
+  }
+
+  #watch(folder, changed) {
     try {
-      mkdirSync(runsFolder(), { recursive: true, mode: 0o700 })
-      this.watcher = watch(runsFolder(), () => {
-        this.startingUntil = Date.now() + STARTING
-        this.follow()
-      })
-      this.watcher.on('error', () => {})
+      const watcher = watch(folder, (event, file) => changed(file))
+      watcher.on('error', () => {})
+      this.#watchers.set(folder, watcher)
     } catch {
-      // Without it, the list shows a new task when it is opened or refreshed.
+      // Without it, the list shows what is new when it is opened or refreshed.
+    }
+  }
+
+  /** Notice a new result of the tasks in the list. A check can come long after the workers are done. */
+  #watchResults() {
+    const folders = [runsFolder(), ...this.runs.map(run => path.join(runsFolder(), run.name))]
+    for (const [folder, watcher] of this.#watchers) {
+      if (!folders.includes(folder)) {
+        watcher.close()
+        this.#watchers.delete(folder)
+      }
+    }
+    for (const folder of folders.slice(1).filter(one => !this.#watchers.has(one))) {
+      this.#watch(folder, file => file === 'run.json' && this.follow())
     }
   }
 
@@ -200,8 +220,14 @@ class HubView {
       this.redraw()
     }
     clearTimeout(this.next)
-    const isNeeded = !this.#isClosed && (this.runs.some(run => run.isRunning) || Date.now() < this.startingUntil)
-    this.next = isNeeded ? setTimeout(() => this.follow(), LOOK) : null
+    this.next = null
+    if (this.#isClosed) {
+      return
+    }
+    this.#watchResults()
+    if (this.runs.some(run => run.isRunning) || Date.now() < this.startingUntil) {
+      this.next = setTimeout(() => this.follow(), LOOK)
+    }
   }
 
   async openWorker({ run: runName, part: partName }, panel) {
@@ -314,7 +340,7 @@ class HubView {
   dispose() {
     this.#isClosed = true
     clearTimeout(this.next)
-    this.watcher?.close()
+    this.#watchers.forEach(watcher => watcher.close())
     const open = [...this.conversations]
     this.conversations.clear() // so that no message that still waits is sent
     open.forEach(({ chat }) => chat.close())
@@ -456,7 +482,7 @@ class HubView {
 
 exports.activate = async context => {
   const view = new HubView(context, await hub.findHome())
-  view.watchRuns()
+  await view.watchRuns()
   view.tree = vscode.window.createTreeView('agentHub.list', { treeDataProvider: view })
   const command = (name, action) =>
     vscode.commands.registerCommand(`agentHub.${name}`, (...args) =>

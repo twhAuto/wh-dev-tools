@@ -106,5 +106,7 @@ out of public repositories: they include the agents' full output.
 | `<part>/record.json` | agent, model, time, tokens, result, and the reason for a failure |
 | `<part>/brief.txt`, `report.md` | what the worker was told and what it reported |
 | `<part>/part.patch` | what it changed |
-| `<part>/stdout.log`, `stderr.log` | its full output as it works, one JSON message per line |
+| `<part>/stopped` | nothing; it is there when you stopped the worker in VS Code |
+| `<part>/stdout.log` | its full output as it works, one JSON message per line |
+| `<part>/stderr.log` | its warnings and errors, as plain text |
 | `check.log`, `check-errors.log` | the output of the check |

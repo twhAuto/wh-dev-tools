@@ -6,7 +6,7 @@ const path = require('node:path')
 const vscode = require('vscode')
 
 const runs = require('./runs')
-const { Items } = require('./items')
+const { Items, whyFailed } = require('./items')
 const { Tab } = require('./tab')
 
 const AGENTS = { claude: 'Claude', codex: 'Codex' }
@@ -26,11 +26,13 @@ class Worker extends Tab {
   #offset = 0 // how much of the log is in the items
   #isOver = false
   #shown = ''
-  #items = new Items(item => this.put(item))
+  #isStopping = false
+  #items
 
   constructor(extensionUri, run, part, closed) {
     super(extensionUri)
     Object.assign(this, { run: run.name, ticket: run.ticket, part, closed })
+    this.#items = new Items(item => this.put(item), this.folders[0])
   }
 
   get title() {
@@ -73,6 +75,9 @@ class Worker extends Tab {
         const words = reason.includes('stderr.log') ? await fs.readFile(path.join(folder, 'stderr.log'), 'utf8').catch(() => '') : ''
         const text = [`${describeWorker(this.part)}. ${reason}`.trim(), words.trim().slice(-LAST_WORDS)].filter(Boolean).join('\n')
         this.#items.add('note', { isError: state !== 'passed', text })
+        if (this.#isStopping && state === 'passed') {
+          this.#items.add('note', { isError: true, text: 'It was done before it could be stopped.' })
+        }
       }
     }
     const shown = JSON.stringify(this.state())
@@ -104,7 +109,7 @@ class Worker extends Tab {
   #readLine(line) {
     let event
     try {
-      event = JSON.parse(line.replaceAll(`${this.folders[0]}/`, '')) // short names for its own files
+      event = JSON.parse(line)
     } catch {
       return // not a message
     }
@@ -114,15 +119,27 @@ class Worker extends Tab {
       this.#items.assistant(event.message)
     } else if (event.type === 'user') {
       this.#items.results(event.message)
+    } else if (event.type === 'result') {
+      const why = whyFailed(event)
+      if (why) {
+        this.#items.add('note', { isError: true, text: why })
+      } else if (!this.#items.list.some(({ kind, text }) => kind === 'text' && text === event.result)) {
+        this.#items.add('text', { text: event.result }) // the log of an older runner holds nothing else
+      }
     }
   }
 
   received(message) {
     if (message.type === 'stop') {
-      runs.stopWorker(this.run, this.part.name).catch(error => vscode.window.showErrorMessage(`Agent Hub: ${error.message}`))
+      this.#isStopping = true
+      runs.stopWorker(this.run, this.part.name).catch(error => {
+        this.#isStopping = false
+        vscode.window.showErrorMessage(`Agent Hub: ${error.message}`)
+      })
       return
     }
-    super.received(message)
+    const { href } = message
+    super.received(href ? { ...message, href: href.replace(`${this.folders[0]}/`, '') } : message) // it may have moved
   }
 }
 

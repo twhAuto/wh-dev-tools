@@ -5,7 +5,7 @@ const { spawn } = require('node:child_process')
 const { EventEmitter } = require('node:events')
 const readline = require('node:readline')
 
-const { Items, describe, nameOf } = require('./items')
+const { Items, describe, nameOf, whyFailed } = require('./items')
 
 const SLICE = 'agenthub.slice' // all chats together share its limits
 const REST = 20 * 60 * 1000 // without work for this long, the program ends; the next message resumes it
@@ -319,10 +319,10 @@ class Chat extends EventEmitter {
   }
 
   #result(message) {
+    const why = whyFailed(message)
     if (this.#isStopping) {
       this.items.add('note', { text: 'Stopped.' })
-    } else if (message.is_error || message.subtype !== 'success') {
-      const why = message.result || (message.errors ?? []).join('\n') || message.subtype
+    } else if (why) {
       this.items.add('note', { isError: true, text: why })
     }
     this.#isStopping = false

@@ -28,11 +28,19 @@ const nameOf = tool => tool.replace(/^mcp__(.+?)__(.+)$/, '$1: $2')
 /** The command that Codex ran, without the shell that it starts for it. */
 const withoutShell = command => /^\S*sh -l?c (['"])([\s\S]*)\1$/.exec(command)?.[2] ?? command
 
-/** The items of a chat in order. `changed` is called with each item that is new or different. */
+/** Why Claude ended without an answer, or null when it has one. */
+const whyFailed = ({ is_error: isError, subtype, result, errors = [] }) =>
+  isError || subtype !== 'success' ? result || errors.join('\n') || subtype : null
+
+/**
+ * The items of a chat in order. `changed` is called with each item that is new or different. In the line
+ * that says what a tool does, files in `folder` have short names.
+ */
 class Items {
-  constructor(changed = () => {}) {
+  constructor(changed = () => {}, folder = null) {
     this.list = []
     this.changed = changed
+    this.short = text => (folder ? text.replaceAll(`${folder}/`, '') : text)
   }
 
   get(id) {
@@ -63,7 +71,7 @@ class Items {
       }
       if (block.type === 'tool_use') {
         const { id, name, input } = block
-        this.put({ id, kind: 'tool', tool: nameOf(name), about: describe(name, input), input, state: 'running' })
+        this.put({ id, kind: 'tool', tool: nameOf(name), about: this.short(describe(name, input)), input, state: 'running' })
       }
     }
   }
@@ -96,7 +104,8 @@ class Items {
       const hasFailed = Boolean(code || item.error || ['failed', 'declined'].includes(status))
       this.put({
         id, kind: 'tool', tool: command === undefined ? (tool ?? kind).replaceAll('_', ' ') : 'Bash',
-        about: changes?.map(change => change.path).join(', ') ?? describe(tool, command === undefined ? rest : { command: withoutShell(command) }),
+        about: this.short(changes?.map(change => change.path).join(', ')
+          ?? describe(tool, command === undefined ? rest : { command: withoutShell(command) })),
         input: command === undefined ? { ...rest, ...(changes && { changes }) } : { command },
         state: type !== 'item.completed' ? 'running' : hasFailed ? 'failed' : 'done',
         ...(output && { result: cut(output) }),
@@ -112,4 +121,4 @@ class Items {
   }
 }
 
-module.exports = { Items, describe, nameOf, textOf }
+module.exports = { Items, describe, nameOf, textOf, whyFailed }

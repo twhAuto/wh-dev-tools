@@ -54,12 +54,18 @@ const readRuns = async () => {
   return (await Promise.all(names.sort().slice(-SHOWN).reverse().map(name => readRun(name).catch(() => null)))).filter(Boolean)
 }
 
-/** End a worker. The task runner then counts its part as failed and joins nothing. */
-const stopWorker = (run, part) =>
-  promisify(execFile)('systemctl', ['--user', 'stop', `agent-hub-${run}-${part}.scope`]).catch(error => {
+/** End a worker. The task runner reads the file and counts the part as failed, however the worker ends. */
+const stopWorker = async (run, part) => {
+  const note = path.join(partFolder(run, part), 'stopped')
+  await fs.writeFile(note, '')
+  try {
+    await promisify(execFile)('systemctl', ['--user', 'stop', `agent-hub-${run}-${part}.scope`])
+  } catch (error) {
     if (error.code !== 5) { // 5: it has ended already
+      await fs.rm(note) // it goes on
       throw error
     }
-  })
+  }
+}
 
 module.exports = { partFolder, readRun, readRuns, runsFolder, stopWorker }
