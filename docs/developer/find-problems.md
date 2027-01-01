@@ -19,7 +19,7 @@ includes everything below it.
 1. **Collect.** The script updates the records and takes what is new since the last run: the
    owner's messages with what the agent had said before, refused commands, stops, review reports,
    failed CI runs, and failed commands. Failures of the same kind become one item, and one that
-   happened once is left out. The first run covers the days that `FIRST_DAYS` in
+   happened once is left out. Without GitHub the run stops, because it would miss new reviews. The first run covers the days that `FIRST_DAYS` in
    [`task-records.py`](../../scripts/hub/task-records.py) sets.
 2. **Read.** Claude gets this text, the rules and skills of the projects, the index of Claude's
    private notes, and the problems noted earlier. It has no tools, so nothing in an old log can

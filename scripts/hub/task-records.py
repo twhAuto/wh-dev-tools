@@ -238,6 +238,14 @@ def read_claude(log, entry):
             log.owner_message()
 
 
+def codex_command(item):
+    command = item['command'] if item['type'] == 'CommandExecution' else ''
+    if isinstance(command, list):  # a script for a shell, or a program with its arguments
+        script = Path(command[0]).name in SHELLS and command[1:2] in (['-c'], ['-lc'])
+        command = command[2] if script else shlex.join(command)
+    return command
+
+
 def read_codex(log, entry):
     kind, payload = entry.get('type'), entry.get('payload') or {}
     if kind == 'turn_context':
@@ -253,10 +261,7 @@ def read_codex(log, entry):
             log.sign('stopped')
     elif payload.get('type') == 'item_completed':
         item = payload['item']
-        command = item['command'] if item['type'] == 'CommandExecution' else ''
-        if isinstance(command, list):  # a script for a shell, or a program with its arguments
-            script = Path(command[0]).name in SHELLS and command[1:2] in (['-c'], ['-lc'])
-            command = command[2] if script else shlex.join(command)
+        command = codex_command(item)
         changes = item.get('changes') if item['type'] == 'FileChange' else None
         log.name(command, '\n'.join(changes if isinstance(changes, dict) else []))
         log.spend_time(seconds(entry['timestamp']))
@@ -469,15 +474,17 @@ def write(path, value):
 
 
 def update():
+    """Return whether the records are complete, which they are not without GitHub."""
     started, place = time.monotonic(), RECORDS / 'state.json'
     state = (json.loads(place.read_text(encoding='utf-8')) if place.exists() else
              {'since': time.time() - FIRST_DAYS * DAY, 'logs': {}, 'pulls': {}, 'pulls_read': {}})
     state['logs'] = {name: Log.saved(fields) for name, fields in state['logs'].items()}
-    size = read_logs(state['logs'], state['since'], skip_list())
+    size, complete = read_logs(state['logs'], state['since'], skip_list()), True
     try:
         read_pulls(state['pulls'], state['pulls_read'], state['since'])
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f'GitHub could not be read, so pull requests may be out of date. {error}', file=sys.stderr)
+        complete = False
     records = build(state)
     for name, value in records.items():
         write(RECORDS / f'{name}.json', value)
@@ -495,6 +502,7 @@ def update():
         print(f'Pull requests that name no ticket, or several, and are in no record: {loose}.')
     if unreadable:
         print(f'Log lines that had an unknown form and were not counted: {unreadable}.', file=sys.stderr)
+    return complete
 
 
 def limited(script, *arguments, options=()):
@@ -515,7 +523,7 @@ def limited_update():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise ValueError('Another update is running') from None
-        update()
+        return update()
 
 
 def saved_records():

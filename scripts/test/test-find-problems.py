@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,7 +24,9 @@ exec "$@"
     'systemctl': '#!/bin/sh\necho "$@" >> "$HOME/stopped"\n',
     # Has no pull requests, or the ones that the test wrote.
     'gh': """#!/bin/sh
+[ -e "$HOME/gh-fails" ] && echo "not signed in" >&2 && exit 1
 for word; do case "$word" in name=*) file="$HOME/pulls-${word#name=}.json" ;; esac; done
+[ -e "$HOME/gh-is-slow" ] && [ -z "${file##*wh-dev-tools*}" ] && sleep 3
 [ -e "$file" ] && exec cat "$file"
 echo '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}'
 """,
@@ -233,7 +236,7 @@ class FindProblemsTest(unittest.TestCase):
         self.will_answer(self.problem(('E1', 'is too deep')))
         output = self.tool('run')
         self.assertIn('failed command, ', self.prompt())
-        self.assertIn('3 times in garden s0, garden s1, garden s2\nCommand: Bash: dig 0', self.prompt())
+        self.assertIn('in garden s0, garden s1, garden s2, 3 times in all\nCommand: Bash: dig 0', self.prompt())
         self.assertNotIn('no voice', self.prompt())
         self.assertIn('Seen 3 times, in 3 pieces of work', output)
 
@@ -265,7 +268,7 @@ class FindProblemsTest(unittest.TestCase):
     def test_gives_reviews_and_failed_ci_of_tickets_once(self):
         self.says(0, 'start', folder='garden/ab-12-sky')
         node = {'number': 5, 'title': 'A title', 'headRefName': 'feat/ab-12-sky', 'state': 'OPEN', 'createdAt': at(0),
-                'mergedAt': None, 'updatedAt': at(9), 'additions': 5, 'deletions': 2, 'changedFiles': 3, 'commits': {
+                'mergedAt': None, 'updatedAt': datetime.now(timezone.utc).isoformat(), 'additions': 5, 'deletions': 2, 'changedFiles': 3, 'commits': {
                     'nodes': [{'commit': {'oid': 'c1', 'statusCheckRollup': {'state': 'FAILURE'}}}]}}
         (self.home / 'pulls-autonomous_battlefield.json').write_text(json.dumps({'data': {'repository': {'pullRequests': {
             'pageInfo': {'hasNextPage': False}, 'nodes': [node]}}}}))
@@ -282,12 +285,104 @@ class FindProblemsTest(unittest.TestCase):
         self.tool('run')
         self.assertEqual(1, self.prompts())
 
+    def failing(self, *results):
+        node = {'number': 5, 'title': 'A title', 'headRefName': 'feat/ab-12-sky', 'state': 'OPEN', 'createdAt': at(0), 'mergedAt': None,
+                'updatedAt': datetime.now(timezone.utc).isoformat(), 'additions': 5, 'deletions': 2, 'changedFiles': 3, 'commits': {
+                    'nodes': [{'commit': {'oid': name, 'statusCheckRollup': {'state': state}}} for name, state in results]}}
+        (self.home / 'pulls-autonomous_battlefield.json').write_text(json.dumps({'data': {'repository': {'pullRequests': {
+            'pageInfo': {'hasNextPage': False}, 'nodes': [node]}}}}))
+
+    def test_gives_another_failed_commit_after_the_first_one_passed(self):
+        self.says(0, 'start', folder='garden/ab-12-sky')
+        self.failing(('c1', 'FAILURE'))
+        self.will_answer()
+        self.tool('run')
+        self.failing(('c1', 'SUCCESS'), ('c2', 'FAILURE'))
+        self.will_answer()
+        self.tool('run')
+        self.assertEqual(2, self.prompts())
+        self.assertIn('CI failed on 1 commit of', self.prompt(2))
+
+    def test_waits_for_github_because_reviews_would_be_lost(self):
+        self.three_messages()
+        (self.home / 'gh-fails').touch()
+        self.tool('run', fails='GitHub could not be read')
+        self.assertEqual(0, self.prompts())
+        (self.home / 'gh-fails').unlink()
+        self.assertIn('## P1', self.tool('run'))
+
+    def test_leaves_what_arrives_during_the_update_for_the_next_run(self):
+        self.says(0, 'please water once only')
+        (self.home / 'gh-is-slow').touch()
+        self.will_answer()
+        started = time.time()
+        self.tool('run')
+        self.assertLess(self.notes()['since'], started + 2 - 60)
+
+    def test_does_not_follow_a_link_out_of_the_projects(self):
+        (self.home / 'garden/CLAUDE.md').symlink_to(self.rule('diary/CLAUDE.md', 'The diary is secret.'))
+        self.rule('garden/shared/dig/SKILL.md', 'Dig deep.')
+        (self.home / 'garden/.agents/skills').mkdir(parents=True)
+        (self.home / 'garden/.agents/skills/dig').symlink_to('../../shared/dig')
+        self.says(0, 'please water once only')
+        self.will_answer()
+        self.tool('run')
+        self.assertIn('Dig deep.', self.prompt())
+        self.assertNotIn('The diary is secret.', self.prompt())
+
+    def test_only_the_user_can_read_the_notes(self):
+        self.hub.chmod(0o755)
+        self.three_messages()
+        self.tool('run')
+        self.assertEqual(0o700, self.hub.stat().st_mode & 0o777)
+
+    def test_a_quote_counts_only_where_it_was_said(self):
+        for number in range(3):
+            self.fails(number, f'dig {number}', 'the hole is too deep', session=f's{number}')
+        self.will_answer(self.problem(('E1', 'Bash: dig 0')))
+        self.assertNotIn('## P1', self.tool('run'))
+        self.assertEqual(['garden s0'], [example['work'] for example in self.notes()['problems']['P1']['examples']])
+
+    def test_finds_a_failure_that_comes_back_in_different_readings(self):
+        for day in range(3):
+            self.fails(day, 'dig', 'the hole is too deep', minute=0)
+            for number in range(270):
+                self.says(day, f'{number} ' + 'x' * 1500, minute=1 + number)
+        self.will_answer(self.problem(('E1', 'the hole is too deep')))
+        self.will_answer(self.problem(('E1', 'nothing like it')), self.problem(('E1', 'the hole is too deep'), known='P1'))
+        for _ in range(4):
+            self.will_answer()
+        self.tool('run')
+        self.assertGreater(self.prompts(), 2)
+        self.assertEqual(3, sum(self.prompt(number + 1).count('the hole is too deep') for number in range(self.prompts())))
+
+    def test_reads_commands_and_refused_changes_of_codex(self):
+        path = self.home / '.codex/sessions/2026/rollout.jsonl'
+        path.parent.mkdir(parents=True)
+        items = [{'type': 'CommandExecution', 'command': ['rm', '-r', 'pond'], 'status': 'declined'},
+                 {'type': 'FileChange', 'changes': {'/garden/fence.txt': {}}, 'status': 'declined'}]
+        entries = [{'type': 'session_meta', 'payload': {'id': 'c1', 'cwd': str(self.home / 'garden')}},
+                   *({'type': 'event_msg', 'payload': {'type': 'item_completed', 'item': item}} for item in items)]
+        path.write_text(''.join(json.dumps({'timestamp': at(0, minute), **entry}) + '\n' for minute, entry in enumerate(entries)))
+        self.will_answer()
+        self.tool('run')
+        self.assertIn('Command: rm -r pond', self.prompt())
+        self.assertIn('/garden/fence.txt', self.prompt())
+
+    def test_reads_on_after_an_incomplete_tool_call(self):
+        self.answers_owner(0, 'I dig.', uses=[{'type': 'tool_use'}])
+        self.fails(0, 'dig', 'not allowed', minute=1, permissionDecision={'decision': 'reject'})
+        self.says(0, 'please water once only', minute=2)
+        self.will_answer()
+        self.tool('run')
+        self.assertIn('please water once only', self.prompt())
+
     def test_failed_ci_alone_is_not_a_problem(self):
         nodes = []
         for number in (1, 2, 3):
             self.says(0, 'start', session=f's{number}', folder=f'garden/ab-{number}-sky', minute=number)
             nodes.append({'number': number, 'title': 'A title', 'headRefName': f'feat/ab-{number}-sky', 'state': 'OPEN',
-                          'createdAt': at(0), 'mergedAt': None, 'updatedAt': at(9), 'additions': 5, 'deletions': 2,
+                          'createdAt': at(0), 'mergedAt': None, 'updatedAt': datetime.now(timezone.utc).isoformat(), 'additions': 5, 'deletions': 2,
                           'changedFiles': 3, 'commits': {'nodes': [
                               {'commit': {'oid': 'c1', 'statusCheckRollup': {'state': 'FAILURE'}}}]}})
         (self.home / 'pulls-autonomous_battlefield.json').write_text(json.dumps({'data': {'repository': {'pullRequests': {
@@ -303,14 +398,17 @@ class FindProblemsTest(unittest.TestCase):
         self.rule('garden/worktree/AGENTS.md', 'An old rule.')
         name = ''.join(letter if letter.isalnum() else '-' for letter in str(self.home / 'garden'))
         self.rule(f'.claude/projects/{name}/memory/MEMORY.md', 'The owner likes roses.')
-        self.rule(f'.claude/projects/{name}er/memory/MEMORY.md', 'The gardener is someone else.')
+        self.rule(f'.claude/projects/{name}-private/memory/MEMORY.md', 'The neighbour hides a key.')
+        self.rule(f'.claude/projects/{name}-pond-deep/memory/MEMORY.md', 'The pond has fish.')
         self.says(0, 'please water once only')
+        self.says(0, 'feed the fish', session='s2', folder='garden/pond/deep')
+        self.says(0, 'open the door', session='s3', folder='garden-private')
         self.will_answer()
         self.tool('run')
         self.assertEqual(1, self.prompt().count(rule))
-        for text in ('Dig deep.', 'The owner likes roses.'):
+        for text in ('Dig deep.', 'The owner likes roses.', 'The pond has fish.'):
             self.assertIn(text, self.prompt())
-        for text in ('An old rule.', 'The gardener is someone else.'):
+        for text in ('An old rule.', 'The neighbour hides a key.', 'open the door'):
             self.assertNotIn(text, self.prompt())
         options = json.loads((self.home / 'options-1').read_text())
         form = json.loads(options[options.index('--json-schema') + 1])

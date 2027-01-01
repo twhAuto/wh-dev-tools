@@ -63,8 +63,8 @@ Change it here in a pull request, then run `update` in each repository.
 
 ## Running the tests
 
-The tools need Python 3.12 and Git. The task runner's tests also need Pillow and the shared
-skills, which the first command fetches. The tests use stand-ins for the agents and made-up logs,
+The tools need Python 3.12 and Git. The tests of the task runner and the problem finder also need
+the shared skills, which the first command fetches, and the runner's need Pillow. The tests use stand-ins for the agents and made-up logs,
 so they cost nothing.
 
 ```bash

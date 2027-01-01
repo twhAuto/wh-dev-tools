@@ -6,7 +6,7 @@ that Claude gives, and writes a report. Claude gets text and no tools. `decide` 
 wants done about a problem. All steps are in docs/developer/find-problems.md.
 """
 import argparse
-from collections import deque
+from collections import Counter, deque
 from datetime import datetime
 import fcntl
 import importlib.util
@@ -80,7 +80,8 @@ For each problem give:
   names, paths, quotes or details of a project in a change to one.
 - harm: 3 when it cost the owner much time or trust, 2 when it cost some, 1 when it is small.
 - examples: every item of the evidence that shows it, each with its ID and a quote of 3 to 20 words copied
-  exactly from that item.
+  exactly from that item. For a command that failed several times, quote words that are the same each
+  time: only the times whose own text has the quote count.
 
 Give a problem with one or two examples too: it is kept for the next reading and not reported yet. Give
 at most 12 problems, and none when there are none. Write for someone who does not know the details.
@@ -118,19 +119,32 @@ def read_projects():
     return folders
 
 
+def inside(path, folders):
+    return any(Path(path).is_relative_to(folder) for folder in folders)
+
+
+def session_folders(folders):
+    """The folders in these projects where sessions started."""
+    return {item['folder'] for path in records.RECORDS.glob('*/*.json')
+            for item in json.loads(path.read_text(encoding='utf-8'))['sessions'] if inside(item['folder'], folders)}
+
+
 def read_rules(folders):
     """The rules and skills of each project, and the index of Claude's private notes, by file."""
-    rules, known = {}, set()
+    rules, known, started = {}, set(), session_folders(folders)
     for folder in folders:
         # A worktree has the rules of its project. Its .git is a file.
         projects = [folder, *sorted(path for path in folder.iterdir() if path.is_dir() and not (path / '.git').is_file())]
         paths = [path for project in projects for pattern in (
             'AGENTS.md', 'CLAUDE.md', '.agents/skills/*/SKILL.md', '.claude/skills/*/SKILL.md', '*/SKILL.md')
             for path in sorted(project.glob(pattern))]
-        paths = [path.resolve() for path in paths]  # a linked skill is changed where it is
-        name = re.sub(r'[^A-Za-z0-9]', '-', str(folder))
-        paths += sorted(path for path in records.CLAUDE_LOGS.glob(f'{name}*/memory/MEMORY.md')
-                        if path.parts[-3] == name or path.parts[-3].startswith(f'{name}-'))
+        # A linked skill is changed where it is, and a link can lead out of the projects.
+        paths = [path.resolve() for path in paths if inside(path.resolve(), [folder.resolve() for folder in folders])]
+        # Claude names the folder of its notes after the project's folder. Names of neighbours can look alike.
+        homes = [*map(str, projects), *(home for home in started if Path(home).is_relative_to(folder))]
+        names = sorted({re.sub(r'[^A-Za-z0-9]', '-', home) for home in homes})
+        paths += [path for path in (records.CLAUDE_LOGS / name / 'memory/MEMORY.md' for name in names)
+                  if path.is_file() and inside(path.resolve(), [records.CLAUDE_LOGS.resolve()])]
         for path in paths:
             # Projects share skills and rules, so give each paragraph once.
             parts = [part.strip() for part in re.split(r'\n\s*\n', path.read_text(encoding='utf-8'))]
@@ -141,12 +155,6 @@ def read_rules(folders):
     return rules
 
 
-def last_agent_text(agent, entry):
-    if agent == 'claude':
-        return text_of([block for block in entry['message']['content'] if block.get('type') == 'text'])
-    return text_of(entry['payload']['item']['content'])
-
-
 def read_lines(agent, path, lines):
     """What the lines of these numbers say, each with what the agent had said before."""
     said, calls = '', deque(maxlen=50)
@@ -154,25 +162,33 @@ def read_lines(agent, path, lines):
         for number, raw in enumerate(file, 1):
             if number in lines:
                 yield number, {**line_text(agent, json.loads(raw), calls), 'before': said}
-            elif agent == 'claude' and b'"assistant"' in raw and b'"message"' in raw:
-                entry = json.loads(raw)
-                if entry.get('type') == 'assistant':
-                    said = last_agent_text(agent, entry) or said
-                    calls += [block for block in entry['message']['content'] if block.get('type') == 'tool_use']
-            elif agent == 'codex' and b'"AgentMessage"' in raw:
-                entry = json.loads(raw)
-                if (entry['payload'].get('item') or {}).get('type') == 'AgentMessage':
-                    said = last_agent_text(agent, entry) or said
+            elif (b'"assistant"' if agent == 'claude' else b'"AgentMessage"') in raw:
+                try:
+                    blocks = agent_blocks(agent, json.loads(raw))
+                except (AttributeError, TypeError, ValueError):
+                    continue  # the records skipped this line too
+                said = text_of([block for block in blocks if block.get('type') in ('text', 'Text')]) or said
+                calls += [block for block in blocks if block.get('type') == 'tool_use' and block.get('id')]
             if number >= max(lines):
                 return
+
+
+def agent_blocks(agent, entry):
+    """What an agent said and the tools that it called, when this line has that."""
+    if agent == 'claude':
+        content = entry['message'].get('content') if entry.get('type') == 'assistant' else None
+    else:
+        item = entry['payload'].get('item') or {}
+        content = item.get('content') if item.get('type') == 'AgentMessage' else None
+    return content if isinstance(content, list) else []
 
 
 def line_text(agent, entry, calls):
     """The owner's words, or a command and its result."""
     if agent == 'codex':
-        item = entry['payload'].get('item') or {}
-        command = item.get('command', '')
-        return {'command': command[-1] if isinstance(command, list) else command,
+        item = entry['payload'].get('item') or {'type': ''}
+        changed = ', '.join(item.get('changes') or [])
+        return {'command': records.codex_command(item) or (f'Change {changed}' if changed else ''),
                 'text': text_of(item.get('content')) or item.get('aggregated_output') or ''}
     message = entry.get('message') or {'content': entry['attachment'].get('prompt')}
     content = message['content']
@@ -180,16 +196,16 @@ def line_text(agent, entry, calls):
         if isinstance(content, list) else []
     used = {call['id']: call for call in calls}
     call = used.get(failed[0]['tool_use_id'], {}) if failed else {}
-    about = call.get('input', {})
-    return {'command': f'{call["name"]}: {about.get("command") or about.get("file_path") or ""}' if call else '',
+    about = call.get('input') or {}
+    return {'command': f'{call.get("name")}: {about.get("command") or about.get("file_path") or ""}' if call else '',
             'text': text_of([block.get('content') for block in failed]) if failed else text_of(content)}
 
 
-def failure_kind(text):
+def failure_kind(item):
     """The line that says what went wrong, without the names and numbers that differ each time."""
-    lines = [plain(re.sub(r'<[^>]+>', '', line)) for line in text.splitlines()]
+    lines = [plain(re.sub(r'<[^>]+>', '', line)) for line in item['text'].splitlines()]
     lines = [line for line in lines if line and not NOISE.match(line)]
-    line = lines[-1 if 'Traceback' in text else 0] if lines else 'nothing was printed'
+    line = lines[-1 if 'Traceback' in item['text'] else 0] if lines else f'No result: {item["command"]}'
     return re.sub(r'\d+', 'N', re.sub(r'(~?/[\w.@-]+)+', 'PATH', line))[:120]
 
 
@@ -198,8 +214,7 @@ def collect(folders, since, until, ci):
     wanted, items = {}, []
     for path in sorted(records.RECORDS.glob('*/*.json')):
         record = json.loads(path.read_text(encoding='utf-8'))
-        sessions = {item['log']: item for item in record['sessions']
-                    if any(Path(item['folder']).is_relative_to(folder) for folder in folders)}
+        sessions = {item['log']: item for item in record['sessions'] if inside(item['folder'], folders)}
         work = record.get('ticket') or f'{record["project"]} {record["session"][:8]}'
         for sign in record['signs']:
             if sign['log'] in sessions and since <= records.seconds(sign['time']) < until:
@@ -213,18 +228,20 @@ def collect(folders, since, until, ci):
                 if report.exists() and since <= report.stat().st_mtime < until:
                     items.append({'kind': 'review', 'work': work, 'time': records.iso(report.stat().st_mtime),
                                   'log': str(report), 'line': 1, 'text': report.read_text(encoding='utf-8')})
-            if pull['ci']['failed'] > ci.get(name, 0):
-                items.append({'kind': 'ci', 'work': work, 'time': records.iso(until - 1), 'log': name, 'line': pull['ci']['failed'],
-                              'text': f'CI failed on {counted(pull["ci"]["failed"], "commit", "commits")} of pull request {name}, '
+            failed = set(pull['ci']['failed_commits']) - set(ci.get(name, []))
+            if failed:
+                ci[name] = sorted(failed | set(ci.get(name, [])))
+                items.append({'kind': 'ci', 'work': work, 'time': records.iso(until - 1), 'log': name, 'line': len(ci[name]),
+                              'text': f'CI failed on {counted(len(failed), "commit", "commits")} of pull request {name}, '
                                       f'which was opened on {day(pull["opened"])}, and passed on {pull["ci"]["passed"]}.'})
-                ci[name] = pull['ci']['failed']
     for (agent, log), lines in wanted.items():
         if Path(log).exists():  # Claude Code deletes old logs
             items += [{**lines[number], **said} for number, said in read_lines(agent, log, lines)]
     for item in items:
         if item['kind'] == 'message':
             item['text'] = PASTED.sub(r'\1 [...] \2', ADDED.sub('', item['text']))
-    return sorted((item for item in items if item['kind'] == 'stopped' or item['text'].strip()), key=lambda item: item['time'])
+    return sorted((item for item in items if item['kind'] == 'stopped' or item['text'].strip() or item.get('command')),
+                  key=lambda item: item['time'])
 
 
 def readings(items):
@@ -242,33 +259,41 @@ def readings(items):
     return [part for part in parts if part]
 
 
-def evidence(items):
-    """The text for Claude, and by its ID what each item says and where it was seen."""
+def wording(item):
+    """What an item says, as Claude gets it."""
+    lines = []
+    if item.get('before') and item['kind'] in ('message', 'stopped'):
+        lines.append(f'The agent had said: {short(item["before"], "before")}')
+    if item.get('command'):
+        lines.append(f'Command: {short(item["command"], "command")}')
+    if item['kind'] != 'stopped':
+        lines.append(short(item['text'], {'message': 'message', 'review': 'review'}.get(item['kind'], 'result')))
+    return '\n'.join(lines)
+
+
+def evidence(items, times):
+    """The text for Claude, and by its ID where each item was seen and what it says there.
+
+    `times` tells how often each kind of failure happened in the whole run.
+    """
     kinds, found, blocks = {}, {}, []
     for item in items:
         if item['kind'] == 'failed':
-            kinds.setdefault(failure_kind(item['text']), []).append(item)
+            kinds.setdefault(failure_kind(item), []).append(item)
     for item in items:
-        same = [item]
+        same, often = [item], ''
         if item['kind'] == 'failed':
-            same = kinds.pop(failure_kind(item['text']), [])
-            if len(same) < 2:  # given already, or it happened once
+            kind = failure_kind(item)
+            same = kinds.pop(kind, [])
+            if not same or times[kind] < 2:  # given already, or it happened once
                 continue
+            often = f', {times[kind]} times in all'
         name = f'E{len(found) + 1}'
-        where = item['work'] if len(same) == 1 else (
-            f'{len(same)} times in {", ".join(sorted({one["work"] for one in same}))}')
+        where = f'in {", ".join(sorted({one["work"] for one in same}))}'
         title = {'message': 'message from the owner', 'failed': 'failed command', 'refused': 'refused command',
                  'stopped': 'the owner stopped the agent', 'review': 'code review', 'ci': 'failed CI'}[item['kind']]
-        lines = [f'[{name}] {title}, {day(item["time"])}, {where}']
-        if item.get('before') and item['kind'] in ('message', 'stopped'):
-            lines.append(f'The agent had said: {short(item["before"], "before")}')
-        if item.get('command'):
-            lines.append(f'Command: {short(item["command"], "command")}')
-        if item['kind'] != 'stopped':
-            lines.append(short(item['text'], {'message': 'message', 'review': 'review'}.get(item['kind'], 'result')))
-        block = '\n'.join(lines)
-        blocks.append(block)
-        found[name] = {'text': plain(block), 'places': [{key: one[key] for key in ('kind', 'work', 'time', 'log', 'line')} for one in same]}
+        blocks.append(f'[{name}] {title}, {day(item["time"])}, {where}{often}\n{wording(item)}'.rstrip())
+        found[name] = [({key: one[key] for key in ('kind', 'work', 'time', 'log', 'line')}, plain(wording(one))) for one in same]
     return '\n\n'.join(blocks), found
 
 
@@ -343,11 +368,11 @@ def take_in(problems, answer, found):
     for given in answer:
         places = []
         for example in given['examples']:
-            item, quote = found.get(example['id']), plain(example['quote'])
-            if item and len(quote.split()) >= 2 and quote in item['text']:
-                places += [{**place, 'quote': quote} for place in item['places']]
-            else:
-                wrong += 1
+            quote = plain(example['quote'])
+            real = [{**place, 'quote': quote} for place, text in found.get(example['id'], [])
+                    if quote in text and len(quote.split()) >= 2]
+            places += real
+            wrong += not real
         problem = problems.get(given['known'])
         if not places or problem and problem['status'] == 'declined':
             continue
@@ -412,15 +437,18 @@ def read_notes():
 
 def find():
     folders, review = read_projects(), tasks.load_review()
-    records.limited_update()
-    notes, until = read_notes(), time.time() - SETTLE
+    until = time.time() - SETTLE  # before the update, which cannot see what comes after it
+    if not records.limited_update():
+        raise ValueError('GitHub could not be read, so new reviews could be missed. Run this again when it can be.')
+    notes = read_notes()
     started, failures = notes['since'], dict(notes['ci'])
     items = collect(folders, started, until, failures)
     parts, rules = readings(items), read_rules(folders)
+    times = Counter(failure_kind(item) for item in items if item['kind'] == 'failed')
     run = PROBLEMS / 'runs' / f'{datetime.now():%Y%m%d-%H%M%S}-{os.getpid()}'
     tokens, wrong = dict.fromkeys(records.TOKENS, 0), 0
     for number, part in enumerate(parts, 1):
-        text, found = evidence(part)
+        text, found = evidence(part, times)
         if found:
             print(f'Reading {number} of {len(parts)}: {len(found)} items, {len(text):,} characters', flush=True)
             folder = run / f'reading-{number}'
@@ -474,7 +502,8 @@ def main():
         if args.command == 'run':
             read_projects()
             records.limited(__file__, 'run', options=('--collect', f'--unit={UNIT}', f'--property=RuntimeMaxSec={HOURS * 60 * 60}'))
-        PROBLEMS.mkdir(mode=0o700, parents=True, exist_ok=True)
+        PROBLEMS.mkdir(parents=True, exist_ok=True)
+        PROBLEMS.chmod(0o700)  # the user can have made it, and it holds quotes of messages
         with (PROBLEMS / 'lock').open('w') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             find() if args.command == 'run' else decide(args.problem, args.decision, args.note)
