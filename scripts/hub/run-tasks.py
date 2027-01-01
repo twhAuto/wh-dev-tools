@@ -123,6 +123,7 @@ def brief(plan, part):
                   *[f'- {file}' for file in part['files']],
                   'You must hand back these files:', *[f'- {file}' for file in part['hand_back']]]
     lines += ['', 'Another worker may be making the other parts at the same time. You will not see them.',
+              f'The lead takes care of the ticket ({plan["ticket"]}), the commit and the pull request.',
               'Do not use git, start other agents, or try another way when something is refused.',
               f'You have {part["minutes"]} minutes. If you cannot finish, say why.',
               'End with a short report: what you did, and what the person joining the parts must know.']

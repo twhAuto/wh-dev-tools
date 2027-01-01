@@ -13,8 +13,9 @@ branch. It never commits, pushes or merges.
 2. **The runner does the parts.** At most two workers run at once.
 3. **The runner joins them** in a worktree on the plan's branch, staged but not committed, and
    runs the plan's check there.
-4. **The lead finishes.** It reads the whole change, commits it, opens one draft pull request
-   and has it cross-reviewed by the agent that did not write the code. A person merges it.
+4. **The lead finishes.** It reads the whole change and looks at the parts together, because
+   no worker saw the other's. It then commits the change, opens one draft pull request and has
+   it cross-reviewed by the agent that did not write the code. A person merges it.
 
 ```bash
 python3 scripts/hub/run-tasks.py plan.json --repo ../autonomous_battlefield
