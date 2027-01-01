@@ -5,13 +5,13 @@ import { type ChildProcess, execFile, execFileSync, spawn } from 'node:child_pro
 import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
-import net from 'node:net'
 import path from 'node:path'
 
 import { ours } from '../../extension/lib/chat.js'
 
 export const SLICE = 'agenthubapp.slice' // all agents together share its limits
 const LOOK = 1000 // milliseconds between two looks whether the program still runs
+const AGAIN = 20 // milliseconds until the next try when the pipe is full
 const LAST_WORDS = 2000
 
 export type Limits = { memory: number; cores: number }
@@ -44,7 +44,9 @@ export class Program extends EventEmitter<{ line: [string]; sent: [Message]; end
   isReplaying = false
   #process: Process
   #child: ChildProcess | null
-  #input: net.Socket
+  #input: number
+  #unsent: Buffer = Buffer.alloc(0) // what the program has not taken yet
+  #sending: NodeJS.Timeout | undefined
   #log: number
   #offset = 0 // the part of the log that was read, up to the end of a line
   #rest: Buffer = Buffer.alloc(0) // the start of a line that is not complete
@@ -60,9 +62,7 @@ export class Program extends EventEmitter<{ line: [string]; sent: [Message]; end
     this.#child = child
     ours.add(process.pid)
     // Open for both, so that it opens also when the program does not read yet or has ended.
-    const input = fs.openSync(path.join(folder, 'in'), fs.constants.O_RDWR | fs.constants.O_NONBLOCK)
-    this.#input = new net.Socket({ fd: input, readable: false, writable: true })
-    this.#input.on('error', () => {}) // it ended; `ended` says so
+    this.#input = fs.openSync(path.join(folder, 'in'), fs.constants.O_RDWR | fs.constants.O_NONBLOCK)
     this.#log = fs.openSync(path.join(folder, 'log'), 'r')
   }
 
@@ -112,6 +112,11 @@ export class Program extends EventEmitter<{ line: [string]; sent: [Message]; end
     const program = new Program(folder, process, null)
     const sent = fs.readFileSync(path.join(folder, 'sent'), 'utf8').split('\n')
     program.#past = sent.slice(0, -1).map(line => JSON.parse(line)) // the last line is empty or was cut off
+    const unsent = path.join(folder, 'unsent')
+    if (fs.existsSync(unsent)) {
+      program.#unsent = fs.readFileSync(unsent)
+      fs.rmSync(unsent)
+    }
     return program
   }
 
@@ -127,11 +132,28 @@ export class Program extends EventEmitter<{ line: [string]; sent: [Message]; end
     this.#watcher.on('error', () => {}) // the look every second is enough
     this.#timer = setInterval(() => this.#look(), LOOK)
     this.#child?.on('exit', (code, signal) => this.#end(String(signal ?? code)))
+    this.#push()
   }
 
   send(message: Message) {
     fs.appendFileSync(path.join(this.folder, 'sent'), `${JSON.stringify({ at: this.#offset, message })}\n`)
-    this.#input.write(`${JSON.stringify(message)}\n`)
+    this.#unsent = Buffer.concat([this.#unsent, Buffer.from(`${JSON.stringify(message)}\n`)])
+    this.#push()
+  }
+
+  /** Write as much as the pipe takes. A long message needs several times. */
+  #push() {
+    clearTimeout(this.#sending)
+    try {
+      while (this.#unsent.length > 0) {
+        this.#unsent = this.#unsent.subarray(fs.writeSync(this.#input, this.#unsent))
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EAGAIN') {
+        throw error
+      }
+      this.#sending = setTimeout(() => this.#push(), AGAIN) // the pipe is full
+    }
   }
 
   /** The end of what it wrote to its error output. */
@@ -155,8 +177,12 @@ export class Program extends EventEmitter<{ line: [string]; sent: [Message]; end
       return
     }
     clearInterval(this.#timer ?? undefined)
+    clearTimeout(this.#sending)
     this.#watcher?.close()
-    this.#input.destroy()
+    fs.closeSync(this.#input)
+    if (this.#unsent.length > 0) {
+      fs.writeFileSync(path.join(this.folder, 'unsent'), this.#unsent, { mode: 0o600 }) // for the next Agent Hub
+    }
     this.#hasEnded = true
     fs.closeSync(this.#log)
   }

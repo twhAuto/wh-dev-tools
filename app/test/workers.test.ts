@@ -91,3 +91,10 @@ test('to stop a worker, the runner is told and its programs end', async () => {
   await assert.rejects(worker.stop()) // the stand-in knows no such program
   assert.ok(!fs.existsSync(path.join(folder, 'pot/stopped'))) // so the worker goes on
 })
+
+test('a worker that is done cannot be stopped', async () => {
+  write('pot/record.json', { result: 'passed', seconds: 130 })
+  const worker = (await Worker.find(NAME, 'pot'))!
+  await assert.rejects(worker.stop(), /not at work any more/)
+  assert.ok(!fs.existsSync(path.join(folder, 'pot/stopped')))
+})

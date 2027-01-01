@@ -16,6 +16,9 @@ const when = (time: number) => {
 /** When the limit is reached at this pace, or how much is used when it starts again. */
 export const forecast = ({ used, resets, pace }: Usage) => {
   const again = `starts again ${when(resets)}`
+  if (used >= 100) {
+    return `used up, ${again}`
+  }
   if (!pace) {
     return again
   }
@@ -30,7 +33,7 @@ export const forecast = ({ used, resets, pace }: Usage) => {
 /** In short, the forecast is only shown when the limit will not last. */
 export const Limit = ({ usage, isShort = false }: { usage: Usage; isShort?: boolean }) => {
   const name = `${usage.agent}, ${usage.limit}`
-  const isOver = (usage.pace?.atReset ?? 0) >= 100
+  const isOver = Math.max(usage.used, usage.pace?.atReset ?? 0) >= 100
   return (
     <div className="limit" title={forecast(usage)}>
       <div>

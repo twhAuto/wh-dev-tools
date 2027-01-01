@@ -66,10 +66,10 @@ Change it here in a pull request, then run `update` in each repository.
 
 ## Running the tests
 
-The tools need Python 3.12 and Git, and the app and the extension
-[Node.js](docs/developer/app.md#install-it). The tests of the task runner and the problem finder also
-need the shared skills, which the first command fetches, and the runner's need Pillow. The tests use
-stand-ins for the agents, VS Code and the logs, so they cost nothing.
+The tools need Python 3.12 and Git, and the tests of the app and the extension Node.js 22.22.2, 24.15
+or newer. The tests of the task runner and the problem finder also need the shared skills, which the
+first command fetches, and the runner's need Pillow. The tests use stand-ins for the agents, VS Code
+and the logs, so they cost nothing.
 
 ```bash
 git submodule update --init .agents/shared-skills

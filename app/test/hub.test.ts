@@ -196,6 +196,41 @@ test('a session that is open elsewhere is only taken over after yes', async () =
   const id = hub.openLog(project, CLAUDE)
   assert.deepEqual(await hub.send(id, 'hello', { trusts: project }), { ask: 'elsewhere' })
   assert.equal(await hub.send(id, 'hello', { goesOn: true }), null)
+  assert.equal(await hub.send(id, 'hello', {}), null) // it was asked already
+  // Opened elsewhere once more, while the program of this session still runs.
+  const file = path.join(running, `${pid}.json`)
+  const open2 = fs.readFileSync(file, 'utf8')
+  fs.rmSync(file)
+  assert.equal(await hub.send(id, 'hello', {}), null)
+  fs.writeFileSync(file, open2)
+  assert.equal((await hub.chat(id)).isRunning, true)
+  assert.deepEqual(await hub.send(id, 'hello', {}), { ask: 'elsewhere' })
+})
+
+test('a session that went on in a terminal stays in the list', async () => {
+  const hub = await open()
+  const { chat } = await begin(hub, 'hello')
+  await until(() => chat.state().is === 'idle' && chat.session.claude)
+  chat.session.last = 1
+  const last = Date.now() / 1000 - 60
+  listed([{ id: chat.session.claude, last }])
+  await hub.readProjects()
+  assert.deepEqual(
+    rows(hub).map(row => [row.id, row.last]),
+    [[chat.session.id, last]],
+  )
+})
+
+test('what Claude Code said while Agent Hub was away is kept', async () => {
+  const first = await open()
+  const { id, chat } = await begin(first, 'long')
+  const claude = await until(() => chat.session.claude)
+  first.end()
+  const file = path.join(home, 'agent-hub/sessions', id, 'session.json')
+  const read = () => JSON.parse(fs.readFileSync(file, 'utf8'))
+  fs.writeFileSync(file, JSON.stringify({ ...read(), claude: null }))
+  await open()
+  assert.equal(read().claude, claude)
 })
 
 test('a Codex session goes on in a chat that is told where its log is', async () => {

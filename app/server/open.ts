@@ -1,5 +1,5 @@
 // The command of the owner: opens a window, and starts Agent Hub for it if it does not run.
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
@@ -15,6 +15,7 @@ agent-hub address    shows an address for a browser; it works once, within a min
 agent-hub restart    starts it again, for example after an update, and opens a window; agents at work go on
 agent-hub end        ends it; agents at work go on`
 
+const UNIT = 'agent-hub-app.scope'
 const LIMITS = ['--property=MemoryMax=1G', '--property=MemorySwapMax=0', '--property=CPUQuota=200%']
 
 const tell = (what: string) =>
@@ -29,8 +30,14 @@ const tell = (what: string) =>
     request.on('error', () => resolve(null)) // it does not run
   })
 
+const isRunning = () =>
+  new Promise<boolean>(resolve => {
+    execFile('systemctl', ['--user', 'is-active', '--quiet', UNIT], error => resolve(!error))
+  })
+
+/** Wait until it has ended, because only then another one can have the name of its scope. */
 const isGone = async () => {
-  for (let time = 0; time < 50 && (await tell('')) !== null; time++) {
+  for (let time = 0; time < 50 && (await isRunning()); time++) {
     await wait(100)
   }
 }
@@ -39,7 +46,7 @@ const start = async () => {
   const log = path.join(root(), 'app.log')
   fs.mkdirSync(root(), { recursive: true, mode: 0o700 })
   const out = fs.openSync(log, 'w', 0o600)
-  const scope = ['--user', '--scope', '--quiet', '--collect', '--unit=agent-hub-app.scope', ...LIMITS, '--']
+  const scope = ['--user', '--scope', '--quiet', '--collect', `--unit=${UNIT}`, ...LIMITS, '--']
   const child = spawn('systemd-run', [...scope, process.execPath, path.join(import.meta.dirname, 'main.ts')], {
     cwd: root(),
     env: environment() as NodeJS.ProcessEnv,

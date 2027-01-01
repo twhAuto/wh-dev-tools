@@ -3,6 +3,6 @@
 case "$1" in
   --version) cat "$HOME/claude-version" ;;
   auth) cat "$HOME/claude-login"; grep -q true "$HOME/claude-login" ;;
-  update) [[ -e $HOME/broken ]] && { echo 'No space left' >&2; exit 1; }; echo '9.9.9 (Claude Code)' >"$HOME/claude-version" ;;
+  update) [[ -e $HOME/slow ]] && sleep 0.5; [[ -e $HOME/broken ]] && { echo 'No space left' >&2; exit 1; }; echo '9.9.9 (Claude Code)' >"$HOME/claude-version" ;;
   *) exec node "$(dirname "${BASH_SOURCE[0]}")/../../../extension/test/fake-claude.js" "$@" ;;
 esac

@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
+import { setTimeout as wait } from 'node:timers/promises'
 
 import { Hub } from '../server/hub.ts'
 import { Web } from '../server/web.ts'
@@ -119,6 +120,14 @@ test('the key changes with each start', async () => {
   other.close()
 })
 
+test('another user of this computer is refused, even with the address', async t => {
+  const code = web.invite().split('#')[1]
+  const other = t.mock.method(process as { getuid: () => number }, 'getuid', () => 4242)
+  assert.equal((await post('enter', { code }, {})).status, 403)
+  other.mock.restore()
+  assert.equal((await post('enter', { code }, {})).status, 200)
+})
+
 test('another web page is refused, also when it has the key', async () => {
   const { port, host } = new URL(web.address)
   assert.equal((await post('new', { project }, { ...signed(), Origin: 'https://example.com' })).status, 403)
@@ -211,6 +220,42 @@ test('every window hears what changes in the list, and a closed one is forgotten
   windows.forEach(({ close }) => close())
   await until(() => hub.windows === 0 && hub.watched.get(session) === 0)
   assert.deepEqual([hub.listenerCount('changed'), chat.listenerCount('item'), chat.listenerCount('state')], before)
+})
+
+test('a window that is gone before its session was read leaves nothing behind', async t => {
+  const { session } = JSON.parse((await post('new', { project })).text)
+  const chat = await hub.chat(session)
+  const before = [hub.listenerCount('changed'), chat.listenerCount('item')]
+  let isAsked = false
+  let goOn = () => {}
+  t.mock.method(hub, 'chat', () => {
+    isAsked = true
+    return new Promise(resolve => {
+      goOn = () => resolve(chat)
+    })
+  })
+  const { port } = new URL(web.address)
+  const asked = http.get({ host: '127.0.0.1', port, path: `/api/events?session=${session}`, headers: signed() })
+  asked.on('error', () => {})
+  await until(() => isAsked)
+  asked.destroy()
+  await wait(50)
+  goOn()
+  await wait(50)
+  assert.deepEqual([hub.windows, hub.listenerCount('changed'), chat.listenerCount('item')], [0, ...before])
+})
+
+test('files that cannot be read for a moment do no harm', async () => {
+  const { session } = JSON.parse((await post('new', { project })).text)
+  const notes = path.join(hub.files(session).folder, 'notes.md')
+  fs.mkdirSync(path.dirname(notes), { recursive: true })
+  fs.writeFileSync(notes, 'Buy milk', { mode: 0 })
+  const { heard, close } = await listen({ session })
+  await until(() => heard.some(event => event.type === 'all'))
+  await wait(1200)
+  fs.chmodSync(notes, 0o600)
+  await until(() => heard.some(event => event.type === 'files' && event.files.notes === 'Buy milk'))
+  close()
 })
 
 test('a window shows a worker while it works', async () => {

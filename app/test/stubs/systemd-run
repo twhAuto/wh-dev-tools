@@ -3,7 +3,14 @@
 echo "$*" >>"$HOME/started"
 for word; do
   shift
-  [[ $word == --unit=* ]] && echo $$ >"$HOME/${word#--unit=}"
+  if [[ $word == --unit=* ]]; then
+    unit="$HOME/${word#--unit=}"
+    if [[ -e $unit ]] && kill -0 "$(cat "$unit")" 2>/dev/null; then
+      echo "Unit ${word#--unit=} was already loaded" >&2
+      exit 1
+    fi
+    echo $$ >"$unit"
+  fi
   [[ $word == -- ]] && break
 done
 exec "$@"

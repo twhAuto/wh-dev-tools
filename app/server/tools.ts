@@ -123,6 +123,7 @@ export class Tools {
     ...{ isBusy: true, said: null },
   }))
   #changed: () => void
+  #pressed = new Set<string>()
 
   constructor(changed: () => void) {
     this.#changed = changed
@@ -138,7 +139,7 @@ export class Tools {
     this.#changed()
   }
 
-  async #check(kind: Kind) {
+  async #check(kind: Kind, isLast = false) {
     const file = which(kind.command)
     const [version, newest, isSignedIn] = await Promise.all([
       file
@@ -150,6 +151,10 @@ export class Tools {
       kind.newest().then(versionIn, () => null),
       file ? kind.isSignedIn(file).catch(() => null) : null,
     ])
+    if (this.#pressed.has(kind.id) && !isLast) {
+      return // it is changing, and is looked at again afterwards
+    }
+    this.#pressed.delete(kind.id)
     const found = { ...this.list.find(({ id }) => id === kind.id)!, version, newest, isSignedIn, isBusy: false }
     this.#put(kind.id, { ...found, next: nextFor(kind, found) })
   }
@@ -166,6 +171,7 @@ export class Tools {
       this.#put(id, { said: { isError: false, text: 'Go on in the terminal window, then press Look again.' } })
       return
     }
+    this.#pressed.add(id)
     this.#put(id, { isBusy: true, said: null })
     let said: Tool['said']
     try {
@@ -181,6 +187,6 @@ export class Tools {
       said = { isError: true, text: (stderr?.trim() || stdout?.trim() || message).slice(-LAST_WORDS) }
     }
     this.#put(id, { said })
-    await this.#check(kind)
+    await this.#check(kind, true)
   }
 }

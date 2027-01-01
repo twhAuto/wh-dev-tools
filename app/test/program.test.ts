@@ -71,6 +71,22 @@ test('a program that is silent for a while has not ended', async () => {
   assert.deepEqual([before, after], [[], ['{"say":"still here"}']])
 })
 
+test('a long message arrives whole, also when Agent Hub ends while the program is not reading yet', async () => {
+  const first = start(`setTimeout(() => { ${ECHO} }, 300)`)
+  listen(first)
+  const long = { say: 'x'.repeat(1024 * 1024) }
+  first.send(long)
+  first.send({ say: 'short' })
+  first.leave()
+  const after = listen(find())
+  await until(() => after.length === 4)
+  assert.deepEqual(
+    after.filter(line => line.startsWith('{')),
+    [JSON.stringify(long), '{"say":"short"}'],
+  )
+  assert.ok(!fs.existsSync(path.join(folder, 'unsent')))
+})
+
 test('what it writes while nobody reads is not lost, and neither is its end', async () => {
   const first = start("setTimeout(() => console.log('late'), 200)")
   listen(first)

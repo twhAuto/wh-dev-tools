@@ -43,40 +43,37 @@ const Question = ({ ask, answer }: { ask: Ask; answer: (yes: boolean) => void })
 const Composer = ({ session, state, act }: { session: string; state: ChatState; act: Props['act'] }) => {
   const draft = `agent-hub-draft-${session}`
   const [text, setText] = useState(() => sessionStorage.getItem(draft) ?? '')
-  const [asked, setAsked] = useState<{ ask: Ask; text: string; said: object } | null>(null)
+  const [asked, setAsked] = useState<{ ask: Ask; said: object } | null>(null)
   const write = (value: string) => {
     setText(value)
     sessionStorage.setItem(draft, value)
   }
-  const back = (unsent: string) => {
-    const now = sessionStorage.getItem(draft)
-    write([unsent, now].filter(Boolean).join('\n'))
-  }
-  const send = async (message: string, said: object = {}) => {
+  const send = async (message: string, said: object) => {
+    // What was not sent goes back, also when another session is shown by now.
+    const back = () => write([message, sessionStorage.getItem(draft)].filter(Boolean).join('\n'))
     try {
       const reply = await call<Partial<Ask>>('send', { session, text: message, ...said })
       if (reply.ask) {
-        setAsked({ ask: reply as Ask, text: message, said })
+        back()
+        setAsked({ ask: reply as Ask, said })
       }
     } catch (error) {
-      back(message)
+      back()
       throw error
     }
   }
-  const submit = () => {
+  const submit = (said = {}) => {
     const message = text.trim()
-    if (message && !asked) {
+    if (message) {
       write('')
-      act(send(message))
+      act(send(message, said))
     }
   }
   const answer = (isYes: boolean) => {
-    const { ask, text: message, said } = asked!
+    const { ask, said } = asked!
     setAsked(null)
     if (isYes) {
-      act(send(message, { ...said, ...(ask.ask === 'trust' ? { trusts: ask.folder } : { goesOn: true }) }))
-    } else {
-      back(message)
+      submit({ ...said, ...(ask.ask === 'trust' ? { trusts: ask.folder } : { goesOn: true }) })
     }
   }
   const { models, model } = state
@@ -95,12 +92,12 @@ const Composer = ({ session, state, act }: { session: string; state: ChatState; 
         onKeyDown={event => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault()
-            submit()
+            asked || submit()
           }
         }}
       />
       <div className="buttons">
-        <button type="button" className="primary" onClick={submit}>
+        <button type="button" className="primary" disabled={asked !== null} onClick={() => submit()}>
           Send
         </button>
         {state.is !== 'idle' && (

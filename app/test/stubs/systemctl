@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
-# Stands for systemctl: ends a unit of the other stand-in, and writes down the rest.
+# Stands for systemctl: ends a unit of the other stand-in, says whether it runs, and writes down the rest.
+[[ $2 == is-active ]] && exec kill -0 "$(cat "$HOME/$4")"
 [[ $2 == stop ]] && exec kill -- "-$(cat "$HOME/$3")"
 echo "systemctl $*" >>"$HOME/started"

@@ -8,7 +8,7 @@ import path from 'node:path'
 
 import type { Answer, Event, Files, Item, Mode } from '../shared/types.ts'
 import type { Chat } from './chat.ts'
-import { openFile } from './computer.ts'
+import { openFile, userOf } from './computer.ts'
 import type { Hub } from './hub.ts'
 import type { Worker } from './workers.ts'
 
@@ -140,6 +140,11 @@ export class Web {
     }
     const name = url.pathname.slice('/api/'.length)
     if (name === 'enter' && request.method === 'POST') {
+      // Others on this computer can see the address while the browser starts, because it is in its command.
+      const user = userOf(request.socket.remotePort ?? 0, Number(own))
+      if (user && user !== process.getuid?.()) {
+        throw new Refused(403, 'Agent Hub belongs to another user of this computer.')
+      }
       return this.#send(response, { key: this.#enter(text(await readBody(request), 'code')) })
     }
     if (!this.#knows(request.headers.authorization)) {
@@ -265,6 +270,11 @@ export class Web {
     const [session, run, part] = ['session', 'run', 'part'].map(name => shown.get(name))
     const chat = session ? await hub.chat(session).catch(() => null) : null
     const worker = run && part ? await hub.worker(run, part) : null
+    if (response.destroyed) {
+      return // the window shows something else already
+    }
+    const stops: (() => void)[] = []
+    response.on('close', () => stops.forEach(stop => stop()))
     response.writeHead(200, { ...SAFE, 'Content-Type': 'application/x-ndjson' })
     const say = (event: Event) => {
       response.write(`${JSON.stringify(event)}\n`)
@@ -276,14 +286,16 @@ export class Web {
     tellHub()
     hub.on('changed', tellHub)
     hub.windows++
+    stops.push(() => {
+      hub.off('changed', tellHub)
+      hub.windows--
+    })
+    stops.push(this.#repeat(ALIVE, () => say({ type: 'alive' })))
     hub.readProjects()
-    const stops = [() => hub.off('changed', tellHub), this.#repeat(ALIVE, () => say({ type: 'alive' }))]
     if (chat && session) {
       hub.seen(session, 1)
-      stops.push(
-        () => hub.seen(session, -1),
-        this.#show(chat, say, () => hub.files(session)),
-      )
+      stops.push(() => hub.seen(session, -1))
+      stops.push(this.#show(chat, say, () => hub.files(session)))
     } else if (worker) {
       stops.push(
         this.#show(worker, say),
@@ -292,10 +304,6 @@ export class Web {
     } else if (session || run) {
       say({ type: 'gone' })
     }
-    response.on('close', () => {
-      hub.windows--
-      stops.forEach(stop => stop())
-    })
   }
 
   #repeat(time: number, action: () => void) {
@@ -307,7 +315,15 @@ export class Web {
   #show(one: Chat | Worker, say: (event: Event) => void, readFiles?: () => Files) {
     const changed = new Map<string, Item>()
     let timer: NodeJS.Timeout | undefined
-    let files = readFiles?.() ?? null
+    let files: Files | null = null
+    const look = () => {
+      try {
+        return readFiles?.() ?? null
+      } catch {
+        return files // the agent is changing them; the next look comes soon
+      }
+    }
+    files = look()
     say({ type: 'all', items: one.items, state: one.state(), files })
     const flush = () => {
       clearTimeout(timer)
@@ -326,7 +342,7 @@ export class Web {
       say({ type: 'state', state: one.state() })
     }
     const stop = this.#repeat(LOOK, () => {
-      const next = readFiles?.()
+      const next = look()
       if (next && JSON.stringify(next) !== JSON.stringify(files)) {
         files = next
         say({ type: 'files', files })

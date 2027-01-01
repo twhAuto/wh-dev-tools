@@ -213,6 +213,23 @@ test('trust is asked first: a yes sends the message, a no gives it back', async 
   expect(box.value).toBe('')
 })
 
+test('a message that waits for an answer about trust is not lost when another session is shown', async () => {
+  const user = await openChat()
+  answers.send = () => ({ body: { ask: 'trust', folder: '/tea' } })
+  await user.type(screen.getByLabelText('Message'), 'hello{Enter}')
+  await screen.findByRole('button', { name: 'Trust this folder' })
+  answers.open = () => ({ body: { session: 's2' } })
+  const all: Event = { type: 'all', items: [], state: CHAT, files: FILES }
+  await user.click(screen.getByRole('button', { name: /Cup/ }))
+  await waitFor(() => expect(streams).toHaveLength(3))
+  await say(all)
+  expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('')
+  await user.click(screen.getByRole('button', { name: /Pot/ }))
+  await waitFor(() => expect(streams).toHaveLength(4))
+  await say(all)
+  expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('hello')
+})
+
 test('a message that could not be sent comes back with the reason', async () => {
   const user = await openChat()
   answers.send = () => ({ status: 409, body: { error: 'There is no folder /tea.' } })
@@ -351,6 +368,13 @@ test('a limit that will not last is marked with the time when it is used up', as
   await start()
   expect(screen.getByText(/⚠ about 60% a day, used up .*, starts again/)).toBeTruthy()
   expect((screen.getByRole('meter') as HTMLMeterElement).value).toBe(50)
+})
+
+test('a limit that is used up says when it starts again', async () => {
+  await start()
+  const usage = [{ ...HUB.usage[0], used: 100, pace: { used: 0, per: 'day' as const, atReset: 100 } }]
+  await say({ type: 'hub', hub: { ...HUB, usage } })
+  expect(screen.getByText(/^⚠ used up, starts again \w/)).toBeTruthy()
 })
 
 test('the title counts the sessions that need the owner, and Windows tells once', async () => {

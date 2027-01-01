@@ -73,6 +73,23 @@ export const talk = <T>(command: string[], first: object, answer: (line: string,
     say(first)
   })
 
+/**
+ * The number of the user whose program made a connection to a port of this computer, or null when Linux does
+ * not know: a browser on Windows is not in its list, or is there as root.
+ */
+export const userOf = (from: number, to: number) => {
+  const end = (port: number) => `:${port.toString(16).toUpperCase().padStart(4, '0')}`
+  for (const list of ['/proc/net/tcp', '/proc/net/tcp6'].filter(one => fs.existsSync(one))) {
+    for (const line of fs.readFileSync(list, 'utf8').split('\n').slice(1)) {
+      const [, local, remote, , , , , user] = line.trim().split(/\s+/)
+      if (local?.endsWith(end(from)) && remote.endsWith(end(to))) {
+        return Number(user)
+      }
+    }
+  }
+  return null
+}
+
 const start = (file: string, args: string[]) => {
   const child = spawn(file, args, {
     cwd: os.homedir(),

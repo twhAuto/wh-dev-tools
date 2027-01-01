@@ -80,6 +80,8 @@ export class Hub extends EventEmitter<{ changed: [] }> {
   #telling: NodeJS.Timeout | undefined
   #loading = new Map<string, Promise<Chat>>()
   #sending = new Map<string, Promise<unknown>>()
+  /** Sessions that the owner goes on with here, although they are open elsewhere. */
+  #shared = new Set<string>()
 
   constructor({ limits }: { limits?: Limits | null } = {}) {
     super()
@@ -198,8 +200,11 @@ export class Hub extends EventEmitter<{ changed: [] }> {
 
   #project({ name, folder, last, sessions }: Found): Project {
     const all = [...this.#sessions.values()]
-    const isShown = (one: Session) => one.project === folder && !one.isAssistant && one.last > now() - SHOWN
-    const own = all.filter(one => isShown(one)).map(one => this.#row(one))
+    const logs = new Map(sessions.map(log => [log.id, log.last])) // it can have gone on in a terminal
+    const own = all
+      .filter(one => one.project === folder && !one.isAssistant)
+      .map(one => ({ ...this.#row(one), last: Math.max(one.last, logs.get(one.claude ?? '') ?? 0) }))
+      .filter(one => one.last > now() - SHOWN)
     const isOwn = (log: Log) => log.agent === 'claude' && all.some(one => one.claude === log.id)
     const others = sessions
       .filter(log => !isOwn(log))
@@ -297,7 +302,9 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     const started = fs.statSync(path.join(this.#folder(id), 'program/process.json'), { throwIfNoEntry: false })
     // What came after its program started is in the log of the program.
     chat.begin(log ? await readHistory(log, started ? started.mtimeMs : undefined).catch(() => []) : [])
-    chat.resume()
+    if (chat.resume()) {
+      this.#save(session) // it may have learned what the last Agent Hub did not hear any more
+    }
     chat.offer(this.#models)
     let before = chat.state().is
     chat.on('state', () => {
@@ -417,10 +424,14 @@ export class Hub extends EventEmitter<{ changed: [] }> {
       if (!this.#trusts(folder)) {
         return { ask: 'trust', folder }
       }
-      if (session.claude && !goesOn && (await isOpenElsewhere(session.claude))) {
-        return { ask: 'elsewhere' }
-      }
       session.folder = folder // not the name it was opened by, which can lead somewhere else since the question
+    }
+    if (!session.claude || !(await isOpenElsewhere(session.claude))) {
+      this.#shared.delete(id)
+    } else if (goesOn) {
+      this.#shared.add(id)
+    } else if (!this.#shared.has(id)) {
+      return { ask: 'elsewhere' }
     }
     session.last = now()
     fs.mkdirSync(this.#folder(id), { recursive: true, mode: 0o700 })

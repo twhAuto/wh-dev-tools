@@ -89,6 +89,16 @@ test('an update that fails says why, and can be tried again', async () => {
   assert.deepEqual([version, next?.does, said], ['2.0.0', 'update', { isError: true, text: 'No space left' }])
 })
 
+test('a look at the agents during an update does not free the button', async () => {
+  fs.writeFileSync(path.join(home, 'slow'), '')
+  const tools = await check()
+  const update = tools.press('claude')
+  await tools.check()
+  assert.equal(get(tools, 'claude').isBusy, true)
+  await update
+  assert.deepEqual([get(tools, 'claude').isBusy, get(tools, 'claude').version], [false, '9.9.9'])
+})
+
 test('a second press while it is busy does nothing', async () => {
   const tools = await check()
   const first = tools.press('claude')

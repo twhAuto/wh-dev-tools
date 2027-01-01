@@ -78,8 +78,10 @@ these numbers themselves, without a message to a model. Grok does not.
 
 - The app itself may use 1 GB of memory and two processor cores. It ends when no window was open and
   nothing was at work for ten minutes.
-- A session has one Claude Code program, which ends after 20 minutes without work. A command that runs
-  in the background counts as work. The next message starts it again.
+- A session has one Claude Code program, which the app ends after 20 minutes without work. A command
+  that runs in the background counts as work. The next message starts it again.
+- After `agent-hub end`, a program that was at work stays until the next start, also when its work is
+  done. Stop a session first if it should not go on.
 - Each session, with the commands it runs, has a limit for memory and processor cores, and all sessions
   together have another. When a session needs more memory than that, Linux ends one of its programs,
   and the rest of the computer goes on. What a session starts with the task runner comes on top, with
@@ -101,20 +103,21 @@ Everything stays on this computer, in `~/agent-hub`, which only you can read:
 | --- | --- |
 | `sessions/<id>/session.json` | its name, folder, model and mode, and which Claude Code session it is |
 | `sessions/<id>/files` | its notes and scratch files |
-| `sessions/<id>/program` | what a running program reads and writes; it is deleted when the program ends |
+| `sessions/<id>/program` | all that a running program reads and writes; the app deletes it when the program has ended |
 | `app.json` | your settings, and the folders you trust |
 | `usage.jsonl` | what was used of each limit, for 60 days |
 
-The chats themselves are only in the logs of Claude Code. Apart from the agents, the app asks the
+The chats of programs that have ended are only in the logs of Claude Code. Apart from the agents, the app asks the
 network for one thing: the newest version of each agent, every six hours and when you press **Look
-again**. Folders that the [task records](task-records.md#privacy) leave out are not in the list either.
+again**. It reads no logs of folders that the [task records](task-records.md#privacy) leave out, so of
+these the list only has the sessions that you started in the app.
 
 ## Who can use it
 
 Whoever can talk to the app can run commands as you. So it listens only on this computer, and every
 request needs a key. The key is new at each start, and is in no file and no address: a window gets it
-for a code that works once. The app refuses requests from other web pages, and from other names for
-this computer.
+for a code that works once, and not for another user of this computer. The app refuses requests from
+other web pages, and from other names for this computer.
 
 This does not protect you from a program that already runs as you. It could ask for a code, as the
 command `agent-hub` does, but it could also start an agent without the app.

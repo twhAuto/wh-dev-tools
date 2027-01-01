@@ -52,7 +52,6 @@ export class Worker extends EventEmitter<{ item: [Item]; state: [] }> {
   #items: Any
   #offset = 0 // how much of the log is in the items
   #isOver = false
-  #isStopping = false
   #shown = ''
 
   private constructor(run: string, part: Any) {
@@ -89,13 +88,10 @@ export class Worker extends EventEmitter<{ item: [Item]; state: [] }> {
   }
 
   async stop() {
-    this.#isStopping = true
-    try {
-      await stopWorker(this.run, this.#part.name)
-    } catch (error) {
-      this.#isStopping = false
-      throw error
+    if (this.#part.state !== 'working') {
+      throw new Error('This worker is not at work any more.')
     }
+    await stopWorker(this.run, this.#part.name)
   }
 
   /** Take over what the worker did since the last time. */
@@ -130,9 +126,6 @@ export class Worker extends EventEmitter<{ item: [Item]; state: [] }> {
     const words = hasWords ? await fs.readFile(path.join(folder, 'stderr.log'), 'utf8').catch(() => '') : ''
     const said = [`${describePart(this.#part)}. ${reason}`.trim(), words.trim().slice(-LAST_WORDS)]
     this.#items.add('note', { isError: state !== 'passed', text: said.filter(Boolean).join('\n') })
-    if (this.#isStopping && state === 'passed') {
-      this.#items.add('note', { isError: true, text: 'It was done before it could be stopped.' })
-    }
   }
 
   /** Read the lines that are new and complete. */

@@ -18,9 +18,9 @@ process.env.PATH = [process.env.PATH, path.join(os.homedir(), '.local/bin'), pat
 )
 
 const hub = new Hub()
-await hub.start()
 const web = new Web(hub, path.join(import.meta.dirname, '../dist'))
-await web.listen(hub.settings.port)
+await web.listen(hub.settings.port) // first, so that a second Agent Hub ends here and touches no session
+await hub.start()
 hub.watch()
 
 const end = () => {
