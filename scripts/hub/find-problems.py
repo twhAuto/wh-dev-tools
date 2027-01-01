@@ -123,35 +123,40 @@ def inside(path, folders):
     return any(Path(path).is_relative_to(folder) for folder in folders)
 
 
-def session_folders(folders):
-    """The folders in these projects where sessions started."""
-    return {item['folder'] for path in records.RECORDS.glob('*/*.json')
-            for item in json.loads(path.read_text(encoding='utf-8'))['sessions'] if inside(item['folder'], folders)}
+def private_notes(folders):
+    """The index of Claude's notes beside the logs of each session in these projects.
+
+    Two folders can share one place for logs and notes, such as a/b and a-b. Then both must be in the projects.
+    """
+    places = {Path(item['log']).parent for path in records.RECORDS.glob('*/*.json')
+              for item in json.loads(path.read_text(encoding='utf-8'))['sessions']
+              if item['agent'] == 'claude' and not item['helper'] and inside(item['folder'], folders)}
+    for place in sorted(places):
+        notes = place / 'memory/MEMORY.md'
+        if notes.is_file() and inside(notes.resolve(), [records.CLAUDE_LOGS.resolve()]):
+            logs = [records.open_log('claude', path) for path in place.glob('*.jsonl')]
+            if all(inside(log.folder, folders) for log in logs if log):
+                yield notes
 
 
 def read_rules(folders):
     """The rules and skills of each project, and the index of Claude's private notes, by file."""
-    rules, known, started = {}, set(), session_folders(folders)
+    paths, rules, known = [], {}, set()
     for folder in folders:
         # A worktree has the rules of its project. Its .git is a file.
         projects = [folder, *sorted(path for path in folder.iterdir() if path.is_dir() and not (path / '.git').is_file())]
-        paths = [path for project in projects for pattern in (
+        found = [path.resolve() for project in projects for pattern in (
             'AGENTS.md', 'CLAUDE.md', '.agents/skills/*/SKILL.md', '.claude/skills/*/SKILL.md', '*/SKILL.md')
             for path in sorted(project.glob(pattern))]
         # A linked skill is changed where it is, and a link can lead out of the projects.
-        paths = [path.resolve() for path in paths if inside(path.resolve(), [folder.resolve() for folder in folders])]
-        # Claude names the folder of its notes after the project's folder. Names of neighbours can look alike.
-        homes = [*map(str, projects), *(home for home in started if Path(home).is_relative_to(folder))]
-        names = sorted({re.sub(r'[^A-Za-z0-9]', '-', home) for home in homes})
-        paths += [path for path in (records.CLAUDE_LOGS / name / 'memory/MEMORY.md' for name in names)
-                  if path.is_file() and inside(path.resolve(), [records.CLAUDE_LOGS.resolve()])]
-        for path in paths:
-            # Projects share skills and rules, so give each paragraph once.
-            parts = [part.strip() for part in re.split(r'\n\s*\n', path.read_text(encoding='utf-8'))]
-            fresh = [part for part in parts if part not in known]
-            known.update(fresh)
-            if fresh:
-                rules[str(path)] = '\n\n'.join(fresh)
+        paths += [path for path in found if inside(path, [folder.resolve() for folder in folders])]
+    for path in [*paths, *private_notes(folders)]:
+        # Projects share skills and rules, so give each paragraph once.
+        parts = [part.strip() for part in re.split(r'\n\s*\n', path.read_text(encoding='utf-8'))]
+        fresh = [part for part in parts if part not in known]
+        known.update(fresh)
+        if fresh:
+            rules[str(path)] = '\n\n'.join(fresh)
     return rules
 
 
@@ -444,7 +449,9 @@ def find():
     started, failures = notes['since'], dict(notes['ci'])
     items = collect(folders, started, until, failures)
     parts, rules = readings(items), read_rules(folders)
-    times = Counter(failure_kind(item) for item in items if item['kind'] == 'failed')
+    # A run that stopped leaves the failures of its finished readings, so that a later one still counts as a repeat.
+    done = Counter(notes.get('failures'))
+    times = done + Counter(failure_kind(item) for item in items if item['kind'] == 'failed')
     run = PROBLEMS / 'runs' / f'{datetime.now():%Y%m%d-%H%M%S}-{os.getpid()}'
     tokens, wrong = dict.fromkeys(records.TOKENS, 0), 0
     for number, part in enumerate(parts, 1):
@@ -458,10 +465,12 @@ def find():
         # A run that stops goes on from the next reading.
         last = number == len(parts)
         notes['since'] = until if last else records.seconds(parts[number][0]['time'])
+        done.update(failure_kind(item) for item in part if item['kind'] == 'failed')
+        notes['failures'] = dict(done)
         if last:
             notes['ci'] = failures
         records.write(NOTES, notes)
-    notes['since'] = until
+    notes.update(since=until, failures={})
     forget(notes['problems'], until)
     counts = {kind: sum(item['kind'] == kind for item in items) for kind in ('message', 'failed', 'refused', 'stopped', 'review', 'ci')}
     about = (f'Read what was new from {day(records.iso(started))} to {day(records.iso(until))}. Messages from the owner: '

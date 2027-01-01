@@ -72,6 +72,11 @@ class FindProblemsTest(unittest.TestCase):
     def allow(self, *folders):
         (self.hub / 'projects.txt').write_text('# May be read\n' + ''.join(f'{self.home / folder}\n' for folder in folders))
 
+    def notes_folder(self, folder):
+        """Where Claude Code keeps its private notes for a folder. The names of two folders can give the same one."""
+        name = ''.join(letter if letter.isalnum() else '-' for letter in str(self.home / folder))
+        return self.home / '.claude/projects' / name / 'memory'
+
     def rule(self, place, text):
         path = self.home / place
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -79,7 +84,7 @@ class FindProblemsTest(unittest.TestCase):
         return str(path)
 
     def log(self, session, folder, entry):
-        path = self.home / f'.claude/projects/any/{session}.jsonl'
+        path = self.notes_folder(folder).parent / f'{session}.jsonl'
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open('a') as file:
             file.write(json.dumps({'cwd': str(self.home / folder), **entry}) + '\n')
@@ -356,6 +361,21 @@ class FindProblemsTest(unittest.TestCase):
         self.assertGreater(self.prompts(), 2)
         self.assertEqual(3, sum(self.prompt(number + 1).count('the hole is too deep') for number in range(self.prompts())))
 
+    def test_remembers_failures_when_a_later_reading_stops(self):
+        for day in range(2):
+            self.fails(day, 'dig', 'the hole is too deep')
+            for number in range(270):
+                self.says(day, f'{number} ' + 'x' * 1500, minute=1 + number)
+        self.will_answer()
+        self.tool('run', fails='Claude did not finish')
+        self.assertIn('the hole is too deep', self.prompt(1))
+        self.answers = self.prompts()
+        for _ in range(2):
+            self.will_answer()
+        self.tool('run')
+        self.assertIn('the hole is too deep', self.prompt(3))
+        self.assertEqual({}, self.notes()['failures'])
+
     def test_reads_commands_and_refused_changes_of_codex(self):
         path = self.home / '.codex/sessions/2026/rollout.jsonl'
         path.parent.mkdir(parents=True)
@@ -396,10 +416,10 @@ class FindProblemsTest(unittest.TestCase):
         self.rule('garden/.agents/skills/dig/SKILL.md', f'{rule}\n\nDig deep.')
         self.rule('garden/worktree/.git', 'gitdir: elsewhere')
         self.rule('garden/worktree/AGENTS.md', 'An old rule.')
-        name = ''.join(letter if letter.isalnum() else '-' for letter in str(self.home / 'garden'))
-        self.rule(f'.claude/projects/{name}/memory/MEMORY.md', 'The owner likes roses.')
-        self.rule(f'.claude/projects/{name}-private/memory/MEMORY.md', 'The neighbour hides a key.')
-        self.rule(f'.claude/projects/{name}-pond-deep/memory/MEMORY.md', 'The pond has fish.')
+        (self.home / 'garden/private').mkdir()
+        for folder, text in (('garden', 'The owner likes roses.'), ('garden-private', 'The neighbour hides a key.'),
+                             ('garden/pond/deep', 'The pond has fish.')):
+            self.rule(self.notes_folder(folder) / 'MEMORY.md', text)
         self.says(0, 'please water once only')
         self.says(0, 'feed the fish', session='s2', folder='garden/pond/deep')
         self.says(0, 'open the door', session='s3', folder='garden-private')
@@ -415,6 +435,16 @@ class FindProblemsTest(unittest.TestCase):
         files = form['properties']['problems']['items']['properties']['file']['enum']
         self.assertEqual([str((self.home / 'garden' / place).resolve()) for place in ('AGENTS.md', '.agents/skills/dig/SKILL.md')]
                          + ['a new skill'], files)
+
+    def test_leaves_out_private_notes_that_a_neighbour_shares(self):
+        self.rule(self.notes_folder('garden/private') / 'MEMORY.md', 'The neighbour hides a key.')
+        self.says(0, 'please water once only', folder='garden/private')
+        self.says(0, 'open the door', session='s2', folder='garden-private')
+        (self.home / 'agent-hub/skip.txt').write_text(f'{self.home}/garden-private\n')  # so that no record tells of it
+        self.will_answer()
+        self.tool('run')
+        self.assertIn('please water once only', self.prompt())
+        self.assertNotIn('The neighbour hides a key.', self.prompt())
 
     def test_reports_at_most_three_and_keeps_the_rest_for_the_next_report(self):
         for day in range(3):
