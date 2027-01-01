@@ -42,6 +42,10 @@ const readHistory = async log => {
     } catch {
       continue // the last line, while it is being written
     }
+    const { attachment } = entry
+    if (attachment?.type === 'queued_command' && attachment.origin?.kind === 'human') {
+      items.add('you', { text: typed(attachment.prompt) }) // sent while Claude was working
+    }
     if (entry.isSidechain || !entry.message) {
       continue
     }

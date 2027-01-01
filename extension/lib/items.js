@@ -2,6 +2,8 @@
 // What a chat shows, made from the messages of Claude Code. The live chat and the log of an earlier
 // session hold the same kind of messages, so both go through here.
 
+const { randomUUID } = require('node:crypto')
+
 const LONG = 20_000 // characters of a result that the page gets; the whole result stays with Claude
 
 const cut = text => (text.length > LONG ? `${text.slice(0, LONG)}\n… ${text.length - LONG} more characters` : text)
@@ -46,15 +48,15 @@ class Items {
   }
 
   add(kind, fields) {
-    return this.put({ id: `${kind}-${this.list.length}`, kind, ...fields })
+    return this.put({ id: randomUUID(), kind, ...fields })
   }
 
   /** A finished message of Claude. Its text takes the place of what was streamed before. */
   assistant(message) {
-    for (const [index, block] of (message.content ?? []).entries()) {
+    for (const block of message.content ?? []) {
       if (block.type === 'text' && block.text.trim()) {
         const streamed = this.list.findLast(item => item.kind === 'text' && item.isLive && item.message === message.id)
-        this.put({ id: streamed?.id ?? `${message.id}-${index}-${this.list.length}`, kind: 'text', text: block.text })
+        this.put({ id: streamed?.id ?? randomUUID(), kind: 'text', text: block.text })
       }
       if (block.type === 'tool_use') {
         const { id, name, input } = block

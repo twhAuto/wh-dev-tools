@@ -4,7 +4,7 @@
 ;(() => {
   const vscode = acquireVsCodeApi()
   const MODES = { manual: 'Ask every time', acceptEdits: 'Edit without asking', plan: 'Plan first', auto: 'Ask when risky' }
-  const STATES = { idle: '', working: 'Working…', waiting: 'Needs your answer' }
+  const STATES = { idle: '', working: 'Working…', background: 'A command is still running', waiting: 'Needs your answer' }
 
   const make = (tag, fields = {}, ...children) => {
     const element = document.createElement(tag)
@@ -102,7 +102,10 @@
       const given = item.answer?.answers?.[question.question]
       const own = make('input', { type: 'text', placeholder: 'Something else', 'aria-label': 'Something else' })
       const choices = question.options.map(({ label }) => make('input', { type, name, value: label }))
-      own.addEventListener('input', () => type === 'radio' && own.value && choices.forEach(choice => (choice.checked = false)))
+      if (type === 'radio') { // one answer: a choice or an own one
+        own.addEventListener('input', () => own.value && choices.forEach(choice => (choice.checked = false)))
+        choices.forEach(choice => choice.addEventListener('change', () => (own.value = '')))
+      }
       return {
         question: question.question,
         read: () => [...choices.filter(choice => choice.checked).map(choice => choice.value), own.value.trim()].filter(Boolean).join(', '),
@@ -225,6 +228,10 @@
     }
     if (data.type === 'items') {
       showItems(data.items)
+    }
+    if (data.type === 'unsent') {
+      box.value = [data.text, box.value].filter(Boolean).join('\n')
+      keep({ draft: box.value })
     }
     if (data.state) {
       showState(data.state)

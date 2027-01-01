@@ -35,14 +35,18 @@ Click the Agent Hub icon in the left bar.
 | a Claude session | goes on with it, in the folder it was in |
 | a Codex session | starts a Claude chat that reads the log of the session first |
 
+- Before the first message in a folder, the extension asks whether you trust it: the Claude Code
+  settings of a folder can run programs without asking. A yes counts for everything inside it, and the
+  folders that are open in VS Code count as trusted.
 - A chat asks before it changes a file or runs a command. **Allow for this chat** is forgotten when
   the chat's program ends, and is never written to the settings of a project. The list below the chat
   sets how often it asks.
 - When a chat needs an answer and you are not looking at it, a message appears, and the icon shows
   how many are waiting.
 - A chat goes on when you close its tab, and ends with VS Code. Its next message takes it up again.
-- A session that wrote to its log in the last five minutes is marked as in use. Two chats that go on
-  with the same session can mix up their work, so the extension asks before it opens one.
+- Two chats that go on with the same session can mix up their work. The extension asks before it sends
+  a message to a session that is open in another window or terminal. In the list, a session is marked
+  as in use when it wrote to its log in the last five minutes.
 
 A project is a Git repository, or another folder in which a session started. A session that started
 in the folder around a repository is listed under each repository there, because its log does not
@@ -54,9 +58,13 @@ cannot change them.
 ## What it costs the computer
 
 Nothing runs until you send the first message. Each chat then has one Claude Code program, which
-ends after 20 minutes without work. A chat and the commands it runs share a limit for memory and
-processor cores, and all chats together may use twice that. When a chat needs more memory
-than its limit, Linux ends one of its programs, and the rest of the computer goes on.
+ends after 20 minutes without work. A command that runs in the background counts as work.
+
+A chat and the commands it runs share a limit for memory and processor cores, and all chats together
+may use twice that. If that second limit cannot be set, a message says so, and each chat still has its
+own. When a chat needs more memory than its limit, Linux ends one of its programs, and the rest of the
+computer goes on. Workers that a chat starts with the [task runner](task-runner.md) come on top: each
+has the limits of the runner.
 
 ## What it reads and keeps
 
@@ -64,8 +72,10 @@ than its limit, Linux ends one of its programs, and the rest of the computer goe
   the list is opened and on **Refresh**. Folders in `~/agent-hub/skip.txt` are left out, as in the
   [task records](task-records.md#privacy).
 - An earlier session is shown from the end of its log.
-- VS Code keeps which session is the assistant's, and for each open tab its session, folder, name and
-  the message you were writing. The chats themselves are only in the logs of Claude Code.
+- Claude Code's own list of running sessions says whether a session is open elsewhere.
+- VS Code keeps which session is the assistant's, the folders you trust, and for each open tab its
+  session, folder, name and the message you were writing. The chats themselves are only in the logs of
+  Claude Code.
 
 ## Where things are
 

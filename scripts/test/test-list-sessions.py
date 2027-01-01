@@ -43,9 +43,9 @@ class ListSessionsTest(unittest.TestCase):
             with (self.home / '.codex/session_index.jsonl').open('a') as index:
                 index.write(json.dumps({'id': name, 'thread_name': title}) + '\n')
 
-    def list(self):
+    def list(self, **settings):
         ran = subprocess.run([sys.executable, str(TOOL)], capture_output=True, text=True, timeout=20,
-                             env={'HOME': str(self.home), 'PATH': os.environ['PATH']})
+                             env={'HOME': str(self.home), 'PATH': os.environ['PATH'], **settings})
         self.assertEqual((ran.returncode, ran.stderr), (0, ''))
         return json.loads(ran.stdout)['projects']
 
@@ -64,6 +64,13 @@ class ListSessionsTest(unittest.TestCase):
         self.assertEqual({key: session[key] for key in ('agent', 'id', 'folder', 'log', 'in_use')},
                          {'agent': 'claude', 'id': 'one', 'folder': str(self.home / 'game'), 'log': str(log), 'in_use': False})
         self.assertAlmostEqual(project['last'], self.now - 2 * HOUR, delta=1)
+
+    def test_claude_code_can_keep_its_logs_in_another_folder(self):
+        (self.home / 'game').mkdir()
+        self.claude('one', 'game', 1)
+        (self.home / '.claude').rename(self.home / 'other')
+        self.assertEqual(self.list(), [])
+        self.assertEqual([project['name'] for project in self.list(CLAUDE_CONFIG_DIR=str(self.home / 'other'))], ['game'])
 
     def test_the_name_that_the_owner_gave_comes_first(self):
         self.claude('one', 'game', 1, {'type': 'custom-title', 'customTitle': 'Mine'}, {'type': 'ai-title', 'aiTitle': 'Login'})

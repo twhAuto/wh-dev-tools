@@ -15,8 +15,8 @@ const FLUSH = 50 // milliseconds between updates of the page while an answer str
 
 /** A chat and the tab that shows it. The tab can be closed while the chat goes on working. */
 class Conversation {
-  constructor(hubView, chat, isAssistant) {
-    Object.assign(this, { hubView, chat, isAssistant, panel: null, wasWaiting: false })
+  constructor(hubView, chat, { isAssistant, codex }) {
+    Object.assign(this, { hubView, chat, isAssistant, codex, panel: null, wasWaiting: false, sending: Promise.resolve(), unsent: 0 })
     this.dirty = new Map()
     chat.on('item', item => {
       this.dirty.set(item.id, item)
@@ -33,10 +33,15 @@ class Conversation {
     this.panel?.webview.postMessage({ type: 'items', items })
   }
 
+  /** Whether nothing is left to do, also no message that still waits for a question before it is sent. */
+  get isIdle() {
+    return this.unsent === 0 && this.chat.state().is === 'idle'
+  }
+
   /** What the page keeps so that the tab can come back after VS Code was restarted. */
   saved() {
     const { session, folder, name } = this.chat
-    return { session, folder, name, isAssistant: this.isAssistant }
+    return { session, folder, name, isAssistant: this.isAssistant, codex: this.codex }
   }
 
   changed() {
@@ -54,7 +59,7 @@ class Conversation {
       vscode.window.showInformationMessage(`${state.name ?? 'A chat'} needs your answer.`, 'Open').then(pressed => pressed && this.show())
     }
     this.wasWaiting = isWaiting
-    if (!this.panel && state.is === 'idle') {
+    if (!this.panel && this.isIdle) {
       this.hubView.forget(this)
     }
     this.hubView.redraw()
@@ -74,10 +79,29 @@ class Conversation {
     webview.html = page(webview, media)
     this.panel.onDidDispose(() => {
       this.panel = null
-      if (this.chat.state().is === 'idle') {
+      if (this.isIdle) {
         this.hubView.forget(this)
       }
     })
+  }
+
+  /** Send a message. Only this can start the program, so the owner is asked here what has to be asked before. */
+  async send(text) {
+    const { chat, hubView } = this
+    this.unsent++
+    let maySend = false
+    try {
+      await this.sending // one after the other, in the order in which they were written
+      maySend = chat.isRunning || ((await hubView.trusts(chat.folder)) && (await hubView.mayGoOn(chat.session)))
+    } finally {
+      this.unsent--
+      if (maySend && hubView.conversations.has(this)) {
+        chat.send(text)
+      } else {
+        this.panel?.webview.postMessage({ type: 'unsent', text })
+        this.changed()
+      }
+    }
   }
 
   received(message) {
@@ -88,7 +112,7 @@ class Conversation {
         this.panel?.webview.postMessage({ type: 'all', items: chat.items.list, state: chat.state(), saved: this.saved() })
         break
       case 'send':
-        chat.send(message.text)
+        this.sending = this.send(message.text).catch(error => void vscode.window.showErrorMessage(`Agent Hub: ${error.message}`))
         break
       case 'answer':
         chat.answer(message.id, message.answer)
@@ -147,7 +171,7 @@ const openLink = async (href, folder) => {
 
 const isFolder = async folder => Boolean((await fs.stat(folder).catch(() => null))?.isDirectory())
 
-const ICONS = { working: 'loading~spin', waiting: 'bell-dot', idle: 'comment' }
+const ICONS = { working: 'loading~spin', background: 'loading~spin', waiting: 'bell-dot', idle: 'comment' }
 const AGENTS = { claude: 'Claude', codex: 'Codex' }
 
 const age = last => {
@@ -237,10 +261,48 @@ class HubView {
     return [...this.conversations].find(one => one.isAssistant)
   }
 
+  /** VS Code is closing. Nobody would see what the chats still do. */
+  dispose() {
+    const open = [...this.conversations]
+    this.conversations.clear() // so that no message that still waits is sent
+    open.forEach(({ chat }) => chat.close())
+  }
+
   forget(conversation) {
     conversation.chat.close()
     this.conversations.delete(conversation)
     this.redraw()
+  }
+
+  /** Whether the owner trusts a folder. Claude Code asks this only in the terminal, and runs the hooks of the folder. */
+  async trusts(folder) {
+    const { globalState } = this.context
+    const trusted = globalState.get('trusted') ?? []
+    const open = (vscode.workspace.workspaceFolders ?? []).map(({ uri }) => uri.fsPath) // VS Code has asked for these
+    if (await hub.isInside(folder, [...trusted, ...open])) {
+      return true
+    }
+    const go = 'Trust this folder'
+    const pressed = await vscode.window.showWarningMessage(`Do you trust everything in ${folder}?`, {
+      modal: true,
+      detail: 'A chat in a folder uses its Claude Code settings. They can run programs without asking you.',
+    }, go)
+    if (pressed === go) {
+      await globalState.update('trusted', [...trusted, await fs.realpath(folder)])
+    }
+    return pressed === go
+  }
+
+  /** Whether to go on with a session, also when another window or terminal has it open. */
+  async mayGoOn(session) {
+    if (!session || !(await hub.isOpenElsewhere(session))) {
+      return true
+    }
+    const go = 'Go on anyway'
+    const pressed = await vscode.window.showWarningMessage('This session is open in another window or terminal.', {
+      modal: true, detail: 'If two chats go on with the same session, their work can get mixed up.',
+    }, go)
+    return pressed === go
   }
 
   /** Show a chat, one after the other, so that two quick clicks do not open the same one twice. */
@@ -249,7 +311,7 @@ class HubView {
     return this.starting
   }
 
-  async #start({ folder, session = null, name = null, log = null, rules = null, isAssistant = false }, panel) {
+  async #start({ folder, session = null, name = null, log = null, codex = null, isAssistant = false }, panel) {
     const open = [...this.conversations].find(one => (isAssistant && one.isAssistant) || (session && one.chat.session === session))
     if (open) {
       panel?.dispose()
@@ -264,12 +326,15 @@ class HubView {
     const items = log ? await readHistory(log).catch(() => []) : []
     const settings = vscode.workspace.getConfiguration('agentHub')
     const limits = { memory: settings.get('memory'), cores: settings.get('cores') }
-    await hub.limitAll(limits)
+    if (!(await hub.limitAll(limits)) && !this.hasWarned) {
+      this.hasWarned = true
+      vscode.window.showWarningMessage('Agent Hub could not limit what all chats use together. Each chat still has its own limit.')
+    }
     const chat = new Chat({
       folder, name, items, limits, session: log && hub.isSessionId(session) ? session : null, mode: settings.get('permissionMode'), claude: settings.get('claude'),
-      rules: isAssistant ? hub.assistantRules(this.home) : rules,
+      rules: isAssistant ? hub.assistantRules(this.home) : codex ? hub.goOnRules(codex) : null,
     })
-    const conversation = new Conversation(this, chat, isAssistant)
+    const conversation = new Conversation(this, chat, { isAssistant, codex })
     this.conversations.add(conversation)
     conversation.show(panel)
     this.redraw()
@@ -287,7 +352,7 @@ class HubView {
 
   async newAssistant() {
     const open = this.assistant()
-    if (open?.chat.state().is !== 'idle' && open) {
+    if (open && !open.isIdle) {
       vscode.window.showWarningMessage('The assistant is still at work. Stop it first.')
       return
     }
@@ -298,18 +363,9 @@ class HubView {
 
   async openSession({ session, project }) {
     if (session.agent === 'codex') {
-      await this.start({ folder: project.folder, name: session.name, rules: hub.goOnRules(session) })
+      const { name, folder, log } = session
+      await this.start({ folder: project.folder, name, codex: { name, folder, log } })
       return
-    }
-    const isOurs = [...this.conversations].some(({ chat }) => chat.session === session.id)
-    if (session.in_use && !isOurs) {
-      const go = 'Open anyway'
-      const pressed = await vscode.window.showWarningMessage(
-        'This session was used a moment ago, perhaps in another window.',
-        { modal: true, detail: 'If two chats go on with the same session, their work can get mixed up.' }, go)
-      if (pressed !== go) {
-        return
-      }
     }
     // The worktree of a finished task may be gone. The session can go on in the project itself.
     const folder = (await isFolder(session.folder)) ? session.folder : project.folder
@@ -336,6 +392,6 @@ exports.activate = async context => {
       // The program starts again only with the next message.
       deserializeWebviewPanel: (panel, saved) => (saved?.folder ? view.start(saved, panel) : panel.dispose()),
     }),
-    { dispose: () => view.conversations.forEach(({ chat }) => chat.close()) },
+    view,
   )
 }

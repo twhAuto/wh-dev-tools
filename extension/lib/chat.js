@@ -9,6 +9,8 @@ const { Items, describe, nameOf } = require('./items')
 
 const SLICE = 'agenthub.slice' // all chats together share its limits
 const REST = 20 * 60 * 1000 // without work for this long, the program ends; the next message resumes it
+const PATIENCE = 30 * 1000 // after a command in the background, how long Claude has to say what came of it
+const ours = new Set() // the processes of all chats here
 const LAST_WORDS = 2000
 
 /** The command that runs Claude Code within limits, so that the computer stays responsive. */
@@ -32,12 +34,14 @@ class Chat extends EventEmitter {
   #isWorking = false
   #isStopping = false
   #words = '' // the end of what the program wrote to its error output
-  #background = new Set() // commands that go on after the answer
+  #background = new Map() // commands that go on after the answer, and whether each is done
   #rest = null
+  #current = null // the mode that the running program reports; an approval can change it until it ends
+  #choices = new Map() // what to do when the program accepts a new mode or model
 
-  constructor({ folder, session = null, name = null, rules = null, items = [], mode = 'manual', model = null, limits, claude = 'claude', start = spawn, rest = REST }) {
+  constructor({ folder, session = null, name = null, rules = null, items = [], mode = 'manual', model = null, limits, claude = 'claude', start = spawn, rest = REST, patience = PATIENCE }) {
     super()
-    Object.assign(this, { folder, session, name, rules, mode, model, limits, claude, start, rest })
+    Object.assign(this, { folder, session, name, rules, mode, model, limits, claude, start, rest, patience })
     this.models = []
     this.items = new Items(item => this.emit('item', item))
     this.items.list.push(...items)
@@ -46,9 +50,13 @@ class Chat extends EventEmitter {
   state() {
     const isWaiting = this.items.list.some(item => item.isOpen)
     return {
-      name: this.name, folder: this.folder, mode: this.mode, model: this.model, models: this.models,
-      is: isWaiting ? 'waiting' : this.#isWorking ? 'working' : 'idle',
+      name: this.name, folder: this.folder, mode: this.#current ?? this.mode, model: this.model, models: this.models,
+      is: isWaiting ? 'waiting' : this.#isWorking ? 'working' : this.#background.size > 0 ? 'background' : 'idle',
     }
+  }
+
+  get isRunning() {
+    return this.#process !== null
   }
 
   send(text) {
@@ -76,7 +84,6 @@ class Chat extends EventEmitter {
       : { behavior: 'deny', message: message || 'The user does not want this. Ask what they want instead.' }
     this.#write({ type: 'control_response', response: { subtype: 'success', request_id: item.request, response } })
     this.items.put({ ...item, isOpen: false, answer: { allow, always, message, answers } })
-    this.mode = (allow && always && item.always.find(rule => rule.type === 'setMode')?.mode) || this.mode
     this.emit('state')
   }
 
@@ -84,23 +91,35 @@ class Chat extends EventEmitter {
     if (this.#process && this.#isWorking) {
       this.#isStopping = true
       this.#ask({ subtype: 'interrupt' })
+    } else if (this.#background.size > 0) {
+      this.items.add('note', { text: 'Stopped.' })
+      this.close()
     }
   }
 
+  /** The mode that the owner chose. It holds until they choose another, also in the next program. */
   setMode(mode) {
-    this.mode = mode
-    if (this.#process) {
-      this.#ask({ subtype: 'set_permission_mode', mode })
-    }
-    this.emit('state')
+    this.#choose({ subtype: 'set_permission_mode', mode: mode === 'manual' ? 'default' : mode }, () => {
+      this.mode = mode
+      this.#current = null
+    })
   }
 
   setModel(model) {
-    this.model = model
-    if (this.#process) {
-      this.#ask({ subtype: 'set_model', model: model ?? undefined })
+    this.#choose({ subtype: 'set_model', model: model ?? undefined }, () => (this.model = model))
+  }
+
+  /** A running program can refuse a choice. Until it agrees, the chat shows what really applies. */
+  #choose(request, accepted) {
+    const apply = () => {
+      accepted()
+      this.emit('state')
     }
-    this.emit('state')
+    if (this.#process) {
+      this.#ask(request, apply)
+    } else {
+      apply()
+    }
   }
 
   /** End the program. The chat itself can go on later. */
@@ -131,6 +150,8 @@ class Chat extends EventEmitter {
     const started = this.start(program, options, { cwd: this.folder, env: environment() })
     this.#process = started
     this.#words = ''
+    ours.add(started.pid)
+    started.on('close', () => ours.delete(started.pid))
     started.stdin.on('error', () => {}) // it ended; the exit below says why
     started.stderr.on('data', data => (this.#words = (this.#words + data).slice(-LAST_WORDS)))
     const lines = readline.createInterface({ input: started.stdout })
@@ -152,8 +173,10 @@ class Chat extends EventEmitter {
     this.#process.stdin.write(`${JSON.stringify(message)}\n`)
   }
 
-  #ask(request) {
-    this.#write({ type: 'control_request', request_id: `hub-${++this.#requests}`, request })
+  #ask(request, accepted = () => {}) {
+    const id = `hub-${++this.#requests}`
+    this.#write({ type: 'control_request', request_id: id, request })
+    this.#choices.set(id, accepted)
   }
 
   #work(isWorking) {
@@ -169,6 +192,8 @@ class Chat extends EventEmitter {
   #ended(why) {
     const wasWorking = this.#isWorking
     this.#process = null
+    this.#current = null
+    this.#choices.clear()
     this.#background.clear()
     for (const item of this.items.list.filter(one => one.isOpen || one.state === 'running')) {
       this.items.put({ ...item, isOpen: false, ...(item.state && { state: 'stopped' }) })
@@ -195,15 +220,17 @@ class Chat extends EventEmitter {
   }
 
   #system(message) {
-    if (message.subtype === 'init') {
+    if (message.permissionMode) {
+      this.#current = message.permissionMode === 'default' ? 'manual' : message.permissionMode
       this.session = message.session_id
       this.emit('state')
     }
     if (message.subtype === 'task_started') {
-      this.#background.add(message.task_id)
+      this.#background.set(message.task_id, false)
     }
-    if (message.subtype === 'task_notification') {
-      this.#background.delete(message.task_id)
+    if (message.subtype === 'task_notification' && this.#background.has(message.task_id)) {
+      this.#background.set(message.task_id, true)
+      setTimeout(() => this.#background.delete(message.task_id) && !this.#isWorking && this.#work(false), this.patience).unref()
     }
   }
 
@@ -244,6 +271,11 @@ class Chat extends EventEmitter {
       this.items.add('note', { isError: true, text: why })
     }
     this.#isStopping = false
+    for (const [task, isDone] of this.#background) {
+      if (isDone) {
+        this.#background.delete(task)
+      }
+    }
     this.#work(false)
   }
 
@@ -274,13 +306,19 @@ class Chat extends EventEmitter {
   }
 
   #reply({ response }) {
+    const accepted = this.#choices.get(response.request_id)
+    this.#choices.delete(response.request_id)
     if (response.subtype === 'error') {
       this.items.add('note', { isError: true, text: response.error })
-    } else if (response.response?.models) {
+      this.emit('state') // the page goes back to what still applies
+      return
+    }
+    accepted?.()
+    if (response.response?.models) {
       this.models = response.response.models.map(({ value, displayName }) => ({ value, name: displayName ?? value }))
       this.emit('state')
     }
   }
 }
 
-module.exports = { Chat, SLICE, environment, limited }
+module.exports = { Chat, SLICE, environment, limited, ours }

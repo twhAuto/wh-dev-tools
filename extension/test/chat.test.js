@@ -5,7 +5,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { afterEach, beforeEach, test } = require('node:test')
 
-const { Chat, environment, limited } = require('../lib/chat')
+const { Chat, environment, limited, ours } = require('../lib/chat')
 
 let chats, started
 const make = (options = {}) => {
@@ -51,6 +51,7 @@ test('the program starts with the first message, in the chosen mode, and never w
   await ask(chat, 'hello')
   await ask(chat, 'hello')
   assert.equal(started.length, 1)
+  assert.ok(ours.size > 0)
   const { program, args } = started[0]
   assert.equal(program, '/bin/claude')
   for (const [name, value] of [['--permission-mode', 'plan'], ['--permission-prompt-tool', 'stdio'], ['--model', 'small'], ['--append-system-prompt', 'Be kind']]) {
@@ -76,16 +77,32 @@ test('a chat goes on with its session after the program has ended', async () => 
   assert.ok(!chat.items.list.some(item => item.isError))
 })
 
+test('a command in the background keeps the chat busy until Claude has said what came of it', async () => {
+  const chat = make()
+  const states = []
+  chat.on('state', () => states.at(-1) !== chat.state().is && states.push(chat.state().is))
+  await ask(chat, 'background')
+  assert.deepEqual(states, ['working', 'background', 'working', 'idle'])
+  const quiet = make({ patience: 50 })
+  await ask(quiet, 'quiet') // here Claude says nothing
+  assert.equal(quiet.state().is, 'idle')
+  const ended = ask(chat, 'server')
+  await until(chat, 'background')
+  chat.stop()
+  assert.equal((await ended).text, 'Stopped.')
+  assert.equal(chat.isRunning, false)
+})
+
 test('the program ends when nothing happens, but not while a command runs in the background', async () => {
   const chat = make({ rest: 50 })
-  const ended = until(chat, 'idle', 3) // the answer, the news of the command, and the end
   chat.send('background')
-  await until(chat, 'idle')
+  await until(chat, 'background')
   await new Promise(resolve => setTimeout(resolve, 120))
   assert.equal(chat.items.list.length, 1)
-  await until(chat, 'working')
-  await ended
+  assert.ok(chat.isRunning)
+  await until(chat, 'idle', 2) // the news of the command, and the end
   assert.equal(chat.items.list.at(-1).text, 'It is done')
+  assert.ok(!chat.isRunning)
   await ask(chat, 'hello')
   assert.equal(started.length, 2)
 })
@@ -133,6 +150,10 @@ test('"for this chat" is never written to the settings of a project', async () =
   await idle
   assert.deepEqual(last(chat).response.updatedPermissions, [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }])
   assert.equal(chat.state().mode, 'acceptEdits')
+  chat.close()
+  assert.equal(chat.state().mode, 'manual')
+  await ask(chat, 'hello')
+  assert.equal(started[1].args[started[1].args.indexOf('--permission-mode') + 1], 'manual')
 })
 
 test('a question gets the chosen answers, and a plan is a question of its own kind', async () => {
@@ -197,11 +218,34 @@ test('mode and model change at once in a running chat', async () => {
   chat.setModel('small')
   assert.equal(started.length, 0)
   await ask(chat, 'hello')
-  chat.setMode('auto')
-  chat.setModel(null)
-  assert.deepEqual([chat.state().mode, chat.state().model], ['auto', null])
-  await ask(chat, 'hello')
+  assert.equal(chat.state().mode, 'plan')
+  const shows = (mode, model) => new Promise(resolve => {
+    const look = () => chat.state().mode === mode && chat.state().model === model && (chat.off('state', look), resolve())
+    chat.on('state', look)
+  })
+  for (const [mode, model] of [['acceptEdits', null], ['manual', 'small']]) {
+    const shown = shows(mode, model)
+    chat.setMode(mode)
+    chat.setModel(model)
+    await shown
+  }
   assert.equal(started.length, 1)
+  chat.close()
+  await ask(chat, 'hello')
+  assert.equal(started[1].args[started[1].args.indexOf('--permission-mode') + 1], 'manual')
+})
+
+test('a mode or model that the program refuses is not shown as chosen', async () => {
+  const chat = make()
+  await ask(chat, 'hello')
+  for (const choose of [() => chat.setMode('auto'), () => chat.setModel('gone')]) {
+    const told = new Promise(resolve => chat.once('state', resolve))
+    choose()
+    assert.deepEqual([chat.state().mode, chat.state().model], ['manual', null])
+    await told
+    assert.deepEqual([chat.state().mode, chat.state().model], ['manual', null])
+    assert.equal(chat.items.list.at(-1).text, 'Not possible')
+  }
 })
 
 test('the limits hold for the program and everything it starts', () => {

@@ -48,7 +48,7 @@ const vscode = {
   Uri: { joinPath: (base, ...parts) => at(path.join(base.path, ...parts)), file: at, parse: at },
   commands: { registerCommand: (name, action) => ((commands[name] = action), { dispose() {} }) },
   env: { openExternal: uri => void opened.push(uri.path) },
-  workspace: { getConfiguration: () => ({ get: name => settings[name] }) },
+  workspace: { workspaceFolders: undefined, getConfiguration: () => ({ get: name => settings[name] }) },
   window: {
     createTreeView: (id, { treeDataProvider }) => ((view = treeDataProvider), (tree = { id, onDidChangeVisibility: () => ({ dispose() {} }), dispose() {} })),
     createWebviewPanel: (type, title) => (panels.push(new Panel(title)), panels.at(-1)),
@@ -62,7 +62,7 @@ Module._load = (name, ...rest) => (name === 'vscode' ? vscode : load(name, ...re
 
 const chats = require('../lib/chat')
 const hub = require('../lib/hub')
-let started, limits, running
+let started, limits, running, hasLimit
 chats.Chat = class extends chats.Chat {
   constructor(options) {
     const start = (program, args, more) => {
@@ -73,11 +73,11 @@ chats.Chat = class extends chats.Chat {
     super({ ...options, start })
   }
 }
-hub.limitAll = async all => void limits.push(all)
+hub.limitAll = async all => (limits.push(all), hasLimit)
 const extension = require('../extension')
 
 const SESSION = '11111111-2222-4333-8444-555555555555'
-let folder, context, sessions
+let folder, context, sessions, log
 const until = async isTrue => {
   for (let tries = 0; !isTrue(); tries++) {
     assert.ok(tries < 300, `waited too long for ${isTrue}`)
@@ -94,16 +94,20 @@ before(async () => {
   await fs.mkdir(path.join(folder, 'dev-tools/scripts/hub'), { recursive: true })
   await fs.mkdir(path.join(folder, 'game/tree'), { recursive: true })
   await fs.writeFile(path.join(folder, 'game/a.js'), '')
-  await fs.writeFile(path.join(folder, 'log.jsonl'), JSON.stringify({ type: 'user', message: { role: 'user', content: 'Earlier' } }))
+  // Claude Code's own folder, so that the real logs are never read
+  process.env.CLAUDE_CONFIG_DIR = path.join(folder, 'claude')
+  await fs.mkdir(path.join(folder, 'claude/projects/game'), { recursive: true })
+  await fs.mkdir(path.join(folder, 'claude/sessions'))
+  log = path.join(folder, `claude/projects/game/${SESSION}.jsonl`)
+  await fs.writeFile(log, JSON.stringify({ type: 'user', message: { role: 'user', content: 'Earlier' } }))
   hub.findHome = async () => path.join(folder, 'dev-tools')
 })
 after(() => fs.rm(folder, { recursive: true }))
 
 beforeEach(async () => {
-  ;[commands, panels, said, started, limits, opened, press] = [{}, [], [], [], [], [], undefined]
+  ;[commands, panels, said, started, limits, opened, press, hasLimit] = [{}, [], [], [], [], [], undefined, true]
   settings = { permissionMode: 'manual', assistantFolder: '', memory: 3, cores: 2, claude: 'claude' }
   const now = Date.now() / 1000
-  const log = path.join(folder, 'log.jsonl')
   sessions = [
     { id: SESSION, agent: 'claude', name: 'Fix login', folder: path.join(folder, 'game/tree'), log, last: now - 7200, in_use: false },
     { id: SESSION.replace('1', '2'), agent: 'claude', name: 'Busy', folder: path.join(folder, 'gone'), log, last: now, in_use: true },
@@ -111,7 +115,7 @@ beforeEach(async () => {
   ]
   const list = JSON.stringify({ projects: [{ name: 'game', folder: path.join(folder, 'game'), last: now - 600, sessions }] })
   await fs.writeFile(path.join(folder, 'dev-tools/scripts/hub/list-sessions.py'), `print(${JSON.stringify(list)})`)
-  const kept = {}
+  const kept = { trusted: [folder] }
   context = {
     extensionUri: at('/ext'), subscriptions: [],
     globalState: { get: name => kept[name], update: async (name, value) => void (kept[name] = value) },
@@ -163,7 +167,6 @@ test('the assistant starts around the clone, with its rules and limits, and come
 
   panel.dispose()
   assert.equal(view.conversations.size, 0)
-  hub.findLog = async session => (session === SESSION ? path.join(folder, 'log.jsonl') : null)
   await commands['agentHub.assistant']()
   panels[1].receive({ type: 'ready' })
   assert.equal(panels[1].last('all').items[0].text, 'Earlier')
@@ -197,17 +200,69 @@ test('a session goes on where it was', async () => {
   assert.ok(!started[0].args.includes('--append-system-prompt'))
 })
 
-test('a session in use opens only after a yes, in the project when its own folder is gone', async () => {
+test('a session whose folder is gone goes on in the project', async () => {
   const [, [project]] = await rows()
   const [, [session]] = await rows(project)
-  await commands['agentHub.openSession'](session)
-  assert.match(said[0], /used a moment ago/)
-  assert.equal(panels.length, 0)
-  press = 'Open anyway'
   await commands['agentHub.openSession'](session)
   panels[0].receive({ type: 'send', text: 'hello' })
   await until(is(panels[0], 'idle'))
   assert.equal(started[0].folder, path.join(folder, 'game'))
+})
+
+test('a session that is open elsewhere goes on only after a yes, however it was opened', async () => {
+  const procStart = (await fs.readFile(`/proc/${process.ppid}/stat`, 'utf8')).split(') ').at(-1).split(' ')[19]
+  const other = path.join(folder, 'claude/sessions/1.json')
+  await fs.writeFile(other, JSON.stringify({ pid: process.ppid, procStart, sessionId: SESSION }))
+  await context.globalState.update('assistant', SESSION)
+  await commands['agentHub.assistant']()
+  const [panel] = panels
+  panel.receive({ type: 'send', text: 'hello' })
+  await until(() => panel.last('unsent'))
+  assert.deepEqual([panel.last('unsent').text, started.length], ['hello', 0])
+  assert.match(said[0], /open in another window/)
+  press = 'Go on anyway'
+  panel.receive({ type: 'send', text: 'hello' })
+  panel.receive({ type: 'send', text: 'hello' }) // while it runs, there is nothing to ask
+  await until(() => texts(panel).filter(text => text === 'Hello').length === 2)
+  assert.deepEqual([said.length, started.length], [2, 1])
+  await fs.rm(other)
+})
+
+test('nothing starts in a folder before the owner trusts it', async () => {
+  await context.globalState.update('trusted', [path.join(folder, 'game/tree')])
+  const [, [project]] = await rows()
+  await commands['agentHub.newChat'](project)
+  const [panel] = panels
+  panel.receive({ type: 'send', text: 'hello' })
+  await until(() => panel.last('unsent'))
+  assert.equal(said[0], `Do you trust everything in ${path.join(folder, 'game')}?`)
+  assert.equal(started.length, 0)
+  press = 'Trust this folder'
+  panel.receive({ type: 'send', text: 'hello' })
+  await until(is(panel, 'idle'))
+  const [, [session]] = await rows(project)
+  await commands['agentHub.openSession'](session)
+  panels[1].receive({ type: 'send', text: 'hello' })
+  await until(is(panels[1], 'idle'))
+  assert.deepEqual([said.length, started.length], [2, 2])
+  assert.equal(context.globalState.get('trusted').length, 2)
+
+  await context.globalState.update('trusted', undefined)
+  vscode.workspace.workspaceFolders = [{ uri: { fsPath: folder } }] // VS Code has asked for this one
+  await commands['agentHub.assistant']()
+  panels[2].receive({ type: 'send', text: 'hello' })
+  await until(is(panels[2], 'idle'))
+  assert.equal(said.length, 2)
+  vscode.workspace.workspaceFolders = undefined
+})
+
+test('a limit that could not be set is told once', async () => {
+  hasLimit = false
+  const [, [project]] = await rows()
+  await commands['agentHub.newChat'](project)
+  await commands['agentHub.newChat'](project)
+  assert.equal(said.length, 1)
+  assert.match(said[0], /could not limit/)
 })
 
 test('a Codex session goes on in a new chat that knows its log', async () => {
@@ -217,7 +272,14 @@ test('a Codex session goes on in a new chat that knows its log', async () => {
   panels[0].receive({ type: 'send', text: 'hello' })
   await until(is(panels[0], 'idle'))
   assert.ok(!started[0].args.includes('--resume'))
-  assert.ok(argument('--append-system-prompt').includes(path.join(folder, 'log.jsonl')))
+  assert.ok(argument('--append-system-prompt').includes(log))
+  const { saved } = panels[0].last('state')
+  panels[0].dispose()
+  const panel = new Panel('Paint') // after a restart
+  await serializer.deserializeWebviewPanel(panel, { ...saved, session: null })
+  panel.receive({ type: 'send', text: 'hello' })
+  await until(is(panel, 'idle'))
+  assert.ok(argument('--append-system-prompt').includes(log))
 })
 
 test('a chat goes on without its tab, and says when it needs an answer', async () => {
@@ -244,10 +306,16 @@ test('a chat goes on without its tab, and says when it needs an answer', async (
   panels[2].dispose()
   assert.equal(view.conversations.size, 1)
   await until(() => view.conversations.size === 0) // it is done, and nobody looks at it
+
+  await commands['agentHub.newChat'](project)
+  panels[3].receive({ type: 'send', text: 'background' })
+  await until(is(panels[3], 'background'))
+  panels[3].dispose()
+  await commands['agentHub.show']((await rows())[1][0])
+  await until(() => texts(panels[4]).at(-1) === 'It is done')
 })
 
 test('a tab comes back after a restart, and nothing runs before the next message', async () => {
-  hub.findLog = async () => path.join(folder, 'log.jsonl')
   const panel = new Panel('game')
   await serializer.deserializeWebviewPanel(panel, { session: SESSION, folder, name: 'Fix login', isAssistant: false })
   panel.receive({ type: 'ready' })
@@ -295,4 +363,7 @@ test('what is still at work ends with VS Code', async () => {
   await until(is(panels[0], 'idle'))
   assert.match(panels[0].last('items').items.at(-1).text, /closed/)
   await until(() => running.signalCode === 'SIGTERM')
+  panels[0].receive({ type: 'send', text: 'hello' })
+  await until(() => panels[0].last('unsent'))
+  assert.equal(started.length, 1)
 })

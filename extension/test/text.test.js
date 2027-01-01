@@ -6,7 +6,8 @@ const path = require('node:path')
 const { after, before, test } = require('node:test')
 
 const { readHistory } = require('../lib/history')
-const { findHome, findLog, goOnRules, assistantRules } = require('../lib/hub')
+const { ours } = require('../lib/chat')
+const { findHome, findLog, goOnRules, assistantRules, isInside, isOpenElsewhere } = require('../lib/hub')
 const { Items } = require('../lib/items')
 const { parse } = require('../media/markdown')
 
@@ -61,7 +62,8 @@ test('an earlier session shows what was said and done', async () => {
     claude({ type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'ls' } }),
     you('a summary', { isCompactSummary: true }), you('hidden', { isMeta: true }), you('side', { isSidechain: true }),
     you('from a task', { origin: { kind: 'task-notification' } }), you('[Request interrupted by user]'),
-    you([{ type: 'text', text: 'Thanks' }]),
+    { type: 'attachment', attachment: { type: 'queued_command', prompt: 'Thanks', origin: { kind: 'human' } } },
+    { type: 'attachment', attachment: { type: 'queued_command', prompt: 'from a task', origin: { kind: 'task-notification' } } },
     '{"type":"user","mess',
   ])
   const items = await readHistory(log)
@@ -80,6 +82,10 @@ test('only the end of a long session is read and shown', async () => {
   const items = await readHistory(log)
   assert.equal(items.length, 80)
   assert.match(items.at(-1).text, /^5999 /)
+  const chat = new Items()
+  chat.list.push(...await readHistory(await write('c.jsonl', Array.from({ length: 90 }, () => you('old')))))
+  chat.add('you', { text: 'new' })
+  assert.equal(chat.list.length, 81) // it takes the place of nothing that was cut off by number
 })
 
 test('a long result is cut for the page', () => {
@@ -100,6 +106,35 @@ test('a log is found by the ID of its session and by nothing else', async () => 
   assert.equal(await findLog(`../game/${id}`, logs), null)
   assert.equal(await findLog(undefined, logs), null)
   assert.equal(await findLog(id, '/no/such/folder'), null)
+})
+
+test('a session is open elsewhere only while its program runs', async () => {
+  const list = path.join(folder, 'sessions')
+  await fs.mkdir(list)
+  const procStart = (await fs.readFile(`/proc/${process.ppid}/stat`, 'utf8')).split(') ').at(-1).split(' ')[19]
+  const keep = (name, entry) => fs.writeFile(path.join(list, name), JSON.stringify(entry))
+  await keep('1.json', { pid: process.ppid, procStart, sessionId: 'open' })
+  await keep('2.json', { pid: process.ppid, procStart: '1', sessionId: 'number used again' })
+  await keep('3.json', { pid: 2 ** 30, procStart, sessionId: 'ended' })
+  await fs.writeFile(path.join(list, '4.json'), '{')
+  for (const [session, expected] of [['open', true], ['number used again', false], ['ended', false], ['unknown', false]]) {
+    assert.equal(await isOpenElsewhere(session, list), expected, session)
+  }
+  ours.add(process.ppid)
+  assert.equal(await isOpenElsewhere('open', list), false)
+  ours.delete(process.ppid)
+  assert.equal(await isOpenElsewhere('open', '/no/such/folder'), false)
+})
+
+test('a folder is inside another one by where it really is', async () => {
+  await fs.mkdir(path.join(folder, 'all/game'), { recursive: true })
+  await fs.mkdir(path.join(folder, 'all-private'))
+  await fs.symlink(path.join(folder, 'all-private'), path.join(folder, 'all/link'))
+  const all = [path.join(folder, 'none'), path.join(folder, 'all')]
+  for (const [name, expected] of [['all', true], ['all/game', true], ['all-private', false], ['all/link', false], ['', false]]) {
+    assert.equal(await isInside(path.join(folder, name), all), expected, name)
+  }
+  assert.ok(await isInside(folder, ['/']))
 })
 
 test('the clone is where install.sh says, or around the extension', async () => {

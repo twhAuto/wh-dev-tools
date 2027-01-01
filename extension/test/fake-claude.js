@@ -4,6 +4,7 @@ const readline = require('node:readline')
 
 const say = message => process.stdout.write(`${JSON.stringify(message)}\n`)
 const session = process.argv.includes('--resume') ? process.argv[process.argv.indexOf('--resume') + 1] : '11111111-2222-4333-8444-555555555555'
+let mode = process.argv[process.argv.indexOf('--permission-mode') + 1].replace('manual', 'default')
 let count = process.pid * 1000 // IDs of messages never come twice
 const text = (words, helper = null) => {
   const id = `message-${++count}`
@@ -22,6 +23,12 @@ const ask = (id, tool, input, more = {}) =>
   say({ type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: tool, input, ...more } })
 const done = (fields = {}) => say({ type: 'result', subtype: 'success', is_error: false, result: '', ...fields })
 
+const task = (subtype, id) => say({ type: 'system', subtype, task_id: id })
+const change = to => {
+  mode = to
+  say({ type: 'system', subtype: 'status', permissionMode: mode, session_id: session })
+}
+
 const scenes = {
   hello: () => (text(['Hel', 'lo']), done()),
   arguments: () => (text([JSON.stringify(process.argv.slice(2))]), done()),
@@ -35,10 +42,13 @@ const scenes = {
   long: () => (use('tool-2', 'Bash', { command: 'sleep 99' }), setInterval(() => {}, 1000)), // also without input
   helper: () => (text(['secret of the helper'], 'tool-9'), text(['mine']), done()),
   background: () => {
-    say({ type: 'system', subtype: 'task_started', task_id: 't1' })
+    task('task_started', 't1')
     done()
-    setTimeout(() => (say({ type: 'system', subtype: 'task_notification', task_id: 't1' }), text(['It is done']), done()), 200)
+    setTimeout(() => task('task_notification', 't1'), 150)
+    setTimeout(() => (text(['It is done']), done()), 250)
   },
+  server: () => (task('task_started', 't2'), done()),
+  quiet: () => (task('task_started', 't3'), done(), setTimeout(() => task('task_notification', 't3'), 50)),
   broken: () => done({ subtype: 'error_during_execution', is_error: true, errors: ['No more tokens'] }),
   crash: () => (process.stderr.write('out of memory'), process.exit(3)),
   noise: () => (process.stdout.write('not json\n'), say({ type: 'something_new' }), text(['ok']), done()),
@@ -48,17 +58,26 @@ const scenes = {
 readline.createInterface({ input: process.stdin }).on('line', line => {
   const message = JSON.parse(line)
   if (message.type === 'user') {
-    say({ type: 'system', subtype: 'init', session_id: session })
+    say({ type: 'system', subtype: 'init', permissionMode: mode, session_id: session })
     scenes[message.message.content]()
   } else if (message.type === 'control_request') {
     const { subtype } = message.request
-    const response = { subtype: 'success', request_id: message.request_id, response: subtype === 'initialize' ? { models: [{ value: 'small', displayName: 'Small' }] } : {} }
-    say({ type: 'control_response', response })
+    const { mode: wanted, model } = message.request
+    const isWrong = model === 'gone' || (wanted && !['default', 'acceptEdits', 'plan'].includes(wanted))
+    const answer = subtype === 'initialize' ? { models: [{ value: 'small', displayName: 'Small' }] } : {}
+    say({ type: 'control_response', response: { request_id: message.request_id, ...(isWrong ? { subtype: 'error', error: 'Not possible' } : { subtype: 'success', response: answer }) } })
+    if (wanted && !isWrong) {
+      change(wanted)
+    }
     if (subtype === 'interrupt') {
       say({ type: 'control_cancel_request', request_id: 'q1' })
       done({ subtype: 'error_during_execution', is_error: true })
     }
   } else if (message.type === 'control_response') {
+    const rule = message.response.response?.updatedPermissions?.find(one => one.type === 'setMode')
+    if (rule) {
+      change(rule.mode)
+    }
     text([JSON.stringify(message.response)])
     result('tool-1', message.response.response?.behavior === 'allow' ? 'written' : 'refused', message.response.response?.behavior !== 'allow')
     done()
