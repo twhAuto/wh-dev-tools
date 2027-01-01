@@ -58,10 +58,12 @@ Change it here in a pull request, then run `update` in each repository.
 
 ## Running the tests
 
-The tools need Python 3.12 and Git. The task runner's tests also need Pillow. They use
-stand-ins for both agents, so they cost nothing.
+The tools need Python 3.12 and Git. The task runner's tests also need Pillow and the shared
+skills, which the first command fetches. They use stand-ins for both agents, so they cost
+nothing.
 
 ```bash
+git submodule update --init .agents/shared-skills
 python3 scripts/test/test-shared-files.py
 python3 scripts/test/test-run-tasks.py
 ```

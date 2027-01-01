@@ -11,14 +11,17 @@ branch. It never commits, pushes or merges.
    ticket, splits the task, and fixes every detail that the parts share, such as file names,
    sizes and folders.
 2. **The runner does the parts.** At most two workers run at once.
-3. **The runner joins them** in a worktree on the plan's branch, staged but not committed, and
-   runs the plan's check there.
-4. **The lead finishes.** It reads the whole change and looks at the parts together, because
-   no worker saw the other's. It then commits the change, opens one draft pull request and has
-   it cross-reviewed by the agent that did not write the code. A person merges it.
+3. **The runner joins them** in a worktree on the plan's branch, staged but not committed.
+4. **The lead reads the whole change, then runs the check.** The check runs the joined code with
+   the user's own access, unlike the workers, so nobody should run it unread. The lead also
+   looks at the parts together, because no worker saw the other's, and repeats the check after
+   any fix.
+5. **The lead finishes.** It commits the change, opens one draft pull request and has it
+   cross-reviewed by the agent that did not write the code. A person merges it.
 
 ```bash
-python3 scripts/hub/run-tasks.py plan.json --repo ../autonomous_battlefield
+python3 scripts/hub/run-tasks.py run plan.json --repo ../autonomous_battlefield
+python3 scripts/hub/run-tasks.py check ~/agent-hub/runs/<run>
 ```
 
 It needs Linux with systemd, `claude` and `codex` on the `PATH` and signed in, the
@@ -57,15 +60,17 @@ It needs Linux with systemd, `claude` and `codex` on the `PATH` and signed in, t
 - `hand_back` names the files that must have changed.
 - `picture` is for Codex only and replaces both. The runner crops and resizes `from`, saves it
   as `to` (`.webp` or `.jpg`) under `max_kb`, and deletes `from`.
-- `check` runs in Bash on the joined result, for 10 minutes unless `check_minutes` says
-  otherwise. It is the only test run, because one part may need another. A new worktree has no
-  installed packages, so the check must install them.
+- `check` is a Bash command for the joined result, limited to 10 minutes unless `check_minutes`
+  says otherwise. Parts have no check of their own, because one part may need another. A new
+  worktree has no installed packages, so the check must install them.
 - One kind of agent writes all the code, so that the other can review it.
 
 ## What a worker can do
 
 Each worker gets a detached worktree and a brief with its goal, its files and its time limit.
-It sees neither the other parts nor the other workers.
+It sees neither the other parts nor the other workers, with one exception: a picture worker can
+read every picture that Codex has generated on this computer, because Codex keeps them in one
+folder.
 
 | | Claude | Codex |
 | --- | --- | --- |
@@ -78,10 +83,6 @@ Every worker and the check run in a systemd scope with a memory, processor and t
 anything they leave running is stopped before the result is read. The limits are at the top of
 [`run-tasks.py`](../../scripts/hub/run-tasks.py).
 
-The check is different: it runs the joined code with the user's own access, as running the
-tests by hand would. `files` should therefore leave out anything that the check runs and the
-task does not need to change, such as build scripts and package lists.
-
 ## When a part fails
 
 A part fails when it runs out of time, changes a file outside its brief, creates a link, or
@@ -89,8 +90,8 @@ does not hand back what it should. Parts that are running finish, waiting parts 
 and nothing is joined. The runner does not retry.
 
 A failed run keeps its worktrees for reading. Remove each with
-`git worktree remove --force <folder>`. If only the check failed, the joined worktree is on
-the branch and the lead can finish the work there.
+`git worktree remove --force <folder>`. When the parts were joined but the check fails, the
+lead fixes the joined worktree and runs the check again.
 
 ## Records
 
@@ -99,7 +100,7 @@ out of public repositories: they include the agents' full output.
 
 | File | Holds |
 | --- | --- |
-| `plan.json`, `run.json` | the plan, and the result of the whole run |
+| `plan.json`, `run.json` | the plan, and the result of the run and of each check |
 | `<part>/record.json` | agent, model, time, tokens, result, and the reason for a failure |
 | `<part>/brief.txt`, `report.md` | what the worker was told and what it reported |
 | `<part>/part.patch` | what it changed |

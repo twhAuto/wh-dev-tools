@@ -13,6 +13,7 @@ import unittest
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
+RUNNER = [sys.executable, str(ROOT / 'scripts/hub/run-tasks.py')]
 STAND_INS = {
     # Notes the limits and its process number, and runs the command.
     'systemd-run': """#!/bin/sh
@@ -96,12 +97,16 @@ class RunTasksTest(unittest.TestCase):
         plan = {'ticket': 'AB-12', 'branch': 'feat/ab-12-sky', 'base': 'main', 'shared': 'The picture is art/sky.webp.',
                 'check': 'test -f art/sky.webp && grep -q picture page.css', 'parts': list(parts), **fields}
         (self.home / 'plan.json').write_text(json.dumps(plan))
-        return [sys.executable, str(ROOT / 'scripts/hub/run-tasks.py'), str(self.home / 'plan.json'),
-                '--repo', str(self.repo)]
+        return [*RUNNER, 'run', str(self.home / 'plan.json'), '--repo', str(self.repo)]
 
     def start(self, *parts, fails=None, **fields):
-        result = subprocess.run(self.command(*parts, **fields), env=self.env, capture_output=True, text=True,
-                                timeout=60)
+        return self.finish(self.command(*parts, **fields), fails)
+
+    def check(self, fails=None):
+        return self.finish([*RUNNER, 'check', str(self.run_folder())], fails)
+
+    def finish(self, command, fails):
+        result = subprocess.run(command, env=self.env, capture_output=True, text=True, timeout=60)
         output = result.stdout + result.stderr
         self.assertEqual(bool(fails), bool(result.returncode), output)
         if fails:
@@ -116,6 +121,23 @@ class RunTasksTest(unittest.TestCase):
 
     def record(self, name):
         return json.loads((self.run_folder() / name / 'record.json').read_text())
+
+    def summary(self):
+        return json.loads((self.run_folder() / 'run.json').read_text())
+
+    def stop(self, command, started):
+        """Stop a command once the file that shows its progress is there, and return its output."""
+        with subprocess.Popen(command, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True) as process:
+            deadline = time.monotonic() + 20
+            while not started.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            began = time.monotonic()
+            process.terminate()
+            output = process.communicate(timeout=40)[0]
+        self.assertEqual((1, True), (process.returncode, 'Stopped' in output), output)
+        self.assertLess(time.monotonic() - began, 10)
+        self.assertNotIn('Traceback', output)
 
     def branches(self):
         return self.git('branch', '--format', '%(refname:short)').split()
@@ -136,9 +158,11 @@ class RunTasksTest(unittest.TestCase):
                           picture['picture_size']))
         self.assertEqual(('claude', 'passed', 7, ['page.css']),
                          (page['agent'], page['result'], page['usage']['output_tokens'], page['changed']))
-        self.assertEqual('passed', json.loads((self.run_folder() / 'run.json').read_text())['result'])
+        self.assertEqual(('joined', []), (self.summary()['result'], self.summary()['checks']))
+        self.assertEqual(json.loads((self.home / 'plan.json').read_text()),
+                         json.loads((self.run_folder() / 'plan.json').read_text()))
         self.assertIn('--property=MemoryMax=2G', (self.home / 'limits').read_text())
-        scopes = [f'agent-hub-{self.run_folder().name}-{name}.scope' for name in ('joined-check', 'page', 'picture')]
+        scopes = [f'agent-hub-{self.run_folder().name}-{name}.scope' for name in ('page', 'picture')]
         self.assertEqual(scopes, sorted((self.home / 'stopped').read_text().split()))
 
     def test_workers_cannot_start_other_agents(self):
@@ -147,6 +171,26 @@ class RunTasksTest(unittest.TestCase):
         self.assertEqual('Read,Glob,Grep,Edit,Write', claude[claude.index('--tools') + 1])
         self.assertIn(['--disable', 'multi_agent'], [codex[i:i + 2] for i in range(len(codex))])
         self.assertIn('permissions.worker.network.enabled=false', codex)
+        self.assertIn('generated_images', ' '.join(codex))
+
+    def test_only_a_picture_part_can_read_generated_pictures(self):
+        self.start(self.code(agent='codex'))
+        self.assertNotIn('generated_images', (self.home / 'args-page').read_text())
+
+    def test_picture_links_cannot_reach_files_outside_the_worktree(self):
+        mine = "; (home / 'mine').mkdir(); (home / 'mine/sky.webp').write_text('mine')"
+        cases = {'art/sky.webp': "; os.mkdir('art'); os.symlink(home / 'mine/sky.webp', 'art/sky.webp')",
+                 'art': "; os.symlink(home / 'mine', 'art')"}
+        for link, does in cases.items():
+            with self.subTest(link):
+                self.setUp()
+                self.start(self.picture(DRAW + mine + does), fails='made a link in the path art/sky.webp')
+                self.assertEqual('mine', (self.home / 'mine/sky.webp').read_text())
+
+    def test_run_folder_is_private_even_when_the_hub_folder_is_not(self):
+        (self.home / 'agent-hub/runs').mkdir(parents=True, mode=0o755)
+        self.start(self.code())
+        self.assertEqual(0o700, self.run_folder().stat().st_mode & 0o777)
 
     def test_part_that_breaks_its_brief_fails_and_nothing_is_joined(self):
         cases = {'outside its brief.*other.css': "write('page.css', 'picture'); write('other.css')",
@@ -179,11 +223,18 @@ class RunTasksTest(unittest.TestCase):
         self.assertEqual(['failed', 'passed', 'not_started'],
                          [self.record(name)['result'] for name in ('page', 'slow', 'later')])
 
-    def test_failed_check_keeps_the_joined_work(self):
-        self.start(self.code(), check='echo broken >&2; false', fails='The check failed: Exited 1')
-        self.assertTrue((self.run_folder() / 'trees/joined/page.css').is_file())
-        self.assertIn('broken', (self.run_folder() / 'check-errors.log').read_text())
-        self.assertEqual('failed', json.loads((self.run_folder() / 'run.json').read_text())['result'])
+    def test_check_runs_only_when_asked_and_again_after_a_fix(self):
+        self.start(self.code(), check='touch "$HOME/checked"; echo looking >&2; grep -q fixed page.css')
+        self.assertFalse((self.home / 'checked').exists())
+        self.check(fails='The check failed: Exited 1')
+        self.assertIn('looking', (self.run_folder() / 'check-errors.log').read_text())
+        (self.run_folder() / 'trees/joined/page.css').write_text('fixed')
+        self.assertIn('--author claude', self.check())
+        self.assertEqual(['failed', 'passed'], [check['result'] for check in self.summary()['checks']])
+
+    def test_run_that_was_not_joined_cannot_be_checked(self):
+        self.start(self.code(does='pass'), fails='Not every part passed')
+        self.check(fails='no joined result')
 
     def test_two_parts_cannot_change_the_same_file(self):
         self.start(self.code('one', "write('page.css', '1')"), self.code('two', "write('page.css', '2')"),
@@ -197,30 +248,29 @@ class RunTasksTest(unittest.TestCase):
                 self.start(self.code(), fails=reason, **fields)
         parts = {'one kind of agent': [self.code(), self.code('two', agent='codex')],
                  'only codex can make': [self.picture(agent='claude')], 'same name': [self.code(), self.code()],
+                 'runner itself uses': [self.code('trees')],
                  'outside the project': [self.code(files=['../x'])], 'minutes must be': [self.code(minutes=90)]}
         for reason, part in parts.items():
             with self.subTest(reason):
                 self.start(*part, fails=reason)
         self.assertFalse((self.home / 'agent-hub/runs').exists())
 
-    def test_stopping_a_run_stops_its_workers_and_check(self):
-        for stage, fields in {'page': dict(does='time.sleep(30)'), 'check': {}}.items():
-            with self.subTest(stage):
-                self.setUp()
-                command = self.command(self.code(**fields), check='touch "$HOME/checking"; sleep 30')
-                with subprocess.Popen(command, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                      text=True) as process:
-                    waiting_for = self.home / ('args-page' if stage == 'page' else 'checking')
-                    deadline = time.monotonic() + 20
-                    while not waiting_for.exists() and time.monotonic() < deadline:
-                        time.sleep(0.05)
-                    began = time.monotonic()
-                    process.terminate()
-                    output = process.communicate(timeout=20)[0]
-                self.assertEqual((1, True), (process.returncode, 'Stopped' in output), output)
-                self.assertLess(time.monotonic() - began, 10)
-                self.assertNotIn('Traceback', output)
-                self.assertEqual('Stopped', json.loads((self.run_folder() / 'run.json').read_text())['reason'])
+    def test_stopping_a_run_stops_its_workers(self):
+        self.stop(self.command(self.code(does='time.sleep(30)')), self.home / 'args-page')
+        self.assertEqual('Stopped', self.summary()['reason'])
+
+    def test_stopping_a_run_during_checkout_starts_no_worker(self):
+        hook = self.repo / '.git/hooks/post-checkout'
+        hook.write_text('#!/bin/sh\ntouch "$HOME/checkout"\nsleep 1\n')
+        hook.chmod(0o755)
+        self.stop(self.command(self.code()), self.home / 'checkout')
+        self.assertEqual('not_started', self.record('page')['result'])
+        self.assertFalse((self.home / 'args-page').exists())
+
+    def test_stopping_a_check_is_recorded(self):
+        self.start(self.code(), check='touch "$HOME/checking"; sleep 30')
+        self.stop([*RUNNER, 'check', str(self.run_folder())], self.home / 'checking')
+        self.assertEqual('Stopped', self.summary()['checks'][0]['reason'])
 
     def test_only_one_run_at_a_time(self):
         (self.home / 'agent-hub').mkdir()
