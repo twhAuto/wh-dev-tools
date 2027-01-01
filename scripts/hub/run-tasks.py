@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -297,9 +298,9 @@ def join(repo, commit, plan, records, run):
 def check_run(review, run):
     """Run the plan's check on the joined result, and add the outcome to the run's record."""
     tree = run / 'trees/joined'
-    if not tree.is_dir():
-        raise ValueError(f'{run} has no joined result to check')
     plan, summary = (json.loads((run / name).read_text(encoding='utf-8')) for name in ('plan.json', 'run.json'))
+    if summary['result'] != 'joined':  # a join that failed halfway leaves the folder behind
+        raise ValueError(f'{run} has no joined result to check')
     minutes = plan.get('check_minutes', 10)
     outcome = {'started_at': now(), 'result': 'failed'}
     started = time.monotonic()
@@ -373,7 +374,8 @@ def run_plan(review, repo, plan, source, run):
         # Everything in them is in part.patch, and a worktree with a submodule needs --force.
         git(repo, 'worktree', 'remove', '--force', str(run / 'trees' / record['part']))
     print(f'Joined on branch {plan["branch"]} in {tree}, staged but not committed.\n'
-          f'Next: read the whole change, then run: {Path(__file__).name} check {run}')
+          f'Next: read the whole change, then run:\n'
+          + shlex.join(['python3', str(Path(__file__).resolve()), 'check', str(run)]))
 
 
 def main():

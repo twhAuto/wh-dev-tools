@@ -90,8 +90,9 @@ does not hand back what it should. Parts that are running finish, waiting parts 
 and nothing is joined. The runner does not retry.
 
 A failed run keeps its worktrees for reading. Remove each with
-`git worktree remove --force <folder>`. When the parts were joined but the check fails, the
-lead fixes the joined worktree and runs the check again.
+`git worktree remove --force <folder>`. If joining failed, also delete the plan's branch before
+another run. When the parts were joined but the check fails, the lead fixes the joined worktree
+and runs the check again.
 
 ## Records
 

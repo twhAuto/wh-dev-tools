@@ -236,6 +236,18 @@ class RunTasksTest(unittest.TestCase):
         self.start(self.code(does='pass'), fails='Not every part passed')
         self.check(fails='no joined result')
 
+    def test_half_joined_run_cannot_be_checked(self):
+        # A file and a folder of the same name pass as different paths, and the second patch does not apply.
+        self.start(self.code('one', "write('art')", files=['art'], hand_back=['art']),
+                   self.code('two', "write('art/sky')", files=['art/*'], hand_back=['art/sky']),
+                   check='true', fails='git apply failed')
+        self.assertTrue((self.run_folder() / 'trees/joined/art').is_file())
+        self.check(fails='no joined result')
+
+    def test_printed_check_command_works(self):
+        output = self.start(self.code(), check='true')
+        self.assertIn('The check passed', self.finish(['sh', '-c', output.splitlines()[-1]], None))
+
     def test_two_parts_cannot_change_the_same_file(self):
         self.start(self.code('one', "write('page.css', '1')"), self.code('two', "write('page.css', '2')"),
                    fails='same file: page.css')
