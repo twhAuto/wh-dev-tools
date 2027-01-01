@@ -50,7 +50,8 @@ the requirement for a specific change.
 Workflow skills live in `.agents/skills/` (linked from `.claude/skills/`). Use the
 matching skill for each task. The shared ones come from
 [wh-agent-skills](https://github.com/twhAuto/wh-agent-skills), a submodule in
-`.agents/shared-skills`: change them there. If they are missing, run
+`.agents/shared-skills`: change them there. Follow the version in `.agents/skills/`; the links
+in this file open the newest one. If the skills are missing, run
 `git submodule update --init .agents/shared-skills`.
 
 ### Branches and pull requests
