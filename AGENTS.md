@@ -13,7 +13,7 @@ This repository holds the agent rules that every OrdinalFrontier repository uses
 
 `README.md` owns what is shared and how to copy it, `docs/developer/task-runner.md` how one
 task is split between agents, `docs/developer/task-records.md` what is recorded of the agents'
-work, and `docs/developer/ai-development-policy.md` the rules for AI assistance.
+work, `docs/developer/hub-page.md` the page that shows it, and `docs/developer/ai-development-policy.md` the rules for AI assistance.
 
 <!-- shared-rules:begin -->
 ## Rules for every OrdinalFrontier repository

@@ -16,7 +16,8 @@ review of one agent's change by the other, are in
 
 It also holds the [task runner](docs/developer/task-runner.md), which gives the parts of one
 task to different agents and joins what they hand back, and the
-[task records](docs/developer/task-records.md), which show what each piece of work took.
+[task records](docs/developer/task-records.md), which show what each piece of work took, also on
+a [page](docs/developer/hub-page.md) in the browser.
 
 ## How a repository uses them
 
@@ -68,6 +69,7 @@ git submodule update --init .agents/shared-skills
 python3 scripts/test/test-shared-files.py
 python3 scripts/test/test-run-tasks.py
 python3 scripts/test/test-task-records.py
+python3 scripts/test/test-hub-page.py
 ```
 
 ## Licence

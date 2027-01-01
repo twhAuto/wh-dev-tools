@@ -54,9 +54,9 @@ Task runner parts are read from their own records each time, whatever their age.
 
 ## Privacy
 
-Records hold counts, names of folders, branches and models, and places in logs. They never hold
-the text of a message, command or result. Only the user can read them. Keep them out of public
-repositories all the same.
+Records hold counts, names of folders and models, titles of pull requests, and places in logs.
+They never hold the text of a message, command or result. Only the user can read them. Keep them
+out of public repositories all the same.
 
 To leave out a project, put its folder in `~/agent-hub/skip.txt`, one per line, such as
 `~/diary`. Sessions that started there are not read, and the next update deletes what was

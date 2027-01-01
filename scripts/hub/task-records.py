@@ -365,7 +365,8 @@ def pull_record(repository, pull):
         state = (node['commit']['statusCheckRollup'] or {}).get('state')
         if state in ('SUCCESS', 'FAILURE', 'ERROR'):
             results['passed' if state == 'SUCCESS' else 'failed'].append(node['commit']['oid'])
-    return {'repository': repository, 'number': pull['number'], 'ticket': branch or (title.pop() if len(title) == 1 else None),
+    return {'repository': repository, 'number': pull['number'], 'title': pull['title'],
+            'ticket': branch or (title.pop() if len(title) == 1 else None),
             'state': pull['state'].lower(), 'opened': pull['createdAt'], 'merged': pull['mergedAt'],
             'files': pull['changedFiles'], 'lines_added': pull['additions'], 'lines_deleted': pull['deletions'],
             'ci': {'passed': len(results['passed']), 'failed': len(results['failed']),
