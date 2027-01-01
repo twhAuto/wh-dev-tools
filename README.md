@@ -32,7 +32,7 @@ no work is lost.
 To start using the files in a repository:
 
 1. Here, add the repository and its backlog to the table under **Tickets** in
-   [`AGENTS.md`](AGENTS.md).
+   [`AGENTS.md`](AGENTS.md), and merge that pull request: `update` copies from `main`.
 2. Add these two lines to its `AGENTS.md`, where the shared rules should appear:
 
    ```markdown

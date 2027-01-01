@@ -37,9 +37,10 @@ repository that its pull request changes:
 | `wh-dev-tools` | **Agent Hub** | **Agent Hub Backlog** | `AH-NN` |
 
 The workspace is private: find the page and database by those exact titles with Notion
-search. Work that spans both backlogs has a ticket in each, and each names the other in
-Depends On. Do not copy a backlog into `README.md`. If Notion MCP is unavailable, continue
-safe repository work and report that statuses could not be synchronized.
+search. Work that spans both backlogs has a ticket in each, and each links the other under
+References; Depends On is only for a ticket that must finish first. Do not copy a backlog
+into `README.md`. If Notion MCP is unavailable, continue safe repository work and report
+that statuses could not be synchronized.
 
 Every repository change by any agent (Claude, Codex, or another) must be linked to
 a Notion ticket. Before the first edit, follow the
