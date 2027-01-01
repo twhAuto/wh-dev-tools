@@ -1,0 +1,68 @@
+{
+  "name": "agent-hub",
+  "displayName": "Agent Hub",
+  "description": "An assistant that leads coding agents across your projects, with every project and session beside it.",
+  "version": "0.1.0",
+  "publisher": "wh-dev-tools",
+  "private": true,
+  "engines": { "vscode": "^1.95.0" },
+  "categories": ["AI", "Other"],
+  "main": "./extension.js",
+  "extensionKind": ["workspace"],
+  "activationEvents": ["onWebviewPanel:agentHub.chat"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false, "description": "Runs coding agents in your projects." },
+    "virtualWorkspaces": false
+  },
+  "scripts": { "test": "node --test test/*.test.js" },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [{ "id": "agentHub", "title": "Agent Hub", "icon": "media/icon.svg" }]
+    },
+    "views": {
+      "agentHub": [{ "id": "agentHub.list", "name": "Chats and projects", "icon": "media/icon.svg" }]
+    },
+    "commands": [
+      { "command": "agentHub.assistant", "title": "Open the Assistant", "category": "Agent Hub", "icon": "$(hubot)" },
+      { "command": "agentHub.newAssistant", "title": "Start the Assistant Afresh", "category": "Agent Hub", "icon": "$(clear-all)" },
+      { "command": "agentHub.refresh", "title": "Refresh", "category": "Agent Hub", "icon": "$(refresh)" },
+      { "command": "agentHub.newChat", "title": "New Chat in This Project", "category": "Agent Hub", "icon": "$(add)" },
+      { "command": "agentHub.openSession", "title": "Open Session", "category": "Agent Hub" },
+      { "command": "agentHub.show", "title": "Show Chat", "category": "Agent Hub" }
+    ],
+    "menus": {
+      "view/title": [{ "command": "agentHub.refresh", "when": "view == agentHub.list", "group": "navigation" }],
+      "view/item/context": [
+        { "command": "agentHub.newChat", "when": "view == agentHub.list && viewItem == project", "group": "inline" },
+        { "command": "agentHub.newAssistant", "when": "view == agentHub.list && viewItem == assistant", "group": "inline" }
+      ],
+      "commandPalette": [
+        { "command": "agentHub.newChat", "when": "false" },
+        { "command": "agentHub.openSession", "when": "false" },
+        { "command": "agentHub.show", "when": "false" }
+      ]
+    },
+    "configuration": {
+      "title": "Agent Hub",
+      "properties": {
+        "agentHub.permissionMode": {
+          "type": "string",
+          "enum": ["manual", "acceptEdits", "plan", "auto"],
+          "enumDescriptions": ["Ask before every change and command", "Change files without asking", "Make a plan before changing anything", "Ask only when something looks risky"],
+          "default": "manual",
+          "scope": "machine",
+          "description": "When a new chat asks for your approval."
+        },
+        "agentHub.assistantFolder": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "The folder that the assistant starts in. Empty: the one around your clone of wh-dev-tools."
+        },
+        "agentHub.memory": { "type": "number", "default": 4, "minimum": 1, "scope": "machine", "description": "Memory in GB that one chat and its commands may use. All chats together may use twice as much." },
+        "agentHub.cores": { "type": "number", "default": 4, "minimum": 1, "scope": "machine", "description": "Processor cores that one chat and its commands may use. All chats together may use twice as many." },
+        "agentHub.claude": { "type": "string", "default": "", "scope": "machine", "description": "The Claude Code program. Empty: the newest one on this computer, which is the claude command or the one inside the Claude Code extension." }
+      }
+    }
+  }
+}

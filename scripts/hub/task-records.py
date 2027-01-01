@@ -24,7 +24,7 @@ HUB = HOME / 'agent-hub'
 RECORDS = HUB / 'records'
 SKIP = HUB / 'skip.txt'
 REVIEWS = HOME / 'battlefield-reviews'
-CLAUDE_LOGS = HOME / '.claude/projects'
+CLAUDE_LOGS = Path(os.environ.get('CLAUDE_CONFIG_DIR') or HOME / '.claude') / 'projects'
 CODEX_LOGS = Path(os.environ.get('CODEX_HOME', HOME / '.codex')) / 'sessions'
 # The repositories whose pull requests belong to each kind of ticket.
 REPOSITORIES = {'AB': ('twhAuto/autonomous_battlefield', 'twhAuto/ordinalfrontier-infra'),
