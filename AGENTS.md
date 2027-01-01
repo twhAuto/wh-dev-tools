@@ -13,10 +13,12 @@ This repository holds the agent rules that every OrdinalFrontier repository uses
 
   ```bash
   python3 scripts/test/test-shared-files.py
+  python3 scripts/test/test-run-tasks.py
   ```
 
-`README.md` owns what is shared and how to copy it, and
-`docs/developer/ai-development-policy.md` the rules for AI assistance.
+`README.md` owns what is shared and how to copy it, `docs/developer/task-runner.md` how one
+task is split between agents, and `docs/developer/ai-development-policy.md` the rules for AI
+assistance.
 
 <!-- shared-rules:begin -->
 ## Rules for every OrdinalFrontier repository
