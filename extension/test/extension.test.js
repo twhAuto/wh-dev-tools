@@ -90,7 +90,7 @@ const rows = async node => (await view.getChildren(node)).map(one => [one, view.
 const argument = (name, from = started.at(-1)) => from.args[from.args.indexOf(name) + 1]
 
 before(async () => {
-  folder = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-hub-'))
+  folder = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-hub-')))
   await fs.mkdir(path.join(folder, 'dev-tools/scripts/hub'), { recursive: true })
   await fs.mkdir(path.join(folder, 'game/tree'), { recursive: true })
   await fs.writeFile(path.join(folder, 'game/a.js'), '')
@@ -253,6 +253,24 @@ test('nothing starts in a folder before the owner trusts it', async () => {
   panels[2].receive({ type: 'send', text: 'hello' })
   await until(is(panels[2], 'idle'))
   assert.equal(said.length, 2)
+  vscode.workspace.workspaceFolders = undefined
+})
+
+test('a link does not widen what the owner trusts', async () => {
+  for (const name of ['shop/one', 'shop/two', 'real']) {
+    await fs.mkdir(path.join(folder, name), { recursive: true })
+  }
+  const [one, two] = [path.join(folder, 'shop/one'), path.join(folder, 'shop/two')]
+  await context.globalState.update('trusted', [one])
+  assert.deepEqual([await view.trusts(one), await view.trusts(two)], [true, false])
+  await fs.symlink(path.join(folder, 'real'), path.join(one, 'link'))
+  assert.equal(await view.trusts(path.join(one, 'link')), false) // it leads out of the trusted folder
+  await fs.rm(one, { recursive: true })
+  await fs.symlink(path.join(folder, 'shop'), one) // the trusted folder is now a link to the one around it
+  assert.deepEqual([await view.trusts(one), await view.trusts(two)], [false, false])
+  assert.equal(said.at(-2), `Do you trust everything in ${path.join(folder, 'shop')}?`) // where it really is
+  vscode.workspace.workspaceFolders = [{ uri: { fsPath: one } }, { uri: { fsPath: '/no/such/folder' } }]
+  assert.equal(await view.trusts(two), true) // VS Code has asked for the folder behind this link
   vscode.workspace.workspaceFolders = undefined
 })
 

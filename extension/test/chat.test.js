@@ -83,11 +83,28 @@ test('a command in the background keeps the chat busy until Claude has said what
   chat.on('state', () => states.at(-1) !== chat.state().is && states.push(chat.state().is))
   await ask(chat, 'background')
   assert.deepEqual(states, ['working', 'background', 'working', 'idle'])
+  const overlap = make({ patience: 150 })
+  const seen = []
+  overlap.on('state', () => seen.at(-1) !== overlap.state().is && seen.push(overlap.state().is))
+  assert.equal((await ask(overlap, 'overlap')).text, 'It is done')
+  assert.deepEqual(seen, ['working', 'background', 'working', 'idle'])
+  const late = make({ patience: 400 })
+  late.send('late')
+  await until(late, 'background')
+  await new Promise(resolve => setTimeout(resolve, 50))
+  late.send('slow') // the time for the news counts from the end of this answer
+  await until(late, 'background')
+  await until(late, 'idle')
+  assert.equal(late.items.list.at(-1).text, 'It is done')
   const quiet = make({ patience: 50 })
   await ask(quiet, 'quiet') // here Claude says nothing
   assert.equal(quiet.state().is, 'idle')
   const ended = ask(chat, 'server')
   await until(chat, 'background')
+  chat.send('background')
+  await new Promise(resolve => chat.on('item', item => item.text === 'It is done' && !item.isLive && resolve()))
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(chat.state().is, 'background') // the server still runs
   chat.stop()
   assert.equal((await ended).text, 'Stopped.')
   assert.equal(chat.isRunning, false)

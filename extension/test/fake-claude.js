@@ -39,7 +39,7 @@ const scenes = {
   },
   question: () => ask('q2', 'AskUserQuestion', { questions: [{ question: 'Tea?', options: [{ label: 'Yes' }] }] }),
   plan: () => ask('q3', 'ExitPlanMode', { plan: '# Plan' }),
-  long: () => (use('tool-2', 'Bash', { command: 'sleep 99' }), setInterval(() => {}, 1000)), // also without input
+  long: () => (use('tool-2', 'Bash', { command: 'sleep 99' }), setTimeout(() => {}, 15_000)), // goes on for a while, also without input
   helper: () => (text(['secret of the helper'], 'tool-9'), text(['mine']), done()),
   background: () => {
     task('task_started', 't1')
@@ -47,6 +47,19 @@ const scenes = {
     setTimeout(() => task('task_notification', 't1'), 150)
     setTimeout(() => (text(['It is done']), done()), 250)
   },
+  overlap: () => {
+    task('task_started', 't4')
+    task('task_notification', 't4') // while Claude still answers something else
+    setTimeout(() => (text(['First this']), done()), 200)
+    setTimeout(() => (text(['It is done']), done()), 300)
+  },
+  late: () => {
+    task('task_started', 't5')
+    done()
+    setTimeout(() => task('task_notification', 't5'), 20)
+    setTimeout(() => (text(['It is done']), done()), 750)
+  },
+  slow: () => setTimeout(() => (text(['First this']), done()), 500),
   server: () => (task('task_started', 't2'), done()),
   quiet: () => (task('task_started', 't3'), done(), setTimeout(() => task('task_notification', 't3'), 50)),
   broken: () => done({ subtype: 'error_during_execution', is_error: true, errors: ['No more tokens'] }),

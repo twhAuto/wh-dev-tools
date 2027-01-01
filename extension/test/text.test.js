@@ -126,15 +126,11 @@ test('a session is open elsewhere only while its program runs', async () => {
   assert.equal(await isOpenElsewhere('open', '/no/such/folder'), false)
 })
 
-test('a folder is inside another one by where it really is', async () => {
-  await fs.mkdir(path.join(folder, 'all/game'), { recursive: true })
-  await fs.mkdir(path.join(folder, 'all-private'))
-  await fs.symlink(path.join(folder, 'all-private'), path.join(folder, 'all/link'))
-  const all = [path.join(folder, 'none'), path.join(folder, 'all')]
-  for (const [name, expected] of [['all', true], ['all/game', true], ['all-private', false], ['all/link', false], ['', false]]) {
-    assert.equal(await isInside(path.join(folder, name), all), expected, name)
+test('a folder is inside another one by its whole name', () => {
+  for (const [name, expected] of [['/all', true], ['/all/game', true], ['/all-private', false], ['/', false]]) {
+    assert.equal(isInside(name, ['/none', '/all']), expected, name)
   }
-  assert.ok(await isInside(folder, ['/']))
+  assert.ok(isInside('/all', ['/']))
 })
 
 test('the clone is where install.sh says, or around the extension', async () => {

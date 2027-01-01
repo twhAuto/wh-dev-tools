@@ -61,13 +61,9 @@ const isOpenElsewhere = async (session, list = path.join(claudeFolder(), 'sessio
   return false
 }
 
-/** Whether a folder is one of the others or inside one. Links count as the folder they lead to. */
-const isInside = async (folder, others) => {
-  const real = one => fs.realpath(one).catch(() => one)
-  const inner = await real(folder)
-  const outers = await Promise.all(others.map(real))
-  return outers.some(outer => inner === outer || inner.startsWith(outer.endsWith(path.sep) ? outer : outer + path.sep))
-}
+/** Whether a folder is one of the others or inside one. All are real paths, without links in them. */
+const isInside = (folder, others) =>
+  others.some(outer => folder === outer || folder.startsWith(outer.endsWith(path.sep) ? outer : outer + path.sep))
 
 /** Limit what all chats use together, and say whether that worked. Each one has a limit of its own, too. */
 const limitAll = ({ memory, cores }) =>

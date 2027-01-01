@@ -63,8 +63,8 @@ ends after 20 minutes without work. A command that runs in the background counts
 A chat and the commands it runs share a limit for memory and processor cores, and all chats together
 may use twice that. If that second limit cannot be set, a message says so, and each chat still has its
 own. When a chat needs more memory than its limit, Linux ends one of its programs, and the rest of the
-computer goes on. Workers that a chat starts with the [task runner](task-runner.md) come on top: each
-has the limits of the runner.
+computer goes on. What a chat starts with the [task runner](task-runner.md) comes on top: each worker, and
+the check of the joined result, has the limits of the runner.
 
 ## What it reads and keeps
 

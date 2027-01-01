@@ -35,6 +35,7 @@ class Chat extends EventEmitter {
   #isStopping = false
   #words = '' // the end of what the program wrote to its error output
   #background = new Map() // commands that go on after the answer, and whether each is done
+  #news = null
   #rest = null
   #current = null // the mode that the running program reports; an approval can change it until it ends
   #choices = new Map() // what to do when the program accepts a new mode or model
@@ -182,11 +183,22 @@ class Chat extends EventEmitter {
   #work(isWorking) {
     this.#isWorking = isWorking
     clearTimeout(this.#rest)
+    clearTimeout(this.#news)
     if (!isWorking) {
-      this.#rest = setTimeout(() => this.#background.size === 0 && this.close(), this.rest)
-      this.#rest.unref?.()
+      this.#rest = setTimeout(() => this.#background.size === 0 && this.close(), this.rest).unref()
+      if ([...this.#background.values()].includes(true)) {
+        this.#news = setTimeout(() => this.#told(), this.patience).unref()
+      }
     }
     this.emit('state')
+  }
+
+  /** Claude says what came of the commands that are done, or it had long enough to do so. */
+  #told() {
+    this.#background.forEach((isDone, task) => isDone && this.#background.delete(task))
+    if (!this.#isWorking) {
+      this.#work(false)
+    }
   }
 
   #ended(why) {
@@ -229,8 +241,10 @@ class Chat extends EventEmitter {
       this.#background.set(message.task_id, false)
     }
     if (message.subtype === 'task_notification' && this.#background.has(message.task_id)) {
-      this.#background.set(message.task_id, true)
-      setTimeout(() => this.#background.delete(message.task_id) && !this.#isWorking && this.#work(false), this.patience).unref()
+      this.#background.set(message.task_id, true) // the news of it comes in an answer of its own
+      if (!this.#isWorking) {
+        this.#work(false)
+      }
     }
   }
 
@@ -242,6 +256,7 @@ class Chat extends EventEmitter {
       this.message = event.message.id
       if (!this.#isWorking) {
         this.#work(true) // it goes on by itself, for example when a command in the background is done
+        this.#told()
       }
     }
     if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
@@ -271,11 +286,6 @@ class Chat extends EventEmitter {
       this.items.add('note', { isError: true, text: why })
     }
     this.#isStopping = false
-    for (const [task, isDone] of this.#background) {
-      if (isDone) {
-        this.#background.delete(task)
-      }
-    }
     this.#work(false)
   }
 

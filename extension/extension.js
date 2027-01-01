@@ -277,18 +277,20 @@ class HubView {
   /** Whether the owner trusts a folder. Claude Code asks this only in the terminal, and runs the hooks of the folder. */
   async trusts(folder) {
     const { globalState } = this.context
+    const real = await fs.realpath(folder)
+    // Kept as they were when the owner said yes. A link that takes the place of one leads to no other folder.
     const trusted = globalState.get('trusted') ?? []
-    const open = (vscode.workspace.workspaceFolders ?? []).map(({ uri }) => uri.fsPath) // VS Code has asked for these
-    if (await hub.isInside(folder, [...trusted, ...open])) {
+    const open = (vscode.workspace.workspaceFolders ?? []).map(({ uri }) => fs.realpath(uri.fsPath).catch(() => null))
+    if (hub.isInside(real, [...trusted, ...(await Promise.all(open)).filter(Boolean)])) { // VS Code has asked for the open ones
       return true
     }
     const go = 'Trust this folder'
-    const pressed = await vscode.window.showWarningMessage(`Do you trust everything in ${folder}?`, {
+    const pressed = await vscode.window.showWarningMessage(`Do you trust everything in ${real}?`, {
       modal: true,
       detail: 'A chat in a folder uses its Claude Code settings. They can run programs without asking you.',
     }, go)
     if (pressed === go) {
-      await globalState.update('trusted', [...trusted, await fs.realpath(folder)])
+      await globalState.update('trusted', [...trusted, real])
     }
     return pressed === go
   }
