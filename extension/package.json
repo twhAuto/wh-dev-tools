@@ -61,7 +61,7 @@
         },
         "agentHub.memory": { "type": "number", "default": 4, "minimum": 1, "scope": "machine", "description": "Memory in GB that one chat and its commands may use. All chats together may use twice as much." },
         "agentHub.cores": { "type": "number", "default": 4, "minimum": 1, "scope": "machine", "description": "Processor cores that one chat and its commands may use. All chats together may use twice as many." },
-        "agentHub.claude": { "type": "string", "default": "claude", "scope": "machine", "description": "The Claude Code program." }
+        "agentHub.claude": { "type": "string", "default": "", "scope": "machine", "description": "The Claude Code program. Empty: the newest one on this computer, which is the claude command or the one inside the Claude Code extension." }
       }
     }
   }

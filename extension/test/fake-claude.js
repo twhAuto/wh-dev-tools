@@ -77,7 +77,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     const { subtype } = message.request
     const { mode: wanted, model } = message.request
     const isWrong = model === 'gone' || (wanted && !['default', 'acceptEdits', 'plan'].includes(wanted))
-    const answer = subtype === 'initialize' ? { models: [{ value: 'small', displayName: 'Small' }] } : {}
+    const answer = subtype === 'initialize' ? { models: [{ value: 'default', displayName: 'Default', description: 'Small 2' }, { value: 'small', displayName: 'Small' }] } : {}
     say({ type: 'control_response', response: { request_id: message.request_id, ...(isWrong ? { subtype: 'error', error: 'Not possible' } : { subtype: 'success', response: answer }) } })
     if (wanted && !isWrong) {
       change(wanted)

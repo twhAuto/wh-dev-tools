@@ -25,6 +25,41 @@ const environment = (all = process.env) =>
     Object.entries(all).filter(([name]) => !/^(CLAUDECODE$|CLAUDE_CODE_|ELECTRON_|VSCODE_)/.test(name)),
   )
 
+const STREAM = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose']
+
+const modelsOf = reply =>
+  reply.models.map(({ value, displayName, description }) => ({ value, name: displayName ?? value, about: description ?? '' }))
+
+/**
+ * The models that the owner can use. Claude Code names them before any message, so this costs nothing.
+ * It uses only the login and settings of the owner, and runs no hooks and no MCP servers.
+ */
+const readModels = ({ claude, folder, limits, start = spawn, patience = PATIENCE }) =>
+  new Promise((resolve, reject) => {
+    const [program, ...options] = limited([
+      claude, ...STREAM, '--no-session-persistence', '--strict-mcp-config', '--setting-sources', 'user',
+      '--settings', '{"disableAllHooks":true}',
+    ], limits)
+    const started = start(program, options, { cwd: folder, env: environment() })
+    const timer = setTimeout(() => started.kill(), patience)
+    readline.createInterface({ input: started.stdout }).on('line', line => {
+      if (line.includes('"control_response"')) {
+        const { response } = JSON.parse(line)
+        if (response.response?.models) {
+          resolve(modelsOf(response.response))
+        }
+        started.stdin.end()
+      }
+    })
+    started.stdin.on('error', () => {})
+    started.on('error', reject)
+    started.on('close', () => {
+      clearTimeout(timer)
+      reject(new Error('Claude Code did not name its models.')) // without effect when it did
+    })
+    started.stdin.write(`${JSON.stringify({ type: 'control_request', request_id: 'models', request: { subtype: 'initialize' } })}\n`)
+  })
+
 /**
  * Events: `item` with each new or changed item, and `state` when anything that `state()` returns changed.
  */
@@ -53,6 +88,14 @@ class Chat extends EventEmitter {
     return {
       name: this.name, folder: this.folder, mode: this.#current ?? this.mode, model: this.model, models: this.models,
       is: isWaiting ? 'waiting' : this.#isWorking ? 'working' : this.#background.size > 0 ? 'background' : 'idle',
+    }
+  }
+
+  /** Show which models there are. What the chat's own program says comes first. */
+  offer(models) {
+    if (this.models.length === 0) {
+      this.models = models
+      this.emit('state')
     }
   }
 
@@ -141,8 +184,7 @@ class Chat extends EventEmitter {
 
   #open() {
     const command = [
-      this.claude, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-      '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--permission-mode', this.mode,
+      this.claude, ...STREAM, '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--permission-mode', this.mode,
       ...(this.model && this.model !== 'default' ? ['--model', this.model] : []),
       ...(this.session ? ['--resume', this.session] : []),
       ...(this.rules ? ['--append-system-prompt', this.rules] : []),
@@ -325,10 +367,10 @@ class Chat extends EventEmitter {
     }
     accepted?.()
     if (response.response?.models) {
-      this.models = response.response.models.map(({ value, displayName }) => ({ value, name: displayName ?? value }))
+      this.models = modelsOf(response.response)
       this.emit('state')
     }
   }
 }
 
-module.exports = { Chat, SLICE, environment, limited, ours }
+module.exports = { Chat, SLICE, environment, limited, ours, readModels }

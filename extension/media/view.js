@@ -214,7 +214,10 @@
     mode.value = state.mode
     empty.textContent = `A chat in ${state.folder}`
     const names = state.models.some(({ value }) => value === 'default') ? state.models : [{ value: '', name: 'Default model' }, ...state.models]
-    model.replaceChildren(...names.map(({ value, name }) => make('option', { value }, name)))
+    const options = names.map(({ value, name, about }) => make('option', { value }, about ? `${name}: ${about}` : name))
+    if (options.length !== model.length || options.some((option, index) => !option.isEqualNode(model[index]))) {
+      model.replaceChildren(...options) // only when it is different, because this closes an open menu
+    }
     model.value = state.model ?? names[0].value
   }
 

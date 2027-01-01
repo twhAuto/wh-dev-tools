@@ -58,6 +58,6 @@ textarea, select, input[type='text'] { padding: 6px 8px; font: inherit; color: v
 textarea { width: 100%; resize: vertical; }
 input[type='text'] { flex: 1; min-width: 180px; }
 fieldset input[type='text'] { width: 100%; }
-select { padding: 3px 6px; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); }
+select { max-width: 16em; padding: 3px 6px; text-overflow: ellipsis; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); }
 ::placeholder { color: var(--vscode-input-placeholderForeground); }
 [hidden] { display: none !important; }

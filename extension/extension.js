@@ -6,7 +6,7 @@ const path = require('node:path')
 
 const vscode = require('vscode')
 
-const { Chat } = require('./lib/chat')
+const { Chat, readModels } = require('./lib/chat')
 const { readHistory } = require('./lib/history')
 const hub = require('./lib/hub')
 
@@ -93,6 +93,9 @@ class Conversation {
     try {
       await this.sending // one after the other, in the order in which they were written
       maySend = chat.isRunning || ((await hubView.trusts(chat.folder)) && (await hubView.mayGoOn(chat.session)))
+      if (!chat.isRunning) {
+        chat.claude = await hubView.claude()
+      }
     } finally {
       this.unsent--
       if (maySend && hubView.conversations.has(this)) {
@@ -274,6 +277,28 @@ class HubView {
     this.redraw()
   }
 
+  limits() {
+    const settings = vscode.workspace.getConfiguration('agentHub')
+    return { memory: settings.get('memory'), cores: settings.get('cores') }
+  }
+
+  /** The Claude Code program to start. It can change while VS Code is open, when one of them is updated. */
+  async claude() {
+    return vscode.workspace.getConfiguration('agentHub').get('claude') ||
+      hub.newestClaude(vscode.extensions.getExtension('anthropic.claude-code'))
+  }
+
+  /** Fill the model menus of the chats. Claude Code is asked once in each window. */
+  async offerModels() {
+    this.models ??= this.claude().then(claude => readModels({ claude, folder: __dirname, limits: this.limits() }))
+    try {
+      const models = await this.models
+      this.conversations.forEach(({ chat }) => chat.offer(models))
+    } catch {
+      this.models = null // the next chat asks again; the first message tells what is wrong
+    }
+  }
+
   /** Whether the owner trusts a folder. Claude Code asks this only in the terminal, and runs the hooks of the folder. */
   async trusts(folder) {
     const { globalState } = this.context
@@ -327,19 +352,20 @@ class HubView {
     log ??= await hub.findLog(session)
     const items = log ? await readHistory(log).catch(() => []) : []
     const settings = vscode.workspace.getConfiguration('agentHub')
-    const limits = { memory: settings.get('memory'), cores: settings.get('cores') }
+    const limits = this.limits()
     if (!(await hub.limitAll(limits)) && !this.hasWarned) {
       this.hasWarned = true
       vscode.window.showWarningMessage('Agent Hub could not limit what all chats use together. Each chat still has its own limit.')
     }
     const chat = new Chat({
-      folder, name, items, limits, session: log && hub.isSessionId(session) ? session : null, mode: settings.get('permissionMode'), claude: settings.get('claude'),
+      folder, name, items, limits, session: log && hub.isSessionId(session) ? session : null, mode: settings.get('permissionMode'),
       rules: isAssistant ? hub.assistantRules(this.home) : codex ? hub.goOnRules(codex) : null,
     })
     const conversation = new Conversation(this, chat, { isAssistant, codex })
     this.conversations.add(conversation)
     conversation.show(panel)
     this.redraw()
+    this.offerModels()
   }
 
   async openAssistant() {

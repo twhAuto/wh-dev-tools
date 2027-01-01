@@ -5,8 +5,9 @@ const os = require('node:os')
 const path = require('node:path')
 const { afterEach, beforeEach, test } = require('node:test')
 
-const { Chat, environment, limited, ours } = require('../lib/chat')
+const { Chat, environment, limited, ours, readModels } = require('../lib/chat')
 
+const MODELS = [{ value: 'default', name: 'Default', about: 'Small 2' }, { value: 'small', name: 'Small', about: '' }]
 let chats, started
 const make = (options = {}) => {
   const start = (program, args, more) => {
@@ -42,7 +43,7 @@ test('an answer streams in and is shown once', async () => {
   assert.deepEqual(seen, ['Hel', 'Hello', 'Hello'])
   assert.deepEqual(chat.items.list.map(({ kind, text }) => [kind, text]), [['you', 'hello'], ['text', 'Hello']])
   assert.equal(chat.session, '11111111-2222-4333-8444-555555555555')
-  assert.deepEqual(chat.state(), { name: 'hello', folder: os.tmpdir(), mode: 'manual', model: null, models: [{ value: 'small', name: 'Small' }], is: 'idle' })
+  assert.deepEqual(chat.state(), { name: 'hello', folder: os.tmpdir(), mode: 'manual', model: null, models: MODELS, is: 'idle' })
 })
 
 test('the program starts with the first message, in the chosen mode, and never without questions', async () => {
@@ -59,6 +60,35 @@ test('the program starts with the first message, in the chosen mode, and never w
   }
   assert.ok(!args.includes('--resume'))
   assert.ok(!args.some(arg => /dangerous|bypass/i.test(arg)))
+})
+
+test('the models are known before the first message, without hooks, servers or a session', async () => {
+  let program, options
+  const read = (script, more) => readModels({
+    claude: '/bin/claude', folder: os.tmpdir(), limits: { memory: 4, cores: 2 }, ...more,
+    start: (_, args, settings) => {
+      options = args.slice(args.indexOf('--') + 1)
+      return (program = spawn(process.execPath, script ?? [path.join(__dirname, 'fake-claude.js')], settings))
+    },
+  })
+  assert.deepEqual(await read(), MODELS)
+  for (const option of ['/bin/claude', '--no-session-persistence', '--strict-mcp-config', '{"disableAllHooks":true}']) {
+    assert.ok(options.includes(option), option)
+  }
+  assert.equal(options[options.indexOf('--setting-sources') + 1], 'user')
+  await new Promise(resolve => (program.exitCode === null ? program.on('close', resolve) : resolve())) // it does not stay
+  await assert.rejects(read(['-e', '']), /did not name its models/)
+  await assert.rejects(read(['-e', 'setTimeout(() => {}, 15_000)'], { patience: 100 }), /did not name its models/)
+  await assert.rejects(readModels({ claude: 'x', limits: {}, start: () => spawn('/no/such/program') }), /ENOENT/)
+})
+
+test('a chat shows the models that it is offered until its own program names them', async () => {
+  const chat = make()
+  chat.offer([{ value: 'old', name: 'Old', about: '' }])
+  assert.equal(chat.state().models[0].value, 'old')
+  await ask(chat, 'hello')
+  chat.offer([{ value: 'old', name: 'Old', about: '' }])
+  assert.deepEqual(chat.state().models, MODELS)
 })
 
 test('"default" is no model of its own', async () => {

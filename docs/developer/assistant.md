@@ -5,7 +5,9 @@ agent that leads the work in all projects: it does small work itself, and splits
 agents with the [task runner](task-runner.md). Beside the chat are your projects and their earlier
 sessions, and each opens in a chat of its own.
 
-Every chat is a session of Claude Code on this computer, with your login, settings and skills.
+Every chat is a session of Claude Code on this computer, with your login, settings and skills. The
+extension starts the newest one it finds: the `claude` command, or the one inside the Claude Code
+extension for VS Code. An older one does not know the newest models.
 Sessions from the terminal and from the Claude Code extension go on here too. To go on in the
 terminal, hover over a session in the list: it shows the command.
 
@@ -41,6 +43,8 @@ Click the Agent Hub icon in the left bar.
 - A chat asks before it changes a file or runs a command. **Allow for this chat** is forgotten when
   the chat's program ends, and is never written to the settings of a project. The list below the chat
   sets how often it asks.
+- The last menu below the chat lists every model that Claude Code offers you. A choice counts for this
+  chat.
 - When a chat needs an answer and you are not looking at it, a message appears, and the icon shows
   how many are waiting.
 - A chat goes on when you close its tab, and ends with VS Code. Its next message takes it up again.
@@ -57,8 +61,9 @@ cannot change them.
 
 ## What it costs the computer
 
-Nothing runs until you send the first message. Each chat then has one Claude Code program, which
-ends after 20 minutes without work. A command that runs in the background counts as work.
+When you open the first chat in a window, Claude Code starts for a second or two to name its models.
+That sends no message, so it costs no tokens. Otherwise nothing runs until you send the first message.
+Each chat then has one Claude Code program, which ends after 20 minutes without work. A command that runs in the background counts as work.
 
 A chat and the commands it runs share a limit for memory and processor cores, and all chats together
 may use twice that. If that second limit cannot be set, a message says so, and each chat still has its

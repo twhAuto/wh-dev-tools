@@ -47,6 +47,7 @@ const vscode = {
   ViewColumn: { Active: -1, Beside: -2 },
   Uri: { joinPath: (base, ...parts) => at(path.join(base.path, ...parts)), file: at, parse: at },
   commands: { registerCommand: (name, action) => ((commands[name] = action), { dispose() {} }) },
+  extensions: { getExtension: id => ({ id }) },
   env: { openExternal: uri => void opened.push(uri.path) },
   workspace: { workspaceFolders: undefined, getConfiguration: () => ({ get: name => settings[name] }) },
   window: {
@@ -62,17 +63,18 @@ Module._load = (name, ...rest) => (name === 'vscode' ? vscode : load(name, ...re
 
 const chats = require('../lib/chat')
 const hub = require('../lib/hub')
-let started, limits, running, hasLimit
+let started, limits, running, hasLimit, asked, models
 chats.Chat = class extends chats.Chat {
   constructor(options) {
     const start = (program, args, more) => {
       const from = args.indexOf('--') // after the limits
-      started.push({ limits: args.slice(0, from), args: args.slice(from + 2), folder: more.cwd })
+      started.push({ limits: args.slice(0, from), claude: args[from + 1], args: args.slice(from + 2), folder: more.cwd })
       return running = spawn(process.execPath, [path.join(__dirname, 'fake-claude.js'), ...args.slice(from + 2)], more)
     }
     super({ ...options, start })
   }
 }
+chats.readModels = async options => (asked.push(options), models())
 hub.limitAll = async all => (limits.push(all), hasLimit)
 const extension = require('../extension')
 
@@ -84,7 +86,9 @@ const until = async isTrue => {
     await new Promise(resolve => setTimeout(resolve, 10))
   }
 }
-const is = (panel, state) => () => panel.last('state')?.state.is === state
+/** Whether the chat is in a state that it came to after work. */
+const is = (panel, state) => () =>
+  panel.last('state')?.state.is === state && panel.sent.some(message => message.type === 'state' && message.state.is === 'working')
 const texts = panel => panel.sent.flatMap(message => message.items ?? []).filter(item => item.kind === 'text').map(item => item.text)
 const rows = async node => (await view.getChildren(node)).map(one => [one, view.getTreeItem(one)])
 const argument = (name, from = started.at(-1)) => from.args[from.args.indexOf(name) + 1]
@@ -105,7 +109,8 @@ before(async () => {
 after(() => fs.rm(folder, { recursive: true }))
 
 beforeEach(async () => {
-  ;[commands, panels, said, started, limits, opened, press, hasLimit] = [{}, [], [], [], [], [], undefined, true]
+  ;[commands, panels, said, started, limits, opened, press, hasLimit, asked] = [{}, [], [], [], [], [], undefined, true, []]
+  models = () => [{ value: 'big', name: 'Big', about: 'Slow' }]
   settings = { permissionMode: 'manual', assistantFolder: '', memory: 3, cores: 2, claude: 'claude' }
   const now = Date.now() / 1000
   sessions = [
@@ -272,6 +277,37 @@ test('a link does not widen what the owner trusts', async () => {
   vscode.workspace.workspaceFolders = [{ uri: { fsPath: one } }, { uri: { fsPath: '/no/such/folder' } }]
   assert.equal(await view.trusts(two), true) // VS Code has asked for the folder behind this link
   vscode.workspace.workspaceFolders = undefined
+})
+
+test('every chat lists the models before its first message, and Claude Code is asked once', async () => {
+  const [, [project]] = await rows()
+  const first = panel => panel.last('state')?.state.models[0]?.name
+  models = () => Promise.reject(new Error('not there'))
+  await commands['agentHub.newChat'](project)
+  await until(() => view.models === null)
+  models = () => [{ value: 'big', name: 'Big', about: 'Slow' }]
+  await commands['agentHub.newChat'](project) // asks again, for both
+  await until(() => panels.every(panel => first(panel) === 'Big'))
+  await commands['agentHub.newChat'](project)
+  await until(() => first(panels[2]) === 'Big')
+  assert.deepEqual([asked.length, started.length, said.length], [2, 0, 0])
+  assert.deepEqual([asked[1].claude, asked[1].limits], ['claude', { memory: 3, cores: 2 }])
+  assert.equal(asked[1].folder, path.join(__dirname, '..')) // no project, so nothing to trust
+})
+
+test('a chat starts the newest Claude Code at that moment, or the one in the settings', async () => {
+  const newest = hub.newestClaude
+  settings.claude = ''
+  hub.newestClaude = async ({ id }) => `/old/${id}`
+  const [, [project]] = await rows()
+  await commands['agentHub.newChat'](project)
+  hub.newestClaude = async ({ id }) => `/new/${id}` // updated while the chat was open
+  panels[0].receive({ type: 'send', text: 'hello' })
+  await until(is(panels[0], 'idle'))
+  hub.newestClaude = newest
+  assert.equal(started[0].claude, '/new/anthropic.claude-code')
+  settings.claude = '/my/claude'
+  assert.equal(await view.claude(), '/my/claude')
 })
 
 test('a limit that could not be set is told once', async () => {

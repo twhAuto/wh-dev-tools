@@ -7,7 +7,7 @@ const { after, before, test } = require('node:test')
 
 const { readHistory } = require('../lib/history')
 const { ours } = require('../lib/chat')
-const { findHome, findLog, goOnRules, assistantRules, isInside, isOpenElsewhere } = require('../lib/hub')
+const { findHome, findLog, goOnRules, assistantRules, isInside, isOpenElsewhere, newestClaude } = require('../lib/hub')
 const { Items } = require('../lib/items')
 const { parse } = require('../media/markdown')
 
@@ -131,6 +131,23 @@ test('a folder is inside another one by its whole name', () => {
     assert.equal(isInside(name, ['/none', '/all']), expected, name)
   }
   assert.ok(isInside('/all', ['/']))
+})
+
+test('the newest Claude Code is used', async () => {
+  const program = async (name, version) => {
+    await fs.mkdir(path.dirname(path.join(folder, name)), { recursive: true })
+    await fs.writeFile(path.join(folder, name), `#!/bin/sh\necho '${version} (Claude Code)'\n`, { mode: 0o755 })
+    return path.join(folder, name)
+  }
+  const command = await program('bin/claude', '2.1.99')
+  const inside = await program('code/resources/native-binary/claude', '')
+  const extension = version => ({ extensionPath: path.join(folder, 'code'), packageJSON: { version } })
+  for (const [version, expected] of [['2.1.100', inside], ['2.1.99', command], ['2.0.300', command]]) {
+    assert.equal(await newestClaude(extension(version), command), expected, version)
+  }
+  assert.equal(await newestClaude(extension('1.0.0'), '/no/such/claude'), inside) // only the extension is there
+  assert.equal(await newestClaude(undefined, command), command)
+  assert.equal(await newestClaude({ ...extension('9.0.0'), extensionPath: '/no/such/folder' }, command), command)
 })
 
 test('the clone is where install.sh says, or around the extension', async () => {
