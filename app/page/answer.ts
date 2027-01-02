@@ -9,35 +9,30 @@ const known = new Map<string, unknown>()
 
 /**
  * Ask now, every minute, and when the owner comes back to the window, for example from GitHub. Nothing is
- * asked while the window is hidden. `put` shows an answer that came in another way.
+ * asked while the window is hidden. `again` forgets the answer and asks at once.
  */
 export const useAnswer = <T extends object>(action: string, project: string) => {
   const key = `${action} ${project}`
   const [answer, setAnswer] = useState(() => known.get(key) as T | undefined)
   const [problem, setProblem] = useState<string | null>(null)
   const turn = useRef(0) // an answer that was overtaken does not count
-  const put = useCallback(
-    (given: T) => {
-      turn.current++
-      known.set(key, given)
-      setAnswer(given)
-      setProblem(null)
-    },
-    [key],
-  )
-  useEffect(() => {
-    const ask = async () => {
-      if (document.visibilityState === 'hidden') {
-        return
-      }
-      const own = ++turn.current
-      try {
-        const given = await call<T>(action, { project })
-        own === turn.current && put(given)
-      } catch (error) {
-        own === turn.current && setProblem((error as Error).message)
-      }
+  const ask = useCallback(async () => {
+    if (document.visibilityState === 'hidden') {
+      return
     }
+    const own = ++turn.current
+    try {
+      const given = await call<T>(action, { project })
+      if (own === turn.current) {
+        known.set(key, given)
+        setAnswer(given)
+        setProblem(null)
+      }
+    } catch (error) {
+      own === turn.current && setProblem((error as Error).message)
+    }
+  }, [action, project, key])
+  useEffect(() => {
     ask()
     const timer = setInterval(ask, AGAIN)
     window.addEventListener('focus', ask)
@@ -46,6 +41,13 @@ export const useAnswer = <T extends object>(action: string, project: string) => 
       clearInterval(timer)
       window.removeEventListener('focus', ask)
     }
-  }, [action, project, put])
-  return { answer, problem, put }
+  }, [ask])
+  const again = () => {
+    turn.current++
+    known.delete(key)
+    setAnswer(undefined)
+    setProblem(null)
+    return ask()
+  }
+  return { answer, problem, again }
 }

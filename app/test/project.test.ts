@@ -146,6 +146,11 @@ const inNotion = (status: object, results: object[], hasMore = false) => {
   write('notion/v1_data_sources_pot.json', { properties: { Priority: URGENCY, Status: status } })
   write('notion/v1_data_sources_pot_query.json', { results, has_more: hasMore })
 }
+/** Choose where the tickets are, and read them. */
+const pick = async (id: string | null, from = hub) => {
+  from.setBacklog(project, id)
+  return (await from.tickets(project)) as Tickets
+}
 const shown = ({ groups }: Tickets) => groups.map(one => [one.status, one.isLater, ...one.tickets.map(({ id }) => id)])
 
 test('the owner picks where the tickets of a project are, and that is kept', async () => {
@@ -165,7 +170,7 @@ test('the owner picks where the tickets of a project are, and that is kept', asy
   ])
   const backlog = { system: 'notion' as const, id: 'pot', name: 'Tea tickets' }
   assert.deepEqual(await hub.backlogs(), { backlogs: [backlog, { ...backlog, id: 'cup', name: 'Without a name' }] })
-  const said = (await hub.setBacklog(project, 'pot')) as Tickets
+  const said = await pick('pot')
   assert.deepEqual([said.backlog, said.isAll], [backlog, true])
   assert.deepEqual(shown(said), [
     ['In Progress', false, 'T-6', 'T-8', 'T-3', 'T-2'], // the most urgent first
@@ -186,7 +191,7 @@ test('the owner picks where the tickets of a project are, and that is kept', asy
   await next.readProjects()
   assert.deepEqual(((await next.tickets(project)) as Tickets).backlog, backlog)
   assert.throws(() => next.setBacklog(project, 'kettle'), /is gone/)
-  assert.deepEqual(await next.setBacklog(project, null), none)
+  assert.deepEqual(await pick(null, next), none)
   next.end()
 })
 
@@ -199,7 +204,7 @@ test('a status of Notion says itself what is complete', async () => {
   const tickets = [ticket(1, 'Not started', 'High', 'status'), ticket(2, 'In progress', 'Low', 'status')]
   inNotion({ type: 'status', status: { options, groups } }, tickets, true)
   await hub.backlogs()
-  const said = (await hub.setBacklog(project, 'pot')) as Tickets
+  const said = await pick('pot')
   const both = [
     ['In progress', false, 'T-2'],
     ['Not started', false, 'T-1'],
@@ -212,14 +217,14 @@ test('tickets without any status are shown as well', async () => {
   const { Task } = ticket(1, null, null).properties
   inNotion({ type: 'rich_text' }, [{ url: 'https://notion/1', properties: { Task } }])
   await hub.backlogs()
-  assert.deepEqual(shown((await hub.setBacklog(project, 'pot')) as Tickets), [[null, false, null]])
+  assert.deepEqual(shown(await pick('pot')), [[null, false, null]])
   assert.doesNotMatch(asked().at(-1)!, /filter/)
 })
 
 test('when Notion no longer knows the owner, it is to be set up again, and the button follows', async () => {
   inNotion({ type: 'select', select: { options: [] } }, [])
   await hub.backlogs()
-  await hub.setBacklog(project, 'pot')
+  hub.setBacklog(project, 'pot')
   fs.renameSync(inHome('notion'), inHome('notion-before'))
   assert.deepEqual(await hub.tickets(project), { needs: 'notion' })
   fs.renameSync(inHome('notion-before'), inHome('notion'))

@@ -275,7 +275,10 @@ export class Web {
     pulls: body => this.#hub.pulls(text(body, 'project')),
     tickets: body => this.#hub.tickets(text(body, 'project')),
     backlogs: () => this.#hub.backlogs(),
-    backlog: body => this.#hub.setBacklog(text(body, 'project'), body.backlog ? text(body, 'backlog') : null),
+    backlog: body => {
+      this.#hub.setBacklog(text(body, 'project'), body.backlog ? text(body, 'backlog') : null)
+      return undefined
+    },
     look: async () => {
       await Promise.all([this.#hub.readProjects(), this.#hub.checkTools(), this.#hub.readUsage()])
       return undefined

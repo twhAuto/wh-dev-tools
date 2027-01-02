@@ -16,17 +16,14 @@ const Row = ({ ticket: { id, name, address, priority } }: { ticket: Ticket }) =>
   </li>
 )
 
-const GONE = 'gone' // stands for a list that can no longer be picked
-
 type Props = { project: string; showTools: () => void; act: (doing: Promise<unknown>) => void }
 
 export const Tickets = ({ project, showTools, act }: Props) => {
-  const { answer, problem, put } = useAnswer<Said | Needs>('tickets', project)
+  const { answer, problem, again } = useAnswer<Said | Needs>('tickets', project)
   const [choice, setChoice] = useState<{ backlogs: Backlog[] } | Needs | 'asked' | 'made' | null>(null)
   const said = answer && 'groups' in answer ? answer : null
   const needs = [choice, answer].find(one => one && typeof one === 'object' && 'needs' in one) as Needs | undefined
   const lists = choice && typeof choice === 'object' && 'backlogs' in choice ? choice.backlogs : null
-  const isThere = said !== null && (!said.backlog || lists?.some(({ id }) => id === said.backlog?.id))
   const ask = () => {
     setChoice('asked')
     const asking = call<{ backlogs: Backlog[] } | Needs>('backlogs')
@@ -39,8 +36,8 @@ export const Tickets = ({ project, showTools, act }: Props) => {
   }
   const choose = (backlog: string) => {
     setChoice('made') // another one can be made when this one is kept
-    const keeping = call<Said | Needs>('backlog', { project, backlog })
-    act(keeping.then(put).finally(() => setChoice(null)))
+    const keeping = call('backlog', { project, backlog })
+    act(keeping.then(again).finally(() => setChoice(null)))
   }
   return (
     <section aria-label="Tickets">
@@ -57,16 +54,10 @@ export const Tickets = ({ project, showTools, act }: Props) => {
       {choice === 'made' && <p className="hint">One moment…</p>}
       {lists && (
         <p className="buttons">
-          <select
-            aria-label="Where the tickets are"
-            value={isThere ? (said?.backlog?.id ?? '') : GONE}
-            onChange={event => choose(event.target.value)}
-          >
-            {!isThere && (
-              <option value={GONE} disabled>
-                Choose…
-              </option>
-            )}
+          <select aria-label="Where the tickets are" value="choose" onChange={event => choose(event.target.value)}>
+            <option value="choose" disabled>
+              Choose…
+            </option>
             <option value="">This project has no tickets</option>
             {lists.map(({ id, name }) => (
               <option key={id} value={id}>

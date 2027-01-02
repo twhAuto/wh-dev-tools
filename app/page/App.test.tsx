@@ -1102,13 +1102,17 @@ test('the owner picks the list of tickets, and sees what is open in it', async (
     { status: 'Backlog', isLater: true, tickets: [ticket('T-2', 'Buy a cup')] },
   ]
   answers.backlogs = () => ({ body: { backlogs: [backlog, { ...backlog, id: 'cup', name: 'Cups' }] } })
-  answers.backlog = () => ({ body: { backlog, groups, isAll: true } })
+  answers.backlog = () => {
+    answers.tickets = () => ({ body: { backlog, groups, isAll: true } })
+    return { body: {} }
+  }
   const part = within(await screen.findByRole('region', { name: 'Tickets' }))
   await user.click(await part.findByRole('button', { name: 'Choose where they are' }))
   const menu: HTMLSelectElement = await part.findByRole('combobox', { name: 'Where the tickets are' })
-  expect(menu.value).toBe('')
   await user.selectOptions(menu, 'Tea tickets')
-  expect(calls.at(-1)).toEqual({ action: 'backlog', body: { project: '/tea', backlog: 'pot' } })
+  expect(calls.filter(({ action }) => action === 'backlog').map(({ body }) => body)).toEqual([
+    { project: '/tea', backlog: 'pot' },
+  ])
   const first = await part.findByRole('link', { name: /Warm the pot/ })
   expect(first.textContent).toContain('T-1Warm the potP1')
   expect(first.getAttribute('href')).toBe('https://notion/T-1')
@@ -1160,22 +1164,28 @@ test('the pull requests are asked again when the owner comes back, and not from 
   expect(asked()).toBe(before)
 })
 
-test('a list of tickets that is gone can be changed, and also given up', async () => {
-  answers.tickets = () => ({ status: 500, body: { error: 'Could not find it' } })
-  const other = { ...HUB.projects![0], name: 'milk', folder: '/milk', sessions: [] } // nothing is known of it yet
-  const user = await start()
-  await say({ type: 'hub', hub: { ...HUB, projects: [other] } })
-  await user.click(list().getByRole('button', { name: 'milk' }))
-  answers.backlogs = () => ({ body: { backlogs: [{ ...backlog, id: 'cup', name: 'Cups' }] } })
-  answers.backlog = () => ({ body: { backlog: null, groups: [], isAll: true } })
+test('a list of tickets that cannot be read can be changed, and also given up', async () => {
+  const user = await openProject(noPulls)
   const part = within(await screen.findByRole('region', { name: 'Tickets' }))
-  await part.findByText('Could not find it')
-  await user.click(part.getByRole('button', { name: 'Change' }))
+  const kept: unknown[] = []
+  answers.backlogs = () => ({ body: { backlogs: [backlog] } })
+  answers.backlog = () => {
+    kept.push(calls.at(-1)!.body.backlog)
+    answers.tickets = () =>
+      kept.at(-1)
+        ? { status: 500, body: { error: 'Could not find it' } }
+        : { body: { backlog: null, groups: [], isAll: true } }
+    return { body: {} }
+  }
+  await user.click(await part.findByRole('button', { name: 'Choose where they are' }))
+  await user.selectOptions(await part.findByRole('combobox'), 'Tea tickets')
+  await part.findByText('Could not find it') // it is kept, and nothing older is shown in its place
+  await user.click(await part.findByRole('button', { name: 'Change' }))
   const menu: HTMLSelectElement = await part.findByRole('combobox')
-  expect(menu.selectedOptions[0].textContent).toBe('Choose…')
+  expect(menu.selectedOptions[0].textContent).toBe('Choose…') // so that every choice is a change
   await user.selectOptions(menu, 'This project has no tickets')
-  expect(calls.at(-1)).toEqual({ action: 'backlog', body: { project: '/milk', backlog: '' } })
   await part.findByRole('button', { name: 'Choose where they are' })
+  expect(kept).toEqual(['pot', ''])
   expect(part.queryByText('Could not find it')).toBeNull()
 })
 
@@ -1193,12 +1203,12 @@ test('a choice is kept before another one can be made', async () => {
     return real(...asked)
   })
   const part = within(await screen.findByRole('region', { name: 'Tickets' }))
-  await user.click(await part.findByRole('button', { name: /Choose where they are|Change/ }))
+  await user.click(await part.findByRole('button', { name: 'Choose where they are' }))
   await user.selectOptions(await part.findByRole('combobox'), 'Tea tickets')
   await part.findByText('One moment…')
   expect(part.queryByRole('button')).toBeNull()
   expect(part.queryByRole('combobox')).toBeNull()
   goOn()
   await screen.findByText('This list of tickets is gone.')
-  await part.findByRole('button', { name: /Choose where they are|Change/ })
+  await part.findByRole('button', { name: 'Choose where they are' })
 })

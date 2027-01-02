@@ -403,7 +403,6 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
       throw new Error('This list of tickets is gone.')
     }
     this.#keep({ backlogs: backlog ? { ...others, [folder]: backlog } : others })
-    return this.tickets(folder)
   }
 
   checkTools() {
