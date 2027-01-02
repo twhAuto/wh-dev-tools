@@ -582,13 +582,25 @@ test('a program that starts anew does not follow a folder that leads somewhere e
   assert.deepEqual(await hub.send(id, 'hello', {}), { ask: 'trust', folder: cups })
   assert.equal(await hub.send(id, 'hello', { trusts: cups }), null)
   assert.equal(session.folder, cups)
-  // Also when it changes after the question.
+  // The same when nothing else has changed: the program that runs is still in the old folder.
   const chat = await hub.chat(id)
-  await until(() => chat.state().is === 'idle')
+  const idle = () => until(() => chat.state().is === 'idle')
+  const worksIn = () => {
+    const { pid } = JSON.parse(fs.readFileSync(path.join(chat.home, 'program/process.json'), 'utf8'))
+    return fs.readlinkSync(`/proc/${pid}/cwd`)
+  }
+  await idle()
+  assert.equal(worksIn(), cups)
+  fs.renameSync(cups, `${cups}-old`)
+  fs.symlinkSync(project, cups)
+  assert.equal(await hub.send(id, 'hello', {}), null) // the owner trusts this one
+  await idle()
+  assert.deepEqual([session.folder, worksIn()], [project, project])
+  // Also when it changes after the question.
   chat.close()
   await until(() => !chat.isRunning)
-  fs.renameSync(cups, lids)
-  fs.symlinkSync(lids, cups)
+  fs.renameSync(project, lids)
+  fs.symlinkSync(lids, project)
   await assert.rejects(chat.send('hello'), /leads to another folder/)
 })
 

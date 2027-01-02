@@ -267,12 +267,12 @@ export abstract class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
     return sent
   }
 
-  /** The rules and folders for the next program. */
+  /** What the next program starts with: its own folder, the rules, and the other folders. */
   #toHear() {
-    return JSON.stringify([this.options.rules(), this.options.folders()])
+    return JSON.stringify([this.session.folder, this.options.rules(), this.options.folders()])
   }
 
-  /** Those with which the program was started, maybe by an earlier Agent Hub. */
+  /** What the program was started with, maybe by an earlier Agent Hub. */
   #heard() {
     const file = path.join(this.folder, HEARD)
     return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
