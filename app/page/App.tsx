@@ -7,7 +7,7 @@ import { Chat } from './Chat.tsx'
 import { Back, Head } from './Head.tsx'
 import { Started } from './Items.tsx'
 import { List } from './List.tsx'
-import { OpenFile } from './Markdown.tsx'
+import { WithFiles } from './Markdown.tsx'
 import { Overview } from './Overview.tsx'
 import { ProjectPage } from './ProjectPage.tsx'
 import { usePlaces } from './places.ts'
@@ -68,6 +68,11 @@ export const App = () => {
     doing.catch(error => (error instanceof NoKey ? setLost(error) : setProblem(error.message)))
   }, [])
 
+  const loadPicture = useCallback(
+    (href: string) => call<{ address: string }>('picture', { ...shown, href }).then(({ address }) => address),
+    [shown],
+  )
+
   const project = shown && 'project' in shown ? shown.project : null
   const followed = project === null ? shown : null // the list has all that the page of a project shows
   useEffect(() => {
@@ -124,25 +129,45 @@ export const App = () => {
   }
   const start = (action: 'new' | 'open' | 'assistant' | 'continue', body: object = {}) =>
     act(call<{ session: string }>(action, body).then(({ session }) => show({ session })))
+  const add = (folder: string) => {
+    const adding = call('add', { folder })
+    act(adding)
+    return adding
+  }
   const openFile = (href: string) => act(call('file', { ...shown, href }))
   const tree = shown && treeOf(hub, shown)
-  const open = ({ shown: to, log }: Node) => (to ? show(to) : log && start('open', log))
+  const open = ({ shown: to, log }: Node) => (to ? show(to) : log && start('open', { log }))
   return (
-    <OpenFile value={openFile}>
+    <WithFiles open={openFile} load={loadPicture}>
       <div className={shown && project === null ? 'app' : 'app wide'}>
         <List
           hub={hub}
           shown={shown}
           show={show}
           start={start}
+          add={add}
           look={() => act(call('look'))}
           showTools={() => setTools(true)}
         />
         <Back value={steps > 0 ? () => history.back() : null}>
           {!shown ? (
-            <Overview hub={hub} open={open} />
+            <Overview
+              hub={hub}
+              open={open}
+              show={show}
+              start={start}
+              add={add}
+              remove={one => act(call('remove', { project: one }))}
+            />
           ) : project !== null ? (
-            <ProjectPage hub={hub} folder={project} open={open} start={start} />
+            <ProjectPage
+              hub={hub}
+              folder={project}
+              open={open}
+              start={start}
+              showTools={() => setTools(true)}
+              act={act}
+            />
           ) : middle ? (
             <Started value={started}>
               <Chat
@@ -200,6 +225,6 @@ export const App = () => {
           />
         )}
       </div>
-    </OpenFile>
+    </WithFiles>
   )
 }

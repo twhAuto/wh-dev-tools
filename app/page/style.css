@@ -203,13 +203,13 @@ summary {
 .projects details > details {
   margin-left: 14px;
 }
-.projects summary::before {
+:is(.projects, .project) summary::before {
   flex: none;
   width: 8px;
   color: var(--quiet);
   content: "▸";
 }
-.projects details[open] > summary::before {
+:is(.projects, .project) details[open] > summary::before {
   content: "▾";
 }
 summary:hover,
@@ -240,25 +240,21 @@ summary .hint,
   flex: none;
   width: 8px;
   height: 8px;
-  border: 1px solid var(--quiet);
-  border-radius: 50%;
+  border-radius: 50%; /* without a colour, it only keeps the names of a list in line */
 }
-.dot.idle {
-  background: var(--quiet);
+:is(.lead, .agent) .dot:not(.working, .background, .waiting, .news) {
+  display: none;
 }
 .dot.working,
 .dot.background {
   background: var(--accent);
-  border-color: var(--accent);
   animation: pulse 1.6s infinite;
 }
 .dot.news {
   background: var(--good);
-  border-color: var(--good);
 }
 .dot.waiting {
   background: var(--warn);
-  border-color: var(--warn);
 }
 @keyframes pulse {
   50% {
@@ -278,6 +274,7 @@ main {
   min-height: 0;
 }
 main header {
+  position: relative; /* a menu opens below it */
   display: flex;
   align-items: center;
   gap: 12px;
@@ -298,7 +295,7 @@ main header {
   text-overflow: ellipsis;
 }
 .title > .hint {
-  flex-shrink: 1000; /* before the name gets shorter */
+  flex-shrink: 1000000; /* before the name gets shorter, also by less than a pixel, which would cut off letters */
 }
 .title > button {
   flex: none;
@@ -383,6 +380,15 @@ footer {
 .picture img.large {
   max-height: none;
 }
+.picture.coming {
+  width: 240px;
+  height: 160px;
+  background: var(--raised);
+  border-radius: 6px;
+}
+.pictures {
+  margin: -4px 0 0 16px;
+}
 .files {
   display: flex;
   flex-wrap: wrap;
@@ -431,6 +437,23 @@ footer .buttons {
 }
 .menu > button {
   display: block;
+}
+.menu.below > .panel {
+  top: calc(100% + 2px);
+  bottom: auto;
+  left: 20px;
+}
+.title > .menu {
+  flex: none;
+  overflow: visible;
+}
+.title .panel {
+  white-space: normal;
+}
+.marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
 }
 .panel {
   position: absolute;
@@ -694,8 +717,86 @@ a,
 .overview .log {
   padding: 16px 20px;
 }
-.overview .tree {
-  max-width: 640px;
+.overview .tree,
+.overview [aria-label="Projects"] {
+  max-width: 760px;
+}
+.card > .line .row {
+  flex: 1;
+}
+.card .row .hint {
+  flex: none;
+}
+.name.hint {
+  max-width: none;
+}
+.add {
+  margin-top: 8px;
+}
+.add form {
+  padding: 8px 0;
+}
+.add .line {
+  margin: 4px 0 8px;
+}
+.add input {
+  flex: 1;
+  min-width: 0;
+}
+/* The sessions and what is open stand side by side when there is room. */
+.project {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+  gap: 20px 32px;
+  align-content: start;
+}
+.project h2 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+}
+.project h2 :is(a, button, .hint) {
+  font-size: 13px;
+  font-weight: 400;
+}
+.project div > section + section {
+  margin-top: 24px;
+}
+.project h3 {
+  padding: 10px 0 0;
+}
+.project h3 .hint {
+  font-weight: 400;
+}
+.project details {
+  margin-top: 10px;
+}
+.project summary {
+  padding-left: 0;
+}
+a.agent {
+  color: inherit;
+  text-decoration: none;
+}
+a.agent .name {
+  align-items: baseline;
+  white-space: normal;
+}
+a.agent:hover {
+  border-color: var(--quiet);
+}
+.ticket {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.ticket > :nth-last-child(1 of :not(.hint)) {
+  flex: 1;
+  min-width: 0;
+}
+.ticket .hint {
+  flex: none;
 }
 nav > .row {
   flex: none;
@@ -788,6 +889,7 @@ button:disabled {
   padding: 0 7px;
 }
 textarea,
+select,
 input[type="text"] {
   padding: 6px 8px;
   font: inherit;

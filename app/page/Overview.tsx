@@ -1,11 +1,14 @@
-// The middle when no session is open: everything that Agent Hub leads, as one tree.
+// The main page: the projects, and everything that Agent Hub leads, as one tree.
 import type { HubState } from '../shared/types.ts'
 import { Head } from './Head.tsx'
 import { Mark, PROVIDERS } from './Mark.tsx'
+import { Projects } from './Projects.tsx'
 import { type Node, hubNode, ownRows, runNode } from './tree.ts'
 import { Tree } from './Tree.tsx'
 
-export const Overview = ({ hub, open }: { hub: HubState; open: (node: Node) => void }) => {
+type Props = Omit<Parameters<typeof Projects>[0], 'hub'> & { hub: HubState; open: (node: Node) => void }
+
+export const Overview = ({ hub, open, ...rest }: Props) => {
   const shown = new Set(ownRows(hub).map(({ id }) => id))
   // The session can have left the list, for example an assistant after a new one took its place.
   const others = hub.runs.filter(({ session }) => !session || (hub.projects && !shown.has(session)))
@@ -13,15 +16,19 @@ export const Overview = ({ hub, open }: { hub: HubState; open: (node: Node) => v
     <main className="overview hub">
       <Head>
         <h1>Overview</h1>
-        <span className="hint">Each agent stands below the one that started it.</span>
-        <span className="space" />
-        {PROVIDERS.map(one => (
-          <Mark key={one} of={one} />
-        ))}
       </Head>
       <div className="log">
-        <Tree nodes={[hubNode(hub)]} shown={null} open={open} />
-        <p className="hint">Pick a session, or start one with + beside a project.</p>
+        <Projects hub={hub} {...rest} />
+        <section>
+          <h2>Who works for whom</h2>
+          <p className="hint marks">
+            Each agent stands below the one that started it.
+            {PROVIDERS.map(one => (
+              <Mark key={one} of={one} />
+            ))}
+          </p>
+          <Tree nodes={[hubNode(hub)]} shown={null} open={open} />
+        </section>
         {others.length > 0 && (
           <section>
             <h2>Split tasks from outside these sessions</h2>

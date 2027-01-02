@@ -138,7 +138,7 @@ const start = (file: string, args: string[]) => {
   child.unref()
 }
 
-const quoted = (word: string) => `'${word.replaceAll("'", "'\\''")}'`
+export const quoted = (word: string) => `'${word.replaceAll("'", "'\\''")}'`
 
 /**
  * Open a terminal window in which the owner goes on with a command, or say that there is none. Returns the
@@ -166,14 +166,20 @@ export const openTerminal = (command: string) => {
   return script
 }
 
-/** Open a file that an answer links to. The link can be short, and is then in one of the folders. */
-export const openFile = (href: string, folders: string[]) => {
+/** The file that an answer names, and the line in it. The name can be short, and is then in one of the folders. */
+export const findFile = (href: string, folders: string[]) => {
   const [, name, line] = /^(?:file:\/\/)?(.*?)(?:(?:#L|:)(\d+).*)?$/s.exec(decodeURI(href)) ?? []
   const files = folders.map(folder => path.resolve(folder, name.replace(/^~(?=\/)/, os.homedir())))
   const file = files.find(one => fs.statSync(one, { throwIfNoEntry: false })?.isFile())
   if (!file) {
     throw new Error(`There is no file ${files[0]}.`)
   }
+  return { file, line }
+}
+
+/** Open a file that an answer links to. */
+export const openFile = (href: string, folders: string[]) => {
+  const { file, line } = findFile(href, folders)
   // The one inside VS Code's own terminals only works there.
   const code = which('code', one => !one.includes('.vscode-server'))
   if (!code) {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import files from 'node:fs/promises'
 import http from 'node:http'
 import type { Socket } from 'node:net'
 import path from 'node:path'
@@ -38,6 +39,8 @@ afterEach(() => {
   hub.end()
   removeHome(home)
 })
+
+const IMAGE = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } }
 
 type Reply = { status: number; text: string; headers: http.IncomingHttpHeaders }
 /** A request as any program could make it. fetch would not let a test choose the host. */
@@ -210,6 +213,39 @@ test('a picture goes to Claude with the words, and comes back to the window', as
   assert.equal((await send([picture, picture, picture, picture])).status, 413)
 })
 
+test('a picture from a tool is only named in the chat, and the window asks for it', async () => {
+  const { session } = JSON.parse((await post('new', { project })).text)
+  const { heard, close } = await listen({ session })
+  await post('send', { session, text: 'picture', trusts: project })
+  const steps = () =>
+    heard.flatMap(one => (one.type === 'items' ? one.items.flatMap(item => (item.kind === 'tool' ? [item] : [])) : []))
+  const { result, pictures } = await until(() => steps().find(({ state }) => state === 'done'))
+  assert.equal(result, 'Small')
+  const [file] = pictures!
+  assert.deepEqual([path.dirname(file), fs.statSync(file).mode & 0o77], [path.join(home, 'agent-hub/pictures'), 0])
+  const ask = async (href: string) => {
+    const { status, text } = await post('picture', { session, href })
+    return [status, Object.values(JSON.parse(text))[0]]
+  }
+  assert.deepEqual(await ask(file), [200, 'data:image/png;base64,iVBORw0KGgo='])
+  assert.equal((await post('picture', { session, href: file }, {})).status, 401)
+  fs.writeFileSync(path.join(project, 'my pot.txt'), 'RIFF....WEBPVP8 ') // its name does not say what it is
+  assert.deepEqual(await ask('my%20pot.txt'), [200, `data:image/webp;base64,${btoa('RIFF....WEBPVP8 ')}`])
+  fs.writeFileSync(path.join(project, 'a.png'), 'my password')
+  assert.deepEqual(await ask('a.png'), [409, `${project}/a.png is not a PNG, JPEG, GIF or WebP picture.`])
+  fs.truncateSync(path.join(project, 'a.png'), 21 * 1024 * 1024)
+  assert.deepEqual(await ask('a.png'), [409, `${project}/a.png is too large to be shown here.`])
+  assert.deepEqual(await ask('gone.png'), [409, `There is no file ${project}/gone.png.`])
+  const unknown = `/proc/${process.pid}/maps` // its size is said to be 0
+  assert.deepEqual(await ask(unknown), [409, `${unknown} is not a PNG, JPEG, GIF or WebP picture.`])
+  for (const other of ['https://example.com/a.png', '//example.com/a.png', '/dev/zero', '.']) {
+    assert.equal((await ask(other))[0], 409)
+  }
+  close()
+  hub.end()
+  assert.equal(fs.existsSync(file), false) // Claude has it in its log
+})
+
 test('an approval for the whole chat is passed on, and only when it was given', async () => {
   const { session } = JSON.parse((await post('new', { project })).text)
   const chat = await hub.chat(session)
@@ -368,7 +404,7 @@ test('files that cannot be read for a moment do no harm', async () => {
   close()
 })
 
-test('a window shows a worker while it works', async () => {
+test('a window shows a worker while it works', async t => {
   const run = path.join(home, 'agent-hub/runs/20270102-120000-ah-5')
   fs.mkdirSync(path.join(run, 'pot'), { recursive: true })
   const start = fs.readFileSync(`/proc/${process.pid}/stat`, 'utf8').split(') ')[1].split(' ')[19]
@@ -383,9 +419,29 @@ test('a window shows a worker while it works', async () => {
   const first = await until(() => heard.find(event => event.type === 'all'))
   assert.deepEqual([first.items.length, first.state.kind, first.files], [1, 'worker', null])
   const said = { type: 'assistant', message: { id: 'm', content: [{ type: 'text', text: 'Done' }] } }
-  fs.writeFileSync(path.join(run, 'pot/stdout.log'), `${JSON.stringify(said)}\n`)
-  await until(() => heard.some(event => event.type === 'items' && JSON.stringify(event.items).includes('Done')))
+  const content = [{ type: 'tool_result', tool_use_id: 't', content: [IMAGE] }]
+  const lines = [
+    { type: 'assistant', message: { id: 'l', content: [{ type: 'tool_use', id: 't', name: 'Read', input: {} }] } },
+    { type: 'user', message: { content } },
+    said,
+  ]
+  fs.writeFileSync(path.join(run, 'pot/stdout.log'), lines.map(line => `${JSON.stringify(line)}\n`).join(''))
+  const news = await until(() => heard.find(one => one.type === 'items' && JSON.stringify(one.items).includes('Done')))
+  const [step] = (news as { items: { pictures?: string[] }[] }).items
+  const shown = { run: path.basename(run), part: 'pot' }
+  assert.equal((await post('picture', { ...shown, href: step.pictures![0] })).status, 200)
+  const made = path.join(run, 'trees/joined/a.png') // where it is when the worker is done
+  fs.mkdirSync(path.dirname(made), { recursive: true })
+  fs.writeFileSync(made, Buffer.from(IMAGE.source.data, 'base64'))
+  assert.equal((await post('picture', { ...shown, href: path.join(run, 'trees/pot/a.png') })).status, 200)
+  const gone = await post('picture', { ...shown, part: 'lid', href: made })
+  assert.deepEqual([gone.status, JSON.parse(gone.text).error], [409, 'This worker is gone.'])
   close()
+  await until(() => hub.windows === 0)
+  const read = t.mock.method(files, 'open')
+  assert.equal((await post('picture', { ...shown, href: made })).status, 200)
+  const names = read.mock.calls.map(one => String(one.arguments[0]))
+  assert.ok(!names.some(name => name.endsWith('stdout.log'))) // it can be large, and has all pictures in it
 })
 
 test('a window shows a sub-agent of a session while it works', async () => {

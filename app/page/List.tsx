@@ -1,11 +1,10 @@
 // The left side: the assistant, the projects with their sessions, and what is left of the limits.
-import { useState } from 'react'
-
 import type { HubState, Project, Row } from '../shared/types.ts'
 import type { Shown } from './api.ts'
 import { Limit } from './Limit.tsx'
-import { Mark } from './Mark.tsx'
-import { age, atWork, hubNode, inside, lastIn, outermost, sessionNode } from './tree.ts'
+import { Mark, isAgent } from './Mark.tsx'
+import { AddProject } from './Projects.tsx'
+import { age, atWork, hubNode, inside, lastIn, nameIn, outermost, sessionNode } from './tree.ts'
 
 /** Where a session was started. Those of Agent Hub come first. */
 export const KINDS = { hub: 'Agent Hub', claude: 'Claude Code', codex: 'Codex' }
@@ -16,7 +15,9 @@ const STATES = {
   idle: 'open',
 }
 
-const Session = ({ row, more, isShown, open }: { row: Row; more: number; isShown: boolean; open: () => void }) => {
+type OfSession = { row: Row; more: number; isShown: boolean; hasFolder?: boolean; open: () => void }
+
+const Session = ({ row, more, isShown, hasFolder = false, open }: OfSession) => {
   const name = row.name ?? 'New session'
   const about = row.is && row.is !== 'idle' ? STATES[row.is] : row.isInUse ? 'in use elsewhere' : age(row.last)
   return (
@@ -32,39 +33,10 @@ const Session = ({ row, more, isShown, open }: { row: Row; more: number; isShown
       <span className="hint">
         {row.hasNews && row.is !== 'waiting' && 'new, '}
         {about}
+        {hasFolder && `, ${nameIn(row.folder)}`}
         {more > 0 && ` +${more}`}
       </span>
     </button>
-  )
-}
-
-/** Start in a folder that is not in the list. */
-const Other = ({ start }: { start: Props['start'] }) => {
-  const [folder, setFolder] = useState<string | null>(null)
-  if (folder === null) {
-    return (
-      <button type="button" className="row" onClick={() => setFolder('')}>
-        <span className="name hint">Another folder…</span>
-      </button>
-    )
-  }
-  return (
-    <input
-      type="text"
-      aria-label="Folder"
-      placeholder="~/src/my-project, then Enter"
-      // biome-ignore lint/a11y/noAutofocus: the owner just asked for this field
-      autoFocus
-      value={folder}
-      onChange={event => setFolder(event.target.value)}
-      onBlur={() => folder || setFolder(null)}
-      onKeyDown={event => {
-        if (event.key === 'Enter' && folder.trim()) {
-          start('new', { project: folder })
-          setFolder(null)
-        }
-      }}
-    />
   )
 }
 
@@ -73,24 +45,49 @@ type Props = {
   shown: Shown | null
   show: (shown: Shown | null) => void
   start: (action: 'new' | 'open' | 'assistant', body?: object) => void
+  add: (folder: string) => Promise<unknown>
   look: () => void
   showTools: () => void
 }
 
-export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
+export const List = ({ hub, shown, show, start, add, look, showTools }: Props) => {
   const run = shown && 'run' in shown ? hub.runs.find(({ name }) => name === shown.run) : null
   const open = shown && 'session' in shown ? shown.session : run?.session
   const isShown = (row: Row) => row.id !== null && open === row.id
   const moreOf = (row: Row) => (row.id ? atWork(sessionNode(hub, row)) : 0)
-  const updates = hub.tools.filter(({ next }) => next).length
+  // Not everybody needs the services.
+  const updates = hub.tools.filter(({ id, next }) => next && (isAgent(id) || next.does === 'update')).length
   const used = hub.usage.filter(one => one.used >= 1)
   const projects = hub.projects ?? []
   const within = (project: Project) => inside(projects, project)
   const isHere = ({ folder }: Project) => shown !== null && 'project' in shown && shown.project === folder
+  const isNeeded = (rows: Row[]) => rows.some(row => isShown(row) || (row.is && row.is !== 'idle'))
   const isOpen = (project: Project): boolean =>
-    isHere(project) ||
-    project.sessions.some(row => isShown(row) || (row.is && row.is !== 'idle')) ||
-    within(project).some(isOpen)
+    isHere(project) || isNeeded(project.sessions) || within(project).some(isOpen)
+  /** Sessions under the names of the programs in which they were started. */
+  const sorted = (sessions: Row[], where: string, hasFolder = false) =>
+    Object.entries(KINDS).map(([kind, name]) => {
+      const rows = sessions.filter(({ from }) => (from ?? 'hub') === kind)
+      return (
+        rows.length > 0 && (
+          <section key={kind} aria-label={`${name} sessions ${where}`}>
+            <h3>
+              <Mark of={kind as keyof typeof KINDS} name={name} />
+            </h3>
+            {rows.map(row => (
+              <Session
+                key={row.id ?? row.log}
+                row={row}
+                more={moreOf(row)}
+                isShown={isShown(row)}
+                hasFolder={hasFolder}
+                open={() => (row.id ? show({ session: row.id }) : start('open', { log: row.log }))}
+              />
+            ))}
+          </section>
+        )
+      )
+    })
   const group = (project: Project) => (
     <details key={project.folder} open={isOpen(project)}>
       <summary title={project.folder} aria-current={isHere(project)}>
@@ -104,7 +101,7 @@ export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
         >
           {project.name}
         </button>
-        <span className="hint">{age(lastIn(projects, project))}</span>
+        {lastIn(projects, project) > 0 && <span className="hint">{age(lastIn(projects, project))}</span>}
         <button
           type="button"
           aria-label={`New session in ${project.name}`}
@@ -117,29 +114,7 @@ export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
           +
         </button>
       </summary>
-      {Object.entries(KINDS).map(([kind, name]) => {
-        const rows = project.sessions.filter(({ from }) => (from ?? 'hub') === kind)
-        return (
-          rows.length > 0 && (
-            <section key={kind} aria-label={`${name} sessions in ${project.name}`}>
-              <h3>
-                <Mark of={kind as keyof typeof KINDS} name={name} />
-              </h3>
-              {rows.map(row => (
-                <Session
-                  key={row.id ?? row.log}
-                  row={row}
-                  more={moreOf(row)}
-                  isShown={isShown(row)}
-                  open={() =>
-                    row.id ? show({ session: row.id }) : start('open', { project: project.folder, log: row.log })
-                  }
-                />
-              ))}
-            </section>
-          )
-        )
-      })}
+      {sorted(project.sessions, `in ${project.name}`)}
       {project.sessions.length === 0 && <p className="hint">No sessions yet.</p>}
       {within(project).map(group)}
     </details>
@@ -166,7 +141,6 @@ export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
           />
         ) : (
           <button type="button" className="row" onClick={() => start('assistant')}>
-            <span className="dot" />
             <span className="name">Assistant</span>
             <span className="hint">all projects</span>
           </button>
@@ -183,24 +157,36 @@ export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
         )}
       </div>
       <div className="projects">
-        {hub.problem && <p className="error">The projects could not be read: {hub.problem}</p>}
-        {!hub.projects && !hub.problem && <p className="hint">Reading the projects…</p>}
+        {hub.problem && <p className="error">The earlier sessions could not be read: {hub.problem}</p>}
+        {!hub.projects && <p className="hint">Reading the projects…</p>}
         {outermost(projects).map(group)}
-        {hub.projects && <Other start={start} />}
+        {hub.others.length > 0 && (
+          <details open={isNeeded(hub.others)}>
+            <summary title="Sessions in folders that are in none of your projects">
+              <span className="name hint">Other sessions</span>
+              <span className="hint">{hub.others.length}</span>
+            </summary>
+            {sorted(hub.others, 'outside the projects', true)}
+          </details>
+        )}
+        {hub.projects && <AddProject suggested={hub.suggested} add={add} />}
       </div>
       <div className="limits">
-        {[...new Set(used.map(({ agent }) => agent))].map(name => (
-          <div key={name}>
-            <strong>
-              <Mark of={hub.tools.find(tool => tool.name === name)?.id ?? 'hub'} name={name} />
-            </strong>
-            {used
-              .filter(({ agent }) => agent === name)
-              .map(one => (
-                <Limit key={one.limit} usage={one} isShort />
-              ))}
-          </div>
-        ))}
+        {[...new Set(used.map(({ agent }) => agent))].map(name => {
+          const id = hub.tools.find(tool => tool.name === name)?.id ?? 'hub'
+          return (
+            <div key={name}>
+              <strong>
+                <Mark of={isAgent(id) ? id : 'hub'} name={name} />
+              </strong>
+              {used
+                .filter(({ agent }) => agent === name)
+                .map(one => (
+                  <Limit key={one.limit} usage={one} isShort />
+                ))}
+            </div>
+          )
+        })}
         <button type="button" onClick={showTools}>
           Agents and limits{updates > 0 && ` (${updates} to do)`}
         </button>

@@ -32,7 +32,7 @@ type Asked = {
   answer?: Answer
 }
 export type Item =
-  /** The pictures are addresses that hold the whole picture. */
+  /** Each picture is an address that holds all of it, or the name of a file, for which the page asks. */
   | { id: string; kind: 'you'; text: string; pictures?: string[] }
   | { id: string; kind: 'text'; text: string; isLive?: boolean; message?: string }
   | { id: string; kind: 'note'; text: string; isError?: boolean }
@@ -44,6 +44,8 @@ export type Item =
       input: Input
       state: 'running' | 'done' | 'failed' | 'stopped'
       result?: string
+      /** The names of the files. */
+      pictures?: string[]
     }
   | ({ kind: 'ask' | 'plan' | 'question' } & Asked)
 
@@ -80,6 +82,8 @@ export type ShownState = ChatState | WorkerState
 export type Files = { folder: string; notes: string; files: { name: string; size: number }[] }
 
 export type Agent = 'claude' | 'codex' | 'antigravity' | 'grok'
+/** What the app asks beside the agents, each with a command of its own. */
+export type Service = 'github' | 'notion'
 /** The programs whose own sessions are in the list. */
 export type From = 'claude' | 'codex'
 /** A session in the list. Agent Hub knows one that was opened here by `id`, and the others by `log`. */
@@ -110,7 +114,17 @@ export type Helper = {
   state: 'working' | 'done' | 'stopped'
   about: string
 }
-export type Project = { name: string; folder: string; last: number; sessions: Row[] }
+export type Project = {
+  name: string
+  folder: string
+  /** The project that the owner added and in which this repository is, or null when they added this one. */
+  root: string | null
+  /** When a session was last used in it, or 0. */
+  last: number
+  sessions: Row[]
+  /** Why not all that is in it may be shown. */
+  problem: string | null
+}
 export type Part = { name: string; agent: Agent; state: string; about: string; reason: string }
 export type Run = {
   name: string
@@ -124,7 +138,7 @@ export type Run = {
 }
 
 export type Tool = {
-  id: Agent
+  id: Agent | Service
   name: string
   version: string | null
   newest: string | null
@@ -146,6 +160,11 @@ export type Usage = {
 export type HubState = {
   assistant: Row | null
   projects: Project[] | null
+  /** The sessions that are in none of the projects. */
+  others: Row[]
+  /** Folders with such sessions, which the owner may want to add. */
+  suggested: string[]
+  /** Why the earlier sessions are missing. */
   problem: string | null
   runs: Run[]
   tools: Tool[]
@@ -153,6 +172,44 @@ export type HubState = {
   /** The models that each agent offers, once it has named them. */
   models: Partial<Record<Agent, Model[]>>
 }
+
+/** What a project cannot show before the owner has set up a service. */
+export type Needs = { needs: Service }
+/** An open pull request. */
+export type Pull = {
+  number: number
+  title: string
+  address: string
+  author: string
+  from: string
+  into: string
+  last: number
+  isDraft: boolean
+  hasConflicts: boolean
+  checks: 'passed' | 'failed' | 'running' | null
+}
+/** One of the lists on the page of a project. The problem is why it cannot be read now. */
+export type Listed<T> = { id: string; open: T[]; isAll: boolean; problem: string | null }
+/** The open pull requests of one repository, which has its owner/name as ID. */
+export type PullList = Listed<Pull>
+/** Those of the project itself and of the repositories in it, as far as they are on GitHub. */
+export type Pulls = { lists: PullList[] }
+
+/** Where a ticket system keeps the tickets of a project. */
+export type Backlog = { system: 'notion'; id: string; name: string }
+export type Ticket = {
+  id: string | null
+  name: string
+  address: string
+  status: string | null
+  priority: string | null
+}
+/** `isLater` is for a status such as Backlog, which nobody works on yet. */
+export type TicketGroup = { status: string | null; isLater: boolean; tickets: Ticket[] }
+/** What is open in one backlog, and the repositories in the project that have their tickets there. */
+export type TicketList = Listed<TicketGroup> & { name: string; repositories: string[] }
+/** `backlog` is that of the project itself. Each list is there once, also when several repositories share it. */
+export type Tickets = { backlog: Backlog | null; lists: TicketList[] }
 
 /** The lines of the event stream. */
 export type Event =

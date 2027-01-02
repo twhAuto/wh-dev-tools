@@ -67,6 +67,12 @@ const scenes = {
   noise: () => (process.stdout.write('not json\n'), say({ type: 'something_new' }), text(['ok']), done()),
   other: () => say({ type: 'control_request', request_id: 'q4', request: { subtype: 'mcp_message' } }),
   later: () => setTimeout(scenes.other, 200),
+  picture: () => {
+    use('tool-4', 'Read', { file_path: 'a.png' })
+    result('tool-4', [{ type: 'text', text: 'Small' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } }])
+    text(['A pot'])
+    done()
+  },
   foreground: () => {
     use('tool-3', 'Bash', { command: 'ls' })
     say({ type: 'system', subtype: 'task_started', task_id: 't6', tool_use_id: 'tool-3' })

@@ -23,6 +23,7 @@ export const makeHome = () => {
   fs.mkdirSync(project)
   fs.writeFileSync(path.join(home, 'claude-version'), '2.0.0 (Claude Code)\n')
   fs.writeFileSync(path.join(home, 'claude-login'), '{"loggedIn": true}')
+  fs.writeFileSync(path.join(home, 'github.json'), '[]')
   fs.writeFileSync(path.join(home, 'projects.json'), JSON.stringify({ projects: [] }))
   return { home, project }
 }

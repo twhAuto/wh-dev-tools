@@ -6,7 +6,7 @@ export type Sign = 'working' | 'waiting' | 'news' | 'done' | 'failed' | 'stopped
 export type Node = {
   key: string
   name: string
-  layer: 'Agent Hub' | 'Project' | 'Session' | 'Split task' | 'Worker' | 'Sub-agent'
+  layer: 'Agent Hub' | 'Project' | 'Repository' | 'Session' | 'Split task' | 'Worker' | 'Sub-agent'
   /** Who answers or works. Null for a project and a split task, which only hold others. */
   agent: Agent | 'hub' | null
   /** Whether Agent Hub started it for the owner, whoever answers in it. It has the colour of Agent Hub then. */
@@ -15,8 +15,8 @@ export type Node = {
   about: string
   reason?: string
   shown: Shown | null
-  /** A session that was not opened in Agent Hub yet, and its project. */
-  log?: { project: string; log: string }
+  /** A session that was not opened in Agent Hub yet. */
+  log?: string
   inside: Node[]
 }
 
@@ -24,10 +24,17 @@ const SESSION = { working: 'at work', background: 'at work', waiting: 'needs you
 const PART: Record<string, Sign> = { waiting: 'next', working: 'working', passed: 'done', failed: 'failed' }
 
 /** Every session that Agent Hub knows by itself. */
-export const ownRows = ({ assistant, projects }: HubState) => [
+export const ownRows = ({ assistant, projects, others }: HubState) => [
   ...(assistant ? [assistant] : []),
-  ...(projects ?? []).flatMap(({ sessions }) => sessions.filter(({ id }) => id)),
+  ...[...(projects ?? []).flatMap(({ sessions }) => sessions), ...others].filter(({ id }) => id),
 ]
+
+/** The project under which a session is listed. */
+export const projectWith = ({ projects }: HubState, session: string) =>
+  projects?.find(({ sessions }) => sessions.some(({ id }) => id === session))
+
+/** The name of a folder, without those around it. */
+export const nameIn = (folder: string) => folder.split('/').at(-1) || folder
 
 export const runNode = ({ name: run, title, state, reason, isRunning, parts }: Run): Node => ({
   ...{ key: run, name: title, layer: 'Split task', agent: null, about: state, reason, shown: null },
@@ -84,22 +91,20 @@ export const age = (last: number) => {
   return minutes < 60 ? `${minutes} min` : hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} days`
 }
 
-const around = (all: Project[], one: Project) => all.find(({ folder }) => folder === one.folder.replace(/\/[^/]*$/, ''))
+/** The repositories in a project that the owner added. */
+export const inside = (all: Project[], { folder }: Project) => all.filter(({ root }) => root === folder)
 
-/** The projects directly inside one. */
-export const inside = (all: Project[], project: Project) => all.filter(one => around(all, one) === project)
+/** When something was last done in a project, or in a repository inside it. */
+export const lastIn = (all: Project[], project: Project) =>
+  Math.max(project.last, ...inside(all, project).map(({ last }) => last))
 
-/** When something was last done in a project, or in one inside it. */
-export const lastIn = (all: Project[], project: Project): number =>
-  Math.max(project.last, ...inside(all, project).map(one => lastIn(all, one)))
-
-/** The projects that are in no other one, latest first. */
+/** The projects that the owner added, latest first. */
 export const outermost = (all: Project[]) =>
-  all.filter(one => !around(all, one)).sort((a, b) => lastIn(all, b) - lastIn(all, a))
+  all.filter(({ root }) => root === null).sort((a, b) => lastIn(all, b) - lastIn(all, a))
 
-/** A project with its sessions, also those that Agent Hub only knows from their logs, and the projects in it. */
+/** A project with its sessions, also those that Agent Hub only knows from their logs, and the repositories in it. */
 export const projectNode = (hub: HubState, project: Project): Node => {
-  const { folder, name } = project
+  const { folder, name, root } = project
   const sessions = project.sessions.map((row): Node => {
     if (row.id) {
       const node = sessionNode(hub, row)
@@ -108,12 +113,12 @@ export const projectNode = (hub: HubState, project: Project): Node => {
     const about = row.isInUse ? 'in use elsewhere' : `not at work, ${age(row.last)} ago`
     return {
       ...{ key: row.log!, name: row.name ?? 'Without a name', layer: 'Session', agent: row.agent, sign: 'idle', about },
-      ...{ shown: null, log: { project: folder, log: row.log! }, inside: [] },
+      ...{ shown: null, log: row.log!, inside: [] },
     }
   })
   const others = inside(hub.projects ?? [], project).map(one => projectNode(hub, one))
   return {
-    ...{ key: folder, name, layer: 'Project', agent: null, shown: { project: folder } },
+    ...{ key: folder, name, layer: root ? 'Repository' : 'Project', agent: null, shown: { project: folder } },
     ...{ sign: [...sessions, ...others].some(isBusy) ? 'working' : 'idle', about: inAll(sessions) },
     inside: [...inOrder(sessions), ...inOrder(others)],
   }
@@ -122,7 +127,10 @@ export const projectNode = (hub: HubState, project: Project): Node => {
 /** Agent Hub with its sessions. */
 export const hubNode = (hub: HubState): Node => {
   const rows = ownRows(hub).sort((a, b) => b.last - a.last)
-  const nodes = rows.map(row => ({ ...sessionNode(hub, row), where: row.folder.split('/').at(-1) }))
+  const nodes = rows.map(row => ({
+    ...sessionNode(hub, row),
+    where: projectWith(hub, row.id!)?.name ?? nameIn(row.folder),
+  }))
   const inside = inOrder(nodes.map(({ where, ...node }) => ({ ...node, about: `${node.about}, in ${where}` })))
   return {
     ...{ key: 'hub', name: 'Agent Hub', layer: 'Agent Hub', agent: 'hub', shown: null, inside },

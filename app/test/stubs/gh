@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Stands for GitHub's command. What it says is in github.json, and what it fails with in github-error.
+[[ $1 == --version ]] && { echo 'gh version 2.45.0 (2025-07-18)'; exit; }
+echo "gh $*" >>"$HOME/asked"
+if [[ -e $HOME/github-error ]]; then
+  cat "$HOME/github-error" >&2
+  grep -q 'gh auth login' "$HOME/github-error" && exit 4
+  exit 1
+fi
+# A repository can have a file of its own instead.
+[[ -d $HOME/github ]] || exec cat "$HOME/github.json"
+name=${4#github.com/}
+cat "$HOME/github/${name//\//_}.json" 2>/dev/null || { echo 'Could not resolve to a Repository' >&2; exit 1; }

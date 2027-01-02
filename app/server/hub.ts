@@ -18,16 +18,35 @@ import {
 } from '../../extension/lib/hub.js'
 import { withFiles } from '../shared/attached.ts'
 import { modeFor } from '../shared/modes.ts'
-import type { Agent, Ask, Files, From, HubState, Item, Model, Project, Row } from '../shared/types.ts'
+import type {
+  Agent,
+  Ask,
+  Backlog,
+  Files,
+  From,
+  HubState,
+  Item,
+  Model,
+  Needs,
+  Project,
+  Pulls,
+  Row,
+  Tickets,
+} from '../shared/types.ts'
 import { AcpChat, readAntigravityModels, readGrokModels } from './acp.ts'
 import { Attached } from './attached.ts'
 import { type Chat, type Options, type Session, copied } from './chat.ts'
 import { ClaudeChat } from './claude.ts'
 import { CodexChat, readCodexModels } from './codex.ts'
 import { ask, programsWithFile, which } from './computer.ts'
+import { readPulls } from './github.ts'
 import { Helpers, SubAgent } from './helpers.ts'
+import { forgetPictures } from './pictures.ts'
 import { type Limits, SLICE } from './program.ts'
+import { type Search, mainFolderOf, outermost, projectOf, search } from './projects.ts'
+import { NotReady } from './services.ts'
 import { type Settings, keep, readSettings, root, writeJson, writeWhole } from './settings.ts'
+import { readBacklogs, readTickets } from './tickets.ts'
 import { Tools } from './tools.ts'
 import { keepReadings, readAntigravity, readClaude, readCodex, readings, usageOf } from './usage.ts'
 import { Worker, listRuns } from './workers.ts'
@@ -45,11 +64,14 @@ const FILES = 200
 /** What comes with a message: what the owner answered before it, pictures, and other files in base64. */
 type Said = { trusts?: string; goesOn?: boolean; pictures?: string[]; files?: { name: string; data: string }[] }
 type Log = { agent: From; id: string; name: string | null; folder: string; log: string; last: number; in_use: boolean }
-type Found = { name: string; folder: string; last: number; sessions: Log[] }
+/** The sessions that were started in a repository, or in a folder that is in none. */
+type Found = { folder: string; sessions: Log[] }
 
 const home = path.join(import.meta.dirname, '../..') // the clone
 const isFolder = (folder: string) => fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory() ?? false
 const now = () => Date.now() / 1000
+/** The name that a session keeps. One from a log has no other before its first message from here. */
+const nameOf = ({ id, from, claude, thread }: Session) => (from && (claude ?? thread?.id)) || id
 
 const MODELS: Record<Agent, (command: string) => Promise<Model[]>> = {
   claude: claude => readModels({ claude, folder: os.homedir(), limits: { memory: 2, cores: 2 } }),
@@ -94,7 +116,8 @@ const claudeOfCode = () => {
 
 const ownRules = (folder: string) => `This session has a folder of its own: ${folder}
 - Keep notes.md in it short and current: what was decided, what is done and what comes next. Read it first when you go on with the session, and when your context was shortened.
-- Put your own scratch files there. What the owner asks for belongs in the project, unless they say otherwise. They see this folder beside the chat.`
+- Put your own scratch files there. What the owner asks for belongs in the project, unless they say otherwise. They see this folder beside the chat.
+- To show the owner a picture in the chat, write ![what it shows](/full/path/to/the/file.png). It can be a PNG, JPEG, GIF or WebP file on this computer.`
 
 /** Event: `changed` when something in the list is different. */
 export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, made: string] }> {
@@ -107,13 +130,18 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
   #sessions = new Map<string, Session>()
   #news = new Set<string>()
   #found: Found[] | null = null
+  /** What is in the projects, by the folder that the owner added. */
+  #searched = new Map<string, Search>()
+  #searching = new Map<string, Promise<void>>()
+  #lastSearch = 0
   #problem: string | null = null
   #runs: HubState['runs'] = []
   #helpers = new Map<string, Helpers>() // by session
   #tools = new Tools(
     () => this.change(),
-    agent => this.readModels([agent]),
+    id => Object.hasOwn(NAMES, id) && this.readModels([id as Agent]),
   )
+  #backlogs: Backlog[] = []
   #readings = readings()
   #models: HubState['models'] = {}
   #timers: (NodeJS.Timeout | undefined)[] = []
@@ -137,8 +165,18 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     return log && made(log) < made(this.#folder(id)) ? 'claude' : null
   }
 
+  /** A session that was saved with only its worktree is told the repository, as long as that can be found out. */
+  #keepRepository(session: Session) {
+    const project = mainFolderOf(session.project)
+    if (project !== session.project) {
+      session.project = project
+      this.#save(session)
+    }
+  }
+
   /** Find the sessions, and go on with those that are at work. */
   async start() {
+    forgetPictures() // of one that ended without a word
     const folder = path.join(root(), 'sessions')
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 })
     for (const id of fs.readdirSync(folder)) {
@@ -146,6 +184,7 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
         const session = JSON.parse(fs.readFileSync(path.join(folder, id, 'session.json'), 'utf8'))
         const more = { agent: 'claude', thread: null, before: null, from: await this.#origin(session) }
         this.#sessions.set(id, { ...more, ...session })
+        this.#keepRepository(this.#sessions.get(id)!)
       } catch {
         continue // nothing was sent in it
       }
@@ -183,7 +222,7 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     )
     repeat(
       () => PROJECTS,
-      async () => this.windows > 0 && this.readProjects(),
+      async () => this.windows > 0 && this.readProjects(true),
     )
     repeat(
       () => USAGE,
@@ -222,13 +261,14 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     this.#timers.forEach(clearTimeout)
     clearTimeout(this.#telling)
     this.chats.forEach(chat => chat.leave())
+    forgetPictures()
   }
 
   state(): HubState {
     const assistant = this.settings.assistant ? this.#sessions.get(this.settings.assistant) : undefined
     return {
       assistant: assistant ? this.#row(assistant) : null,
-      projects: this.#found ? this.#projects(this.#found) : null,
+      ...(this.#found ? this.#sorted(this.#found) : { projects: null, others: [], suggested: [] }),
       problem: this.#problem,
       runs: this.#runs.map(run => ({ ...run, session: run.session && this.#withLog(run.session) })),
       tools: this.#tools.list,
@@ -250,43 +290,123 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     return [...this.#sessions.values()].find(one => one.claude === name || one.id === name)?.id ?? null
   }
 
-  /** The projects, latest first, with the folders in which a session was only started here. */
-  #projects(found: Found[]) {
-    // A session can have gone on in a terminal, and is then listed where that was.
-    const logs = new Map(found.flatMap(({ sessions }) => sessions.map(({ id, last }) => [id, last])))
-    const mine = [...this.#sessions.values()].filter(one => !one.isAssistant).map(({ project }) => project)
-    const others = [...new Set(mine)].filter(folder => !found.some(one => one.folder === folder) && isFolder(folder))
-    const more = others.map(folder => ({ name: path.basename(folder), folder, last: 0, sessions: [] }))
-    return [...found, ...more]
-      .map(project => this.#project(project, logs))
-      .filter(({ last }) => last > 0)
-      .sort((a, b) => b.last - a.last)
+  /** The folders of the projects: each one that the owner added, and the repositories in it. */
+  #folders() {
+    const { roots } = this.settings
+    return roots.flatMap(root => {
+      const { repositories = [], problem = null } = this.#searched.get(root) ?? {}
+      // One that the owner added as well, or that is in a smaller one they added, belongs there.
+      const inside = repositories.filter(one => !roots.includes(one) && projectOf(one, one, roots) === root)
+      return [{ folder: root, root: null, problem }, ...inside.map(folder => ({ folder, root, problem: null }))]
+    })
   }
 
-  #project({ name, folder, last, sessions }: Found, logs: Map<string, number>): Project {
+  /** Every session but those of the assistant, latest first, with the repository in which it was started. */
+  #rows(found: Found[]): { row: Row; repository: string; name: string }[] {
     const all = [...this.#sessions.values()]
+    // A session can have gone on in a terminal.
+    const logs = new Map(found.flatMap(({ sessions }) => sessions.map(({ id, last }) => [id, last])))
     const own = all
-      .filter(one => one.project === folder && !one.isAssistant)
-      .map(one => ({ ...this.#row(one), last: Math.max(one.last, logs.get(one.claude ?? one.thread?.id ?? '') ?? 0) }))
-      .filter(one => one.last > now() - SHOWN)
-    const others = sessions
-      .filter(({ id }) => !all.some(one => id === (one.claude ?? one.thread?.id)))
-      .map(({ agent, id, in_use: isInUse, ...log }): Row => {
-        const { name: title, folder: place, last: used } = log
-        const row = { id: null, log: id, from: agent, agent, name: title, folder: place, last: used, isInUse }
-        return { ...row, is: null, hasNews: false, helpers: [] }
+      .filter(one => !one.isAssistant)
+      .map(one => {
+        const last = Math.max(one.last, logs.get(one.claude ?? one.thread?.id ?? '') ?? 0)
+        return { row: { ...this.#row(one), last }, repository: one.project, name: nameOf(one) }
       })
-    const shown = [...own, ...others].sort((a, b) => b.last - a.last)
-    return { name, folder, last: Math.max(last, shown[0]?.last ?? 0), sessions: shown }
+      .filter(({ row }) => row.last > now() - SHOWN)
+    const known = new Set(all.map(one => one.claude ?? one.thread?.id))
+    const others = found.flatMap(({ folder: repository, sessions }) =>
+      sessions
+        .filter(({ id }) => !known.has(id))
+        .map(({ agent, id, name, folder, last, in_use: isInUse }) => {
+          const row = { id: null, log: id, from: agent, agent, name, folder, last, isInUse }
+          return { row: { ...row, is: null, hasNews: false, helpers: [] }, repository, name: id }
+        }),
+    )
+    return [...own, ...others].sort((a, b) => b.row.last - a.row.last)
   }
 
-  async readProjects() {
+  /** The projects with their sessions, latest first, and the sessions that are in none. */
+  #sorted(found: Found[]): Pick<HubState, 'projects' | 'others' | 'suggested'> {
+    const all = this.#folders()
+    const folders = all.map(({ folder }) => folder)
+    const inWorktrees = folders.filter(folder => this.#searched.get(folder)?.isInWorktree)
+    const placed = this.#rows(found).map(one => {
+      const moved = this.settings.moved[one.name]
+      const place = folders.includes(moved) ? moved : projectOf(one.row.folder, one.repository, folders, inWorktrees)
+      return { ...one, place }
+    })
+    const projects = all.map(({ folder, ...project }): Project => {
+      const sessions = placed.filter(({ place }) => place === folder).map(({ row }) => row)
+      const [name, ...around] = folder.split(path.sep).reverse()
+      const hasTwin = folders.some(other => other !== folder && path.basename(other) === name)
+      const last = sessions[0]?.last ?? 0
+      return { name: hasTwin ? `${around[0]}/${name}` : name || folder, folder, ...project, last, sessions }
+    })
+    const others = placed.filter(({ place }) => place === null)
+    const places = [...new Set(others.map(({ repository }) => repository))]
+    const isNarrow = (folder: string) => !isInside(os.homedir(), [folder]) && isFolder(folder)
+    return {
+      projects: projects.sort((a, b) => b.last - a.last || a.name.localeCompare(b.name)),
+      others: others.map(({ row }) => row),
+      suggested: outermost(places.filter(isNarrow)),
+    }
+  }
+
+  /** Look for the sessions in the logs, and for the repositories in the projects unless that was done just now. */
+  async readProjects(isAsked = false) {
+    const isDue = isAsked || Date.now() - this.#lastSearch > PROJECTS
+    const all = isDue ? this.settings.roots.map(root => this.#search(root)) : []
+    this.#lastSearch = isDue ? Date.now() : this.#lastSearch
     try {
       this.#found = await readProjects(home)
       this.#problem = null
     } catch (error) {
       this.#problem = (error as Error).message
+      this.#found ??= [] // the projects can be shown without them
     }
+    await Promise.all(all)
+    this.change()
+  }
+
+  /** Search a project, once at a time. */
+  #search(root: string) {
+    const searching =
+      this.#searching.get(root) ??
+      search(root)
+        .then(found => void this.#searched.set(root, found))
+        .finally(() => this.#searching.delete(root))
+    this.#searching.set(root, searching)
+    return searching
+  }
+
+  /** Add a folder as a project. Nothing in it is changed. */
+  async addProject(name: string) {
+    const folder = path.resolve(os.homedir(), name.trim().replace(/^~(?=\/|$)/, os.homedir()))
+    if (!isFolder(folder)) {
+      throw new Error(`There is no folder ${folder}.`)
+    }
+    const root = fs.realpathSync(folder) // as the agents write it in their logs
+    await this.#search(root)
+    this.#keep({ roots: [...new Set([...this.settings.roots, root])] })
+    this.change()
+  }
+
+  /** Take a project out of the list. Its folder and its sessions stay. */
+  removeProject(folder: string) {
+    this.#keep({ roots: this.settings.roots.filter(root => root !== folder) })
+    this.change()
+  }
+
+  /** List a session under another project. Its folder and its log stay where they are. */
+  moveSession(id: string, project: string) {
+    const session = this.#sessions.get(id)
+    if (!session || session.isAssistant) {
+      throw new Error('There is no such session.')
+    }
+    if (!this.#folders().some(({ folder }) => folder === project)) {
+      throw new Error('This project is no longer in the list.')
+    }
+    this.#keep({ moved: { ...this.settings.moved, [nameOf(session)]: project } })
     this.change()
   }
 
@@ -325,6 +445,70 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     const isHere = (agent: Agent) => agent === 'claude' || which(COMMANDS[agent]) !== null
     const done = await Promise.allSettled(agents.filter(isHere).map(read))
     done.forEach(one => one.status === 'rejected' && console.error(one.reason))
+  }
+
+  /** What a service says, or that the owner has to set it up first. */
+  async #ask<T>(question: Promise<T>): Promise<T | Needs> {
+    try {
+      return await question
+    } catch (error) {
+      if (!(error instanceof NotReady)) {
+        throw error
+      }
+      const { service } = error
+      const tool = this.#tools.list.find(({ id }) => id === service)
+      if (tool?.version && tool.isSignedIn !== false) {
+        this.#tools.check(service) // it was there the last time, and the button has to follow
+      }
+      return { needs: service }
+    }
+  }
+
+  /** A project in the list, and the repositories in it. Programs run in them, so it cannot be just any folder. */
+  #listed(name: string) {
+    const all = this.state().projects ?? []
+    const project = all.find(({ folder }) => folder === name)
+    if (!project) {
+      throw new Error('This project is no longer in the list.')
+    }
+    return [project, ...all.filter(({ root }) => root === name)]
+  }
+
+  /** The open pull requests of a project and of the repositories in it. */
+  pulls(project: string): Promise<Pulls | Needs> {
+    return this.#ask(readPulls(this.#listed(project).map(({ folder }) => folder)))
+  }
+
+  /** The open tickets of a project and of the repositories in it, from where the owner said that they are. */
+  async tickets(project: string): Promise<Tickets | Needs> {
+    const { backlogs } = this.settings
+    const [{ folder: own }, ...repositories] = this.#listed(project)
+    const backlog = backlogs[own] ?? null
+    const others = repositories.flatMap(({ name, folder }) =>
+      backlogs[folder] ? [{ name, backlog: backlogs[folder] }] : [],
+    )
+    return this.#ask(readTickets(backlog, others).then(lists => ({ backlog, lists })))
+  }
+
+  /** Every backlog that the owner can pick for a project. */
+  backlogs(): Promise<{ backlogs: Backlog[] } | Needs> {
+    return this.#ask(
+      readBacklogs().then(backlogs => {
+        this.#backlogs = backlogs
+        return { backlogs }
+      }),
+    )
+  }
+
+  /** Remember where the tickets of a project are, or that it has none. */
+  setBacklog(project: string, id: string | null) {
+    const [{ folder }] = this.#listed(project)
+    const { [folder]: _, ...others } = this.settings.backlogs
+    const backlog = this.#backlogs.find(one => one.id === id)
+    if (id && !backlog) {
+      throw new Error('This list of tickets is gone.')
+    }
+    this.#keep({ backlogs: backlog ? { ...others, [folder]: backlog } : others })
   }
 
   checkTools() {
@@ -440,28 +624,41 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     return session.id
   }
 
-  /** A new session in a project, or in any other folder that the owner names. */
-  newSession(name: string) {
-    const folder = path.resolve(os.homedir(), name.trim().replace(/^~(?=\/|$)/, os.homedir()))
-    return this.#make({ folder, project: folder })
+  /** A new session of Agent Hub in the place of another one, or beside it. */
+  #makeLike(old: Session, next: Partial<Session>) {
+    const { folder, project, name, mode, isAssistant } = old
+    const made = this.#make({ folder, project, name, mode, isAssistant, ...next })
+    const moved = this.settings.moved[nameOf(old)]
+    if (moved) {
+      this.#keep({ moved: { ...this.settings.moved, [made]: moved } })
+    }
+    return made
+  }
+
+  /** A new session in the folder of a project. */
+  newSession(folder: string) {
+    return this.#make({ folder, project: mainFolderOf(folder) })
   }
 
   /** Open a session from the logs. It stays one of the program in which it was started. */
-  openLog(project: string, log: string) {
-    const found = this.#found?.find(one => one.folder === project)?.sessions.find(one => one.id === log)
+  openLog(log: string) {
+    const all = (this.#found ?? []).flatMap(({ folder, sessions }) =>
+      sessions.map(one => ({ ...one, project: folder })),
+    )
+    const found = all.find(one => one.id === log)
     if (!found) {
       throw new Error('This session is no longer in the list.')
     }
-    const { agent, id, name, folder, last } = found
+    const { agent, id, name, folder, last, project } = found
     const old = [...this.#sessions.values()].find(one => id === (one.claude ?? one.thread?.id))
     if (old) {
       return old.id
     }
-    // The worktree of a finished task may be gone. The session can go on in the project itself.
-    const all = { agent, from: agent, folder: isFolder(folder) ? folder : project, project, name, last }
+    // The worktree of a finished task may be gone. The session can go on in the repository itself.
+    const fields = { agent, from: agent, folder: isFolder(folder) ? folder : project, project, name, last }
     return agent === 'codex'
-      ? this.#make({ ...all, thread: { id, log: found.log } })
-      : this.#make({ ...all, claude: isSessionId(id) ? id : null })
+      ? this.#make({ ...fields, thread: { id, log: found.log } })
+      : this.#make({ ...fields, claude: isSessionId(id) ? id : null })
   }
 
   /**
@@ -473,12 +670,11 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     if (!old) {
       throw new Error('There is no such session.')
     }
-    const { folder, project, name, mode, isAssistant } = old
     const next = { agent: agent ?? old.agent, before: await this.#past(old) }
     const isIt = (one: Session) => one.agent === next.agent && one.before?.id === next.before?.id
     const unused = [...this.#sessions.values()].find(one => one.before && isIt(one) && this.#isUnused(one.id))
-    const made = unused?.id ?? this.#make({ folder, project, name, mode, isAssistant, ...next })
-    if (isAssistant) {
+    const made = unused?.id ?? this.#makeLike(old, next)
+    if (old.isAssistant) {
       this.#keep({ assistant: made })
     }
     return made
@@ -532,9 +728,8 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
       }
       return this.continueHere(old.id, agent)
     }
-    const { folder, project, name, mode, isAssistant, before } = old
-    const made = this.#make({ agent, folder, project, name, mode, isAssistant, before })
-    if (isAssistant) {
+    const made = this.#makeLike(old, { agent, before: old.before })
+    if (old.isAssistant) {
       this.#keep({ assistant: made })
     }
     for (const all of [this.#sessions, this.#loading, this.chats, this.#helpers, this.#news]) {
@@ -552,18 +747,10 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     if (assistant && (this.chats.get(assistant)?.state().is ?? 'idle') !== 'idle') {
       throw new Error('The assistant is still at work. Stop it first.')
     }
-    const folder = assistantFolder || path.dirname(this.#mainClone())
+    const folder = assistantFolder || path.dirname(mainFolderOf(home)) // also when Agent Hub runs from a worktree
     const id = this.#make({ folder, project: folder, name: 'Assistant', isAssistant: true })
     this.#keep({ assistant: id })
     return id
-  }
-
-  /** The clone itself, also when Agent Hub runs from one of its worktrees. */
-  #mainClone() {
-    const link = path.join(home, '.git')
-    const worktree =
-      fs.statSync(link).isFile() && /gitdir: (.+)\/\.git\/worktrees\//.exec(fs.readFileSync(link, 'utf8'))
-    return worktree ? worktree[1] : home
   }
 
   #keep(change: Partial<Settings>) {
