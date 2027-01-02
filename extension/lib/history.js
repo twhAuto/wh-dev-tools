@@ -5,6 +5,7 @@ const fs = require('node:fs/promises')
 const { Items, sentIn, textOf } = require('./items')
 
 const TAIL = 4 * 1024 * 1024 // a log can hold weeks of work
+const LONGEST = 32 * 1024 * 1024 // with pictures, the end of it can hold little else
 const NEW = 64 * 1024 * 1024 // and a long task with pictures a lot since the last look
 const SHOWN = 80
 
@@ -30,15 +31,16 @@ const parse = line => {
 
 /**
  * The entries of a log after a place in it, without a line that is still being written, and where they end.
- * Without a place, these are the last ones.
+ * Without a place, these are the last ones, and `isAll` says whether there are no others.
  * @param {string} log
  * @param {number | null} [from]
+ * @param {number} [tail]
  */
-const readLog = async (log, from = null) => {
+const readLog = async (log, from = null, tail = TAIL) => {
   const file = await fs.open(log)
   try {
     const { size } = await file.stat()
-    const start = Math.max(from ?? 0, size - (from === null ? TAIL : NEW))
+    const start = Math.max(from ?? 0, size - (from === null ? tail : NEW))
     const { buffer, bytesRead } = await file.read(Buffer.alloc(Math.max(0, size - start)), 0, null, start)
     const whole = buffer.subarray(0, bytesRead).lastIndexOf('\n') + 1
     const lines = buffer.toString('utf8', 0, whole).split('\n')
@@ -46,6 +48,7 @@ const readLog = async (log, from = null) => {
     return {
       entries: [...lines.slice(start > (from ?? 0) ? 1 : 0).flatMap(parse), ...last],
       end: start + (last.length ? bytesRead : whole),
+      isAll: start === 0,
     }
   } finally {
     await file.close()
@@ -76,15 +79,22 @@ const take = (items, entry) => {
 
 /**
  * The last items of the session up to a time, the entries after it, and where the log ended. A tool that never
- * answered was stopped.
+ * answered was stopped. `keep` is for the pictures in results.
+ * @param {string} log
+ * @param {number} [until]
+ * @param {((picture: string) => string) | null} [keep]
+ * @param {number} [tail]
  */
-const openHistory = async (log, until = Infinity) => {
-  const { entries, end } = await readLog(log)
-  const items = new Items()
+const openHistory = async (log, until = Infinity, keep = null, tail = TAIL) => {
+  const { entries, end, isAll } = await readLog(log, null, tail)
+  const items = new Items(undefined, null, keep)
   const after = entries.findIndex(({ timestamp }) => Date.parse(timestamp) >= until)
   const later = after < 0 ? [] : entries.splice(after)
   for (const entry of entries) {
     take(items, entry)
+  }
+  if (items.list.length < SHOWN && !isAll && tail < LONGEST) {
+    return openHistory(log, until, keep, 2 * tail)
   }
   const shown = items.list.slice(-SHOWN)
   return { items: shown.map(item => (item.state === 'running' ? { ...item, state: 'stopped' } : item)), later, end }

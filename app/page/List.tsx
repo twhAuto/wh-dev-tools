@@ -166,7 +166,6 @@ export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
           />
         ) : (
           <button type="button" className="row" onClick={() => start('assistant')}>
-            <span className="dot" />
             <span className="name">Assistant</span>
             <span className="hint">all projects</span>
           </button>

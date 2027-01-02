@@ -5,6 +5,7 @@ import { apart } from '../shared/attached.ts'
 import { MODE_NAMES } from '../shared/modes.ts'
 import type { Answer, Input, Item, Mode, Question, Rule } from '../shared/types.ts'
 import { Markdown, OpenFile } from './Markdown.tsx'
+import { Picture } from './Picture.tsx'
 
 /** The sub-agents that are known, by the step that started each, and how to open them. */
 export const Started = createContext(new Map<string, () => void>())
@@ -20,14 +21,12 @@ const Lines = ({ sign, text }: { sign: '+' | '-'; text: string }) =>
     </div>
   ))
 
-const Picture = ({ address }: { address: string }) => {
-  const [isLarge, setLarge] = useState(false)
-  return (
-    <button type="button" className="picture" title={isLarge ? 'Smaller' : 'Larger'} onClick={() => setLarge(!isLarge)}>
-      <img src={address} alt="From you" className={isLarge ? 'large' : ''} />
-    </button>
-  )
-}
+/** The pictures of a message or step. One in a file has the plain name of that, and the page asks for an address. */
+const Pictures = ({ all, name }: { all: string[]; name: string }) =>
+  all.map((one, number) => (
+    // biome-ignore lint/suspicious/noArrayIndexKey: the pictures of a message or step never change
+    <Picture key={number} from={one.startsWith('data:') ? one : encodeURI(one)} name={name} />
+  ))
 
 /** What the owner sent. */
 const You = ({ text: message, pictures }: Extract<Item, { kind: 'you' }>) => {
@@ -35,10 +34,7 @@ const You = ({ text: message, pictures }: Extract<Item, { kind: 'you' }>) => {
   const { text, files } = apart(message)
   return (
     <div className="you">
-      {pictures?.map((address, number) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: the pictures of a message never change
-        <Picture key={number} address={address} />
-      ))}
+      {pictures && <Pictures all={pictures} name="From you" />}
       <div>{text}</div>
       {files.map(file => (
         <button type="button" className="file" key={file} title={file} onClick={() => open(encodeURI(file))}>
@@ -312,15 +308,24 @@ const ToolLine = ({ item }: { item: Extract<Item, { kind: 'tool' }> }) => {
       {isOpen && item.result && <pre>{item.result}</pre>}
     </details>
   )
-  return watch ? (
-    <div className="started claude">
-      {line}
-      <button type="button" onClick={watch}>
-        Open
-      </button>
-    </div>
-  ) : (
-    line
+  return (
+    <>
+      {watch ? (
+        <div className="started claude">
+          {line}
+          <button type="button" onClick={watch}>
+            Open
+          </button>
+        </div>
+      ) : (
+        line
+      )}
+      {item.pictures && (
+        <div className="pictures">
+          <Pictures all={item.pictures} name={`${item.tool} ${item.about}`.trim()} />
+        </div>
+      )}
+    </>
   )
 }
 

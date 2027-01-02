@@ -11,6 +11,7 @@ import { environment } from '../../extension/lib/chat.js'
 import { Items } from '../../extension/lib/items.js'
 import { apart } from '../shared/attached.ts'
 import type { Agent, Answer, ChatState, From, Item, Mode, Model } from '../shared/types.ts'
+import { keepPicture } from './pictures.ts'
 import { type Limits, type Message, Program } from './program.ts'
 
 const REST = 20 * 60 * 1000 // without work for this long, the program ends; the next message resumes it
@@ -72,7 +73,7 @@ export abstract class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
   models: Model[] = []
   protected abstract readonly agent: string
   protected readonly options: Options
-  protected readonly all: Any = new (Items as Any)((item: Item) => this.emit('item', item))
+  protected readonly all: Any = new (Items as Any)((item: Item) => this.emit('item', item), null, keepPicture)
   protected program: Program | null = null
   protected isWorking = false
   protected isStopping = false

@@ -12,6 +12,7 @@ import type { Chat } from './chat.ts'
 import { openFile, userOf } from './computer.ts'
 import type { SubAgent } from './helpers.ts'
 import type { Hub } from './hub.ts'
+import { readPicture } from './pictures.ts'
 import type { Worker } from './workers.ts'
 
 const CODE = 60 * 1000 // how long a code can be used
@@ -256,18 +257,10 @@ export class Web {
       return { session: await this.#hub.choose(text(body, 'session'), agent as Agent, model) }
     },
     file: async body => {
-      const href = text(body, 'href')
-      if (body.run) {
-        const { folders } = await this.#worker(text(body, 'run'), text(body, 'part'))
-        // The files of a worker can have moved since it named them.
-        const own = href.replace(/^file:\/\//, '').replace(`${folders[0]}/`, '')
-        openFile(own, folders)
-      } else {
-        const chat = await this.#chat(body)
-        openFile(href, [chat.session.folder, path.join(chat.home, 'files')])
-      }
+      openFile(...(await this.#named(body)))
       return undefined
     },
+    picture: async body => readPicture(...(await this.#named(body))),
     tool: async body => {
       await this.#hub.pressTool(text(body, 'tool'))
       return undefined
@@ -276,6 +269,18 @@ export class Web {
       await Promise.all([this.#hub.readProjects(), this.#hub.checkTools(), this.#hub.readUsage()])
       return undefined
     },
+  }
+
+  /** The file that a chat or worker names, and the folders in which a short name is. */
+  async #named(body: Body): Promise<[href: string, folders: string[]]> {
+    const href = text(body, 'href')
+    if (!body.run) {
+      const chat = await this.#chat(body)
+      return [href, [chat.session.folder, path.join(chat.home, 'files')]]
+    }
+    const { folders } = await this.#worker(text(body, 'run'), text(body, 'part'))
+    // The files of a worker can have moved since it named them.
+    return [href.replace(/^file:\/\//, '').replace(`${folders[0]}/`, ''), folders]
   }
 
   async #worker(run: string, part: string) {

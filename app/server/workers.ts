@@ -7,6 +7,7 @@ import path from 'node:path'
 import { Items, whyFailed } from '../../extension/lib/items.js'
 import { partFolder, readRun, readRuns, runsFolder, stopWorker } from '../../extension/lib/runs.js'
 import type { Item, Part, Run, WorkerState } from '../shared/types.ts'
+import { keepPicture } from './pictures.ts'
 
 const LAST_WORDS = 2000
 const NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex' }
@@ -59,7 +60,7 @@ export class Worker extends EventEmitter<{ item: [Item]; state: [] }> {
     super()
     this.run = run
     this.#part = part
-    this.#items = new (Items as Any)((item: Item) => this.emit('item', item), this.folders[0])
+    this.#items = new (Items as Any)((item: Item) => this.emit('item', item), this.folders[0], keepPicture)
   }
 
   /** The worker, or null when there is no such task or part. */

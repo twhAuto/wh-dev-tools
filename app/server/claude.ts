@@ -8,6 +8,7 @@ import { findLog } from '../../extension/lib/hub.js'
 import { describe, nameOf, sentIn, whyFailed } from '../../extension/lib/items.js'
 import type { Answer, Mode, Model, Rule } from '../shared/types.ts'
 import { type Any, Chat, copied } from './chat.ts'
+import { keepPicture } from './pictures.ts'
 import type { Message } from './program.ts'
 
 const PATIENCE = 30 * 1000 // after a command in the background, how long Claude has to say what came of it
@@ -18,6 +19,8 @@ const modelsOf = (reply: Any): Model[] =>
     name: displayName ?? value,
     about: description ?? '',
   }))
+
+const NOTHING = { items: [], later: [], end: 0 } // a log that cannot be read
 
 /** Whether an entry of the log comes from VS Code or a terminal. Our own programs are started as the Agent SDK does. */
 const isOther = ({ entrypoint }: Any) => Boolean(entrypoint) && !entrypoint.startsWith('sdk')
@@ -65,7 +68,7 @@ export class ClaudeChat extends Chat {
     const file = await findLog(claude ?? copied(this.session)?.id)
     if (file) {
       // What came after the program started is in the log of the program.
-      const { items, later, end } = await openHistory(file, started).catch(() => ({ items: [], later: [], end: 0 }))
+      const { items, later, end } = await openHistory(file, started, keepPicture).catch(() => NOTHING)
       this.all.list.unshift(...items)
       this.#log = claude ? { file, end } : null // what comes next in the other session does not belong here
       this.#later = claude ? later : [] // VS Code can have written beside our program

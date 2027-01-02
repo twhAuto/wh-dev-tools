@@ -9,6 +9,7 @@ import { findLog, programsWith } from '../../extension/lib/hub.js'
 import { Items } from '../../extension/lib/items.js'
 import type { Helper, Item, WorkerState } from '../shared/types.ts'
 import type { Chat } from './chat.ts'
+import { keepPicture } from './pictures.ts'
 import { inWords } from './workers.ts'
 
 const SHOWN = 50
@@ -113,7 +114,7 @@ export class SubAgent extends EventEmitter<{ item: [Item]; state: [] }> {
     super()
     this.#helpers = helpers
     this.#helper = helper
-    this.#items = new (Items as Any)((item: Item) => this.emit('item', item), folder)
+    this.#items = new (Items as Any)((item: Item) => this.emit('item', item), folder, keepPicture)
   }
 
   /** The sub-agent, or null when the session has no such one. */

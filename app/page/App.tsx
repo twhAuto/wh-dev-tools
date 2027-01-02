@@ -10,6 +10,7 @@ import { List } from './List.tsx'
 import { OpenFile } from './Markdown.tsx'
 import { Overview } from './Overview.tsx'
 import { ProjectPage } from './ProjectPage.tsx'
+import { LoadPicture } from './Picture.tsx'
 import { usePlaces } from './places.ts'
 import { Side } from './Side.tsx'
 import { Tools } from './Tools.tsx'
@@ -67,6 +68,11 @@ export const App = () => {
     setProblem(null)
     doing.catch(error => (error instanceof NoKey ? setLost(error) : setProblem(error.message)))
   }, [])
+
+  const loadPicture = useCallback(
+    (href: string) => call<{ address: string }>('picture', { ...shown, href }).then(({ address }) => address),
+    [shown],
+  )
 
   const project = shown && 'project' in shown ? shown.project : null
   const followed = project === null ? shown : null // the list has all that the page of a project shows
@@ -145,18 +151,20 @@ export const App = () => {
             <ProjectPage hub={hub} folder={project} open={open} start={start} />
           ) : middle ? (
             <Started value={started}>
-              <Chat
-                key={JSON.stringify(shown)}
-                shown={shown}
-                {...middle}
-                hub={hub}
-                tree={tree}
-                open={open}
-                continueHere={() => start('continue', { session })}
-                move={(to, isInstead) => go({ session: to }, isInstead)}
-                showTools={() => setTools(true)}
-                act={act}
-              />
+              <LoadPicture value={loadPicture}>
+                <Chat
+                  key={JSON.stringify(shown)}
+                  shown={shown}
+                  {...middle}
+                  hub={hub}
+                  tree={tree}
+                  open={open}
+                  continueHere={() => start('continue', { session })}
+                  move={(to, isInstead) => go({ session: to }, isInstead)}
+                  showTools={() => setTools(true)}
+                  act={act}
+                />
+              </LoadPicture>
             </Started>
           ) : (
             <main>
