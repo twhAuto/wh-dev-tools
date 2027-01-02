@@ -11,7 +11,7 @@ const WITHOUT = new Set(['node_modules', 'venv', '__pycache__', 'target', 'dist'
 const WORKTREE = /^gitdir: (.+)\/\.git\/worktrees\//
 
 /** What is in the folder of a project, and why that may not be all. */
-export type Search = { repositories: string[]; problem: string | null }
+export type Search = { isInWorktree: boolean; repositories: string[]; problem: string | null }
 
 /** Whether a folder is a repository or the worktree of one. An empty `.git` folder makes none. */
 const gitIn = async (folder: string) => {
@@ -30,13 +30,17 @@ export const mainFolderOf = (folder: string) => {
     place = path.dirname(place)
   }
   const git = path.join(place, '.git')
-  const isFile = statSync(git, { throwIfNoEntry: false })?.isFile()
-  const repository = isFile ? WORKTREE.exec(readFileSync(git, 'utf8'))?.[1] : null
-  return repository && existsSync(repository) ? repository : folder
+  try {
+    const repository = statSync(git).isFile() && WORKTREE.exec(readFileSync(git, 'utf8'))?.[1]
+    return repository && existsSync(repository) ? repository : folder
+  } catch {
+    return folder // it is in no repository, or this cannot be read
+  }
 }
 
 /** Find the repositories in a folder, unless it is one itself. What is inside a repository belongs to it. */
 export const search = async (root: string, most = MOST): Promise<Search> => {
+  const isInWorktree = mainFolderOf(root) !== root
   const repositories: string[] = []
   let level = [root]
   let looked = 0
@@ -44,12 +48,12 @@ export const search = async (root: string, most = MOST): Promise<Search> => {
     const next: string[] = []
     for (const folder of level) {
       if (++looked > most) {
-        return { repositories, problem: 'It holds too many folders to look at all of them.' }
+        return { isInWorktree, repositories, problem: 'It holds too many folders to look at all of them.' }
       }
       const entries = await fs.readdir(folder, { withFileTypes: true }).catch(() => null)
       if (!entries) {
         if (folder === root) {
-          return { repositories, problem: 'This folder is gone, or cannot be read.' }
+          return { isInWorktree, repositories, problem: 'This folder is gone, or cannot be read.' }
         }
         continue
       }
@@ -66,7 +70,7 @@ export const search = async (root: string, most = MOST): Promise<Search> => {
     }
     level = next
   }
-  return { repositories, problem: null }
+  return { isInWorktree, repositories, problem: null }
 }
 
 const innermost = (folder: string, projects: string[]) =>
@@ -76,11 +80,12 @@ const innermost = (folder: string, projects: string[]) =>
 
 /**
  * The project that a session belongs to, or null. That of a worktree belongs to its repository, unless the
- * owner added the worktree itself.
+ * worktree, or a folder in it, is a project itself.
  */
-export const projectOf = (folder: string, repository: string, projects: string[]) => {
+export const projectOf = (folder: string, repository: string, projects: string[], inWorktrees: string[] = []) => {
   const own = innermost(folder, projects)
-  return own && (own === folder || isInside(own, [repository])) ? own : (innermost(repository, projects) ?? own)
+  const isItsOwn = own && (isInside(own, [repository]) || inWorktrees.includes(own))
+  return isItsOwn ? own : (innermost(repository, projects) ?? own)
 }
 
 /** The folders that are in none of the others. */

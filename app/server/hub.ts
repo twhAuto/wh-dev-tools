@@ -294,7 +294,7 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
   #folders() {
     const { roots } = this.settings
     return roots.flatMap(root => {
-      const { repositories, problem } = this.#searched.get(root) ?? { repositories: [], problem: null }
+      const { repositories = [], problem = null } = this.#searched.get(root) ?? {}
       // One that the owner added as well, or that is in a smaller one they added, belongs there.
       const inside = repositories.filter(one => !roots.includes(one) && projectOf(one, one, roots) === root)
       return [{ folder: root, root: null, problem }, ...inside.map(folder => ({ folder, root, problem: null }))]
@@ -329,9 +329,10 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
   #sorted(found: Found[]): Pick<HubState, 'projects' | 'others' | 'suggested'> {
     const all = this.#folders()
     const folders = all.map(({ folder }) => folder)
+    const inWorktrees = folders.filter(folder => this.#searched.get(folder)?.isInWorktree)
     const placed = this.#rows(found).map(one => {
       const moved = this.settings.moved[one.name]
-      const place = folders.includes(moved) ? moved : projectOf(one.row.folder, one.repository, folders)
+      const place = folders.includes(moved) ? moved : projectOf(one.row.folder, one.repository, folders, inWorktrees)
       return { ...one, place }
     })
     const projects = all.map(({ folder, ...project }): Project => {

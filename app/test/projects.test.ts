@@ -70,7 +70,7 @@ test('the repositories up to five levels below are found, and nothing inside the
   fs.symlinkSync(at('elsewhere'), at('shop/link'))
   const { repositories, problem } = await search(shop)
   assert.deepEqual([repositories.sort(), problem], [found.sort(), null])
-  assert.deepEqual(await search(found[0]), { repositories: [], problem: null }) // it is one itself
+  assert.deepEqual(await search(found[0]), { isInWorktree: false, repositories: [], problem: null }) // it is one itself
 })
 
 test('a repository whose data is elsewhere counts, too', async () => {
@@ -94,6 +94,14 @@ test('a project with too many folders says so, and shows the nearest repositorie
   assert.match(problem ?? '', /too many folders/)
 })
 
+test('a repository that cannot be read does not stop the search', async () => {
+  const milk = folder('shop/milk')
+  fs.writeFileSync(path.join(milk, '.git'), 'gitdir: /data/milk/.git/worktrees/x\n', { mode: 0 })
+  for (const place of [milk, at('shop')]) {
+    assert.equal((await search(place)).problem, null)
+  }
+})
+
 test('a folder that is gone says so', async () => {
   const { repositories, problem } = await search(at('nowhere'))
   assert.deepEqual(repositories, [])
@@ -110,7 +118,6 @@ test('a session belongs to the smallest project around its folder, and a worktre
   assert.equal(projectOf('/trees/cup-2', '/home/cup', all), '/trees') // its repository is in no project
   assert.equal(projectOf('/src/tea/lid', '/src/tea', all), '/src/tea/lid') // a project inside a repository
   assert.equal(projectOf('/home', '/home', all), null)
-  assert.equal(projectOf('/trees/tea-2', '/src/tea', [...all, '/trees/tea-2']), '/trees/tea-2') // added itself
 })
 
 test('the owner adds and removes projects, and the sessions of every program are sorted into them', async () => {
@@ -197,6 +204,23 @@ test('a session that was started here in a worktree stays with its repository', 
   logged({ id: CLAUDE, folder: tree, of: beside }) // all that the log tells now
   await third.readProjects()
   assert.deepEqual(sorted(third), all)
+})
+
+test('a worktree that the owner added itself keeps its sessions, also those of its folders', async () => {
+  const [milk, trees] = [repository('milk'), folder('trees')]
+  const [own, other] = [worktree(milk, 'trees/milk-2'), worktree(milk, 'trees/milk-3')]
+  logged(
+    { id: 'top', folder: own, of: milk },
+    { id: 'inside', folder: folder('trees/milk-2/app'), of: milk },
+    { id: 'other', folder: folder('trees/milk-3/app'), of: milk },
+  )
+  const hub = await open()
+  await hub.readProjects()
+  await hub.addProject(milk)
+  await hub.addProject(trees)
+  await hub.addProject(own)
+  assert.ok(hub.newSession(other))
+  assert.deepEqual(sorted(hub), [{ milk: [null, 'other'], trees: [], 'milk-2': ['top', 'inside'] }, []])
 })
 
 test('a project is searched again only when that is due or asked for, and once at a time', async () => {

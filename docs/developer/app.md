@@ -95,8 +95,9 @@ project. You can start a session in the project itself and in each repository.
 
 The app sorts all sessions into the projects, also those from Claude Code and Codex. Each belongs to the
 repository or else the project that holds its folder, and one in a worktree to the repository of that
-worktree. To list an open session elsewhere, choose another project or repository above its chat. That
-changes only the list: the session still works in the same folder, and keeps its log.
+worktree, unless you added the worktree itself as a project. To list an open session elsewhere, choose
+another project or repository above its chat. That changes only the list: the session still works in the
+same folder, and keeps its log.
 
 **Other sessions** holds those from folders outside all projects. You can open them there, and move them into
 a project. The app suggests their folders when you add a project.
