@@ -234,7 +234,7 @@ plain text, runs no script but its own, and loads nothing from other addresses.
 | `app/server/web.ts` | who may ask, and everything the page can ask for |
 | `app/server/hub.ts` | the sessions, the projects, trust and limits |
 | `app/server/chat.ts` | one chat: when its program starts and ends, and what the page sees of it |
-| `app/server/pictures.ts` | the pictures in a chat, which only names them; the page asks for each when it is in sight |
+| `app/server/pictures.ts` | the pictures from tools and files; the chat only names them, and the page asks for each when it is in sight |
 | `app/server/claude.ts`, `codex.ts`, `acp.ts` | what a chat sends to its agent, and what follows from each answer; Antigravity and Grok both speak the Agent Client Protocol |
 | `app/server/rpc.ts` | what Codex, Antigravity and Grok have in common: requests that get an answer |
 | `app/shared/modes.ts` | the modes that each agent knows |

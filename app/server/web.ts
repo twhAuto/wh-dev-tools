@@ -13,7 +13,7 @@ import { openFile, userOf } from './computer.ts'
 import type { SubAgent } from './helpers.ts'
 import type { Hub } from './hub.ts'
 import { readPicture } from './pictures.ts'
-import type { Worker } from './workers.ts'
+import { type Worker, workerFolders } from './workers.ts'
 
 const CODE = 60 * 1000 // how long a code can be used
 const FLUSH = 50 // milliseconds between updates of the page while an answer streams in
@@ -23,6 +23,7 @@ const FULL = 64 * 1024 * 1024 // so much may wait for a window that does not rea
 const SLOW = 30 * 1000 // a long chat with pictures can be larger, and then needs a moment
 const LONG = 32 * 1024 * 1024 // as much as Claude takes in one message, with its pictures and files
 const PICTURE = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/ // what Claude can read
+const GONE = 'This worker is gone.'
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
 
 const TYPES: Record<string, string> = {
@@ -278,7 +279,10 @@ export class Web {
       const chat = await this.#chat(body)
       return [href, [chat.session.folder, path.join(chat.home, 'files')]]
     }
-    const { folders } = await this.#worker(text(body, 'run'), text(body, 'part'))
+    const folders = await workerFolders(text(body, 'run'), text(body, 'part'))
+    if (!folders) {
+      throw new Error(GONE)
+    }
     // The files of a worker can have moved since it named them.
     return [href.replace(/^file:\/\//, '').replace(`${folders[0]}/`, ''), folders]
   }
@@ -286,7 +290,7 @@ export class Web {
   async #worker(run: string, part: string) {
     const worker = await this.#hub.worker(run, part)
     if (!worker) {
-      throw new Error('This worker is gone.')
+      throw new Error(GONE)
     }
     return worker
   }

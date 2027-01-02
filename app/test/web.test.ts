@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import files from 'node:fs/promises'
 import http from 'node:http'
 import type { Socket } from 'node:net'
 import path from 'node:path'
@@ -235,6 +236,8 @@ test('a picture from a tool is only named in the chat, and the window asks for i
   fs.truncateSync(path.join(project, 'a.png'), 21 * 1024 * 1024)
   assert.deepEqual(await ask('a.png'), [409, `${project}/a.png is too large to be shown here.`])
   assert.deepEqual(await ask('gone.png'), [409, `There is no file ${project}/gone.png.`])
+  const unknown = `/proc/${process.pid}/maps` // its size is said to be 0
+  assert.deepEqual(await ask(unknown), [409, `${unknown} is not a PNG, JPEG, GIF or WebP picture.`])
   for (const other of ['https://example.com/a.png', '//example.com/a.png', '/dev/zero', '.']) {
     assert.equal((await ask(other))[0], 409)
   }
@@ -401,7 +404,7 @@ test('files that cannot be read for a moment do no harm', async () => {
   close()
 })
 
-test('a window shows a worker while it works', async () => {
+test('a window shows a worker while it works', async t => {
   const run = path.join(home, 'agent-hub/runs/20270102-120000-ah-5')
   fs.mkdirSync(path.join(run, 'pot'), { recursive: true })
   const start = fs.readFileSync(`/proc/${process.pid}/stat`, 'utf8').split(') ')[1].split(' ')[19]
@@ -431,7 +434,14 @@ test('a window shows a worker while it works', async () => {
   fs.mkdirSync(path.dirname(made), { recursive: true })
   fs.writeFileSync(made, Buffer.from(IMAGE.source.data, 'base64'))
   assert.equal((await post('picture', { ...shown, href: path.join(run, 'trees/pot/a.png') })).status, 200)
+  const gone = await post('picture', { ...shown, part: 'lid', href: made })
+  assert.deepEqual([gone.status, JSON.parse(gone.text).error], [409, 'This worker is gone.'])
   close()
+  await until(() => hub.windows === 0)
+  const read = t.mock.method(files, 'open')
+  assert.equal((await post('picture', { ...shown, href: made })).status, 200)
+  const names = read.mock.calls.map(one => String(one.arguments[0]))
+  assert.ok(!names.some(name => name.endsWith('stdout.log'))) // it can be large, and has all pictures in it
 })
 
 test('a window shows a sub-agent of a session while it works', async () => {

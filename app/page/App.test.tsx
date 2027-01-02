@@ -511,6 +511,11 @@ test('the page asks for a picture when it is in sight, and says what is wrong wi
   await screen.findByText('the pot: There is no file /tea/out/b.png.')
   expect(screen.getByRole('link', { name: 'far' }).getAttribute('href')).toBe('https://example.com/c.png')
   expect(log.getAllByRole('img')).toHaveLength(1)
+  answers.picture = () => ({ body: { address } })
+  await say({ type: 'files', files: { ...FILES, notes: '![my note](note.png)' } })
+  await seen.at(-1)!()
+  expect(asked().at(-1)).toEqual({ session: 's1', href: 'note.png' })
+  await within(screen.getByRole('complementary')).findByRole('img', { name: 'my note' })
 })
 
 test('an approval shows everything that will happen', async () => {

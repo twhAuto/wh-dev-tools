@@ -87,7 +87,7 @@ export const itemOf = (step: Any, folder: string, isRunning = false): Item | nul
         `${step.server}: ${step.tool}`,
         step.arguments ?? {},
         undefined,
-        error ? { result: error.message } : answerIn(step.result?.content, keepPicture),
+        error ? { result: cut(error.message ?? '') } : answerIn(step.result?.content, keepPicture),
       )
     case 'dynamicToolCall':
       return use(step.tool, step.arguments ?? {})

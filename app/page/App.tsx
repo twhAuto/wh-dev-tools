@@ -7,10 +7,9 @@ import { Chat } from './Chat.tsx'
 import { Back, Head } from './Head.tsx'
 import { Started } from './Items.tsx'
 import { List } from './List.tsx'
-import { OpenFile } from './Markdown.tsx'
+import { WithFiles } from './Markdown.tsx'
 import { Overview } from './Overview.tsx'
 import { ProjectPage } from './ProjectPage.tsx'
-import { LoadPicture } from './Picture.tsx'
 import { usePlaces } from './places.ts'
 import { Side } from './Side.tsx'
 import { Tools } from './Tools.tsx'
@@ -134,7 +133,7 @@ export const App = () => {
   const tree = shown && treeOf(hub, shown)
   const open = ({ shown: to, log }: Node) => (to ? show(to) : log && start('open', log))
   return (
-    <OpenFile value={openFile}>
+    <WithFiles open={openFile} load={loadPicture}>
       <div className={shown && project === null ? 'app' : 'app wide'}>
         <List
           hub={hub}
@@ -151,20 +150,18 @@ export const App = () => {
             <ProjectPage hub={hub} folder={project} open={open} start={start} />
           ) : middle ? (
             <Started value={started}>
-              <LoadPicture value={loadPicture}>
-                <Chat
-                  key={JSON.stringify(shown)}
-                  shown={shown}
-                  {...middle}
-                  hub={hub}
-                  tree={tree}
-                  open={open}
-                  continueHere={() => start('continue', { session })}
-                  move={(to, isInstead) => go({ session: to }, isInstead)}
-                  showTools={() => setTools(true)}
-                  act={act}
-                />
-              </LoadPicture>
+              <Chat
+                key={JSON.stringify(shown)}
+                shown={shown}
+                {...middle}
+                hub={hub}
+                tree={tree}
+                open={open}
+                continueHere={() => start('continue', { session })}
+                move={(to, isInstead) => go({ session: to }, isInstead)}
+                showTools={() => setTools(true)}
+                act={act}
+              />
             </Started>
           ) : (
             <main>
@@ -208,6 +205,6 @@ export const App = () => {
           />
         )}
       </div>
-    </OpenFile>
+    </WithFiles>
   )
 }

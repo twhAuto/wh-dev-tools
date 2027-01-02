@@ -11,7 +11,9 @@ const SHOWN = 80
 
 const isHuman = entry =>
   !entry.isMeta && !entry.isCompactSummary && !entry.isVisibleInTranscriptOnly &&
-  (entry.origin?.kind ?? 'human') === 'human'
+  (entry.origin?.kind ?? 'human') === 'human' && !hasResults(entry.message)
+/** The results of tools come as a message of the user as well. */
+const hasResults = ({ content }) => Array.isArray(content) && content.some(({ type }) => type === 'tool_result')
 
 /** What the person typed, without what programs added to it. */
 const typed = content =>
@@ -55,6 +57,21 @@ const readLog = async (log, from = null, tail = TAIL) => {
   }
 }
 
+/**
+ * The last entries of a log, like `readLog` without a place. When those hold less than a chat shows, which is
+ * so with large pictures, it looks further back. `show` puts an entry into the items of a chat.
+ */
+const readEnd = async (log, show) => {
+  for (let tail = TAIL; ; tail *= 2) {
+    const read = await readLog(log, null, tail)
+    const items = new Items()
+    read.entries.forEach(entry => show(items, entry))
+    if (items.list.length >= SHOWN || read.isAll || tail >= LONGEST) {
+      return read
+    }
+  }
+}
+
 /** Show what an entry of the log says. */
 const take = (items, entry) => {
   const { attachment } = entry
@@ -69,7 +86,7 @@ const take = (items, entry) => {
     items.assistant(entry.message)
   } else if (entry.type === 'user') {
     items.results(entry.message)
-    const { text: all, ...more } = isHuman(entry) && !entry.toolUseResult ? sentIn(entry.message.content) : { text: '' }
+    const { text: all, ...more } = isHuman(entry) ? sentIn(entry.message.content) : { text: '' }
     const text = typed(all)
     if ((text || more.pictures) && !text.startsWith('[Request interrupted')) {
       items.add('you', { text, ...more })
@@ -83,18 +100,15 @@ const take = (items, entry) => {
  * @param {string} log
  * @param {number} [until]
  * @param {((picture: string) => string) | null} [keep]
- * @param {number} [tail]
  */
-const openHistory = async (log, until = Infinity, keep = null, tail = TAIL) => {
-  const { entries, end, isAll } = await readLog(log, null, tail)
+const openHistory = async (log, until = Infinity, keep = null) => {
+  const isLater = ({ timestamp }) => Date.parse(timestamp) >= until
+  const { entries, end } = await readEnd(log, (items, entry) => isLater(entry) || take(items, entry))
   const items = new Items(undefined, null, keep)
-  const after = entries.findIndex(({ timestamp }) => Date.parse(timestamp) >= until)
+  const after = entries.findIndex(isLater)
   const later = after < 0 ? [] : entries.splice(after)
   for (const entry of entries) {
     take(items, entry)
-  }
-  if (items.list.length < SHOWN && !isAll && tail < LONGEST) {
-    return openHistory(log, until, keep, 2 * tail)
   }
   const shown = items.list.slice(-SHOWN)
   return { items: shown.map(item => (item.state === 'running' ? { ...item, state: 'stopped' } : item)), later, end }
@@ -102,4 +116,4 @@ const openHistory = async (log, until = Infinity, keep = null, tail = TAIL) => {
 
 const readHistory = async (...log) => (await openHistory(...log)).items
 
-module.exports = { openHistory, readHistory, readLog, take, typed }
+module.exports = { openHistory, readEnd, readHistory, readLog, take, typed }

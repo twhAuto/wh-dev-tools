@@ -461,6 +461,8 @@ test('the pictures of a step and of a message are named', () => {
   const call = { type: 'mcpToolCall', server: 'milk', tool: 'buy', arguments: {}, result: { content } }
   const [pictures, result] = show(call) as [string[], string]
   assert.deepEqual([fs.readFileSync(pictures[0], 'utf8'), result], ['tea', 'Look'])
+  const [, why] = show({ ...call, error: { message: 'x'.repeat(50_000) } }) as string[]
+  assert.match(why, /x\n… 30000 more characters$/)
   const sent = [
     { type: 'text', text: 'And' },
     { type: 'localImage', path: '/tmp/c.png' },

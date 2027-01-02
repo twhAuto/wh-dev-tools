@@ -3,7 +3,7 @@
 import '../../extension/media/markdown.js'
 import { createElement, createContext, memo, type ReactNode, useContext } from 'react'
 
-import { Picture } from './Picture.tsx'
+import { LoadPicture, Picture } from './Picture.tsx'
 
 type Node = string | { tag: string; href?: string; isPicture?: boolean; start?: number; children: Node[] }
 declare global {
@@ -12,6 +12,14 @@ declare global {
 
 /** Opens a file that an answer names. */
 export const OpenFile = createContext<(href: string) => void>(() => {})
+
+type Files = { open: (href: string) => void; load: (href: string) => Promise<string>; children: ReactNode }
+/** Around everything in which a text can name files of this computer: how to open one, and how to get a picture. */
+export const WithFiles = ({ open, load, children }: Files) => (
+  <OpenFile value={open}>
+    <LoadPicture value={load}>{children}</LoadPicture>
+  </OpenFile>
+)
 
 const isElsewhere = (href: string) => /^https?:\/\//i.test(href)
 

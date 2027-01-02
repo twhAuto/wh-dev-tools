@@ -39,10 +39,15 @@ export const forgetPictures = () => fs.rmSync(folder(), { recursive: true, force
 /** A picture that the chat names, as an address that holds all of it. A short name is in one of the folders. */
 export const readPicture = async (href: string, folders: string[]) => {
   const { file } = findFile(href, folders)
-  if (fs.statSync(file).size > LARGEST) {
+  const parts: Buffer[] = []
+  // Never more than this, whatever the size of the file is said to be.
+  for await (const part of fs.createReadStream(file, { end: LARGEST })) {
+    parts.push(part)
+  }
+  const data = Buffer.concat(parts)
+  if (data.length > LARGEST) {
     throw new Error(`${file} is too large to be shown here.`)
   }
-  const data = await fs.promises.readFile(file)
   const beginning = data.toString('hex', 0, 12)
   const type = BEGINNINGS.find(([, one]) => one.test(beginning))?.[0]
   if (!type) {

@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
-import { readLog, take } from '../../extension/lib/history.js'
+import { readEnd, readLog, take } from '../../extension/lib/history.js'
 import { findLog, programsWith } from '../../extension/lib/hub.js'
 import { Items } from '../../extension/lib/items.js'
 import type { Helper, Item, WorkerState } from '../shared/types.ts'
@@ -102,6 +102,9 @@ export class Helpers {
   }
 }
 
+/** Show what a sub-agent did. Its log says of each entry that it is not one of the session itself. */
+const show = (items: Any, entry: Any) => take(items, { ...entry, isSidechain: false })
+
 /** One sub-agent and what it does. Events: `item` with each new or changed item, and `state`. */
 export class SubAgent extends EventEmitter<{ item: [Item]; state: [] }> {
   #helpers: Helpers
@@ -146,11 +149,10 @@ export class SubAgent extends EventEmitter<{ item: [Item]; state: [] }> {
     try {
       const before = this.#helper
       this.#helper = this.#helpers.list.find(({ id }) => id === before.id) ?? before
-      const { entries, end } = await readLog(this.#helpers.logOf(before.id), this.#end)
+      const log = this.#helpers.logOf(before.id)
+      const { entries, end } = this.#end === null ? await readEnd(log, show) : await readLog(log, this.#end)
       this.#end = end
-      for (const entry of entries) {
-        take(this.#items, { ...entry, isSidechain: false }) // that only says that it is not the session itself
-      }
+      entries.forEach(entry => show(this.#items, entry))
       if (this.#helper.state !== 'working') {
         this.#items.stop()
       }
