@@ -7,7 +7,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { Items, cut, describe, textOf } from '../../extension/lib/items.js'
 import { modeFor } from '../shared/modes.ts'
 import type { Agent, Answer, Input, Item, Mode, Model } from '../shared/types.ts'
-import type { Any, Options } from './chat.ts'
+import { type Any, type Options, unread } from './chat.ts'
 import { ask, talk } from './computer.ts'
 import { type Asked, RpcChat, given } from './rpc.ts'
 
@@ -224,15 +224,14 @@ export class AcpChat extends RpcChat {
           update.sessionUpdate === 'user_message_chunk' ? steps.sent(update) : steps.take(update)
         }
         if (id === 'load' && error) {
-          items.add('note', { isError: true, text: `The earlier messages could not be read: ${error.message}` })
+          items.put(unread(error.message))
         }
         this.#used = result?.models?.currentModelId ?? this.#used
         return id === 'load' || undefined
       })
       items.stop() // what was not done then is not going on now
     } catch (error) {
-      const text = `The earlier messages could not be read: ${(error as Error).message}`
-      items.add('note', { isError: true, text })
+      items.put(unread((error as Error).message))
     }
     this.all.list.unshift(...beforeThat(items.list, this.items).slice(-SHOWN))
   }
@@ -281,6 +280,9 @@ export class AcpChat extends RpcChat {
   setMode(mode: Mode) {
     if (modeFor(this.session.agent, mode) !== mode) {
       throw new Error(`${this.agent} has no such mode.`)
+    }
+    if (!this.#kind.modes && !this.isDone) {
+      throw new Error(`${this.agent} cannot change the mode during its work. Stop it first, or wait until it is done.`)
     }
     this.session.mode = mode
     if (this.program && this.#id) {

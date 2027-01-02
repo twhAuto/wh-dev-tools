@@ -59,12 +59,21 @@ const MODELS: Record<Agent, (command: string) => Promise<Model[]>> = {
 const COMMANDS = { codex: 'codex', antigravity: 'agy', grok: 'grok' }
 const NAMES: Record<Agent, string> = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', grok: 'Grok' }
 
+/** The folder for the files of the owner. The agent can write around it, and could put a link to elsewhere there. */
+const attachedIn = (home: string) => {
+  const folder = path.join(home, 'files/attached')
+  fs.mkdirSync(folder, { recursive: true, mode: 0o700 })
+  if (fs.realpathSync(folder) !== path.join(fs.realpathSync(home), 'files/attached')) {
+    throw new Error(`${folder} leads to another place, so no file can be attached here.`)
+  }
+  return folder
+}
+
 /** Save a file that came with a message, and return where it is. It never takes the place of another one. */
 const saveFile = (folder: string, { name, data }: { name: string; data: string }) => {
   // biome-ignore lint/suspicious/noControlCharactersInRegex: a name with a line break could look like two files
   const plain = path.basename(name.replaceAll('\\', '/')).replace(/[\x00-\x1f]/g, '')
   const { name: stem, ext } = path.parse(/^\.{0,2}$/.test(plain) ? 'file' : plain)
-  fs.mkdirSync(folder, { recursive: true, mode: 0o700 })
   for (let number = 1; ; number++) {
     const file = path.join(folder, `${stem.slice(0, 100)}${number > 1 ? `-${number}` : ''}${ext.slice(0, 20)}`)
     try {
@@ -518,7 +527,13 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     }
     // The others keep it in files that only they can read.
     const log = path.join(this.#folder(own), 'chat.md')
-    writeWhole(log, inWords((await this.chat(own)).items))
+    const { items } = await this.chat(own)
+    if (items.some(item => item.id === 'unread')) {
+      throw new Error(
+        `${NAMES[agent]} could not tell what was said here, so another agent would not know it. Run "agent-hub restart" and try again.`,
+      )
+    }
+    writeWhole(log, inWords(items))
     return { ...about, log }
   }
 
@@ -616,11 +631,13 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     session.last = now()
     fs.mkdirSync(this.#folder(id), { recursive: true, mode: 0o700 })
     this.#save(session)
-    const attached = files.map(file => saveFile(path.join(this.#folder(id), 'files/attached'), file))
+    const attached = files.map(file => saveFile(attachedIn(this.#folder(id)), file))
     try {
       await chat.send(withFiles(text, attached), pictures)
     } catch (error) {
-      attached.forEach(file => fs.rmSync(file)) // the message goes back to the owner, with its files
+      if (attached.length > 0 && attachedIn(this.#folder(id))) {
+        attached.forEach(file => fs.rmSync(file, { force: true })) // they go back to the owner with the message
+      }
       throw error
     }
     return null

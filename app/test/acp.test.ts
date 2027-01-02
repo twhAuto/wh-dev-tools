@@ -82,6 +82,18 @@ test('each agent hears the rules and the mode in its own way', async () => {
   ])
 })
 
+test('Grok takes a new mode only when nothing it started still has the old one', async () => {
+  const chat = make({ mode: 'auto' })
+  await chat.send('write')
+  await now(chat, 'waiting')
+  assert.throws(() => chat.setMode('manual'), /cannot change the mode during its work/)
+  assert.equal(chat.state().mode, 'auto')
+  await chat.answer(open(chat).id, { allow: true })
+  await now(chat, 'idle')
+  chat.setMode('manual')
+  assert.equal((await told(chat)).args[1], 'default')
+})
+
 test('a new mode and model hold at once, and Grok starts again for a new mode', async () => {
   const agy = make({ agent: 'antigravity' })
   await ask(agy, 'hello')

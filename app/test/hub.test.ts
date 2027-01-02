@@ -381,7 +381,8 @@ test('any agent can answer in a session of Agent Hub, and a new session asks by 
   await hub.send(third, 'long', {})
   await assert.rejects(hub.choose(third, 'codex', null), /still at work/)
   ;(await hub.chat(third)).stop()
-  await until(async () => (await state(third)).is === 'idle')
+  const last = await hub.chat(third)
+  await until(() => last.state().is === 'idle')
 })
 
 test('another agent goes on in a new session, and is told where to read what was said', async () => {
@@ -402,6 +403,21 @@ test('another agent goes on in a new session, and is told where to read what was
   assert.equal(hub.state().projects?.length ?? 0, 0)
   await hub.readProjects()
   assert.equal(rows(hub).length, 4)
+})
+
+test('an agent that cannot tell what was said does not replace what is known with its error', async () => {
+  process.env.PATH = `${path.join(import.meta.dirname, 'stubs/acp')}:${process.env.PATH}`
+  const first = await open()
+  const grok = await first.choose(first.newSession(project), 'grok', null)
+  await answerOf(first, grok, 'hello')
+  await first.choose(grok, 'codex', null)
+  first.end()
+  const folder = path.join(home, 'agent-hub/sessions', grok)
+  const known = fs.readFileSync(path.join(folder, 'chat.md'), 'utf8')
+  fs.rmSync(path.join(home, 'acp-session')) // what Grok itself keeps of the session
+  const second = await open()
+  await assert.rejects(second.choose(grok, 'codex', null), /Grok could not tell what was said/)
+  assert.equal(fs.readFileSync(path.join(folder, 'chat.md'), 'utf8'), known)
 })
 
 test('a session of another program stays with its agent', async () => {
@@ -433,6 +449,18 @@ test('an agent that is not installed says so, and the message and its files come
   await assert.rejects(hub.send(id, 'hello', { trusts: project, files }), /Grok is not installed/)
   const { items, home: folder } = await hub.chat(id)
   assert.deepEqual([items, fs.readdirSync(path.join(folder, 'files/attached'))], [[], []])
+})
+
+test('a link that an agent made does not lead the files of the owner elsewhere', async () => {
+  const hub = await open()
+  const id = hub.newSession(project)
+  await answerOf(hub, id, 'hello')
+  const other = path.join(home, 'other')
+  fs.mkdirSync(other)
+  fs.symlinkSync(other, path.join((await hub.chat(id)).home, 'files/attached'))
+  const files = [{ name: 'list.txt', data: 'dGVh' }]
+  await assert.rejects(hub.send(id, 'look', { files }), /leads to another place/)
+  assert.deepEqual(fs.readdirSync(other), [])
 })
 
 test('only the agent that is at work cannot be updated', async () => {

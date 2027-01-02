@@ -108,8 +108,8 @@ for each:
   asking.
 - **Grok** stops its work when you do not allow a step, unless you write a reason.
 
-With all but Claude, a new mode or model counts from your next message on. Antigravity and Grok take no
-message while a question of theirs is open.
+With all but Claude, a new mode or model counts from your next message on, and Grok takes a new mode
+only when it is not at work. Antigravity and Grok take no message while a question of theirs is open.
 
 ### Attach files
 

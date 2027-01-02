@@ -5,7 +5,7 @@ import path from 'node:path'
 
 import { cut, describe, textOf, withoutShell } from '../../extension/lib/items.js'
 import type { Answer, Input, Item, Mode, Model } from '../shared/types.ts'
-import { type Any, copied } from './chat.ts'
+import { type Any, copied, unread } from './chat.ts'
 import { programsWithFile, talk } from './computer.ts'
 import { type Asked, RpcChat, given } from './rpc.ts'
 
@@ -132,8 +132,7 @@ export class CodexChat extends RpcChat {
       items.forEach((item: Item) => this.#seen.add(item.id))
       this.all.list.unshift(...items.slice(-SHOWN))
     } catch (error) {
-      const text = `The earlier messages could not be read: ${(error as Error).message}`
-      this.all.list.unshift({ id: 'unread', kind: 'note', isError: true, text })
+      this.all.list.unshift(unread((error as Error).message))
     }
   }
 
@@ -192,9 +191,6 @@ export class CodexChat extends RpcChat {
   }
 
   send(text: string, pictures: string[] = []) {
-    if (this.isLost) {
-      this.close() // the next program tries again
-    }
     const input = [
       ...pictures.map(url => ({ type: 'image', url })),
       ...(text ? [{ type: 'text', text, text_elements: [] }] : []),
@@ -246,14 +242,10 @@ export class CodexChat extends RpcChat {
     this.start([...command, 'app-server'])
     this.tell(this.call(HELLO.method, HELLO.params))
     this.tell({ method: 'initialized' })
-    if (thread) {
-      this.tell(this.call('thread/resume', { threadId: thread.id, excludeTurns: true, cwd, ...rights, ...more }))
-      return // a message can follow at once
-    }
     const before = copied(this.session)
-    await (before
-      ? this.request('thread/fork', { threadId: before.id, excludeTurns: true, cwd, ...rights, ...more })
-      : this.request('thread/start', { cwd, ...rights, ...more }))
+    const old = thread ?? before
+    const method = thread ? 'thread/resume' : before ? 'thread/fork' : 'thread/start'
+    await this.request(method, { ...(old && { threadId: old.id, excludeTurns: true }), cwd, ...rights, ...more })
   }
 
   protected asks(method: string, params: Any) {
@@ -344,19 +336,13 @@ export class CodexChat extends RpcChat {
       this.work(this.#isAtWork)
     }
     if (method === 'thread/resume') {
-      this.isLost = Boolean(error)
-      if (error) {
-        this.session.model ??= this.#used // it did not hear which one the owner chose
-        this.#used = null
-      }
       this.#used ??= result?.model ?? null
+      return // when it failed, the message goes back to the owner with the reason
     }
     if (method === 'turn/interrupt' && error) {
       this.isStopping = false // it was done already
     } else if (error && this.session.thread) {
-      if (method !== 'turn/start' || !this.isLost) {
-        this.all.add('note', { isError: true, text: error.message })
-      }
+      this.all.add('note', { isError: true, text: error.message })
       this.work(this.#isAtWork)
     }
   }
@@ -378,9 +364,13 @@ export class CodexChat extends RpcChat {
         }
       }
       case 'item/fileChange/requestApproval': {
-        const changes = this.#changes.get(params.itemId)
-        const unknown = changes ? null : 'Codex did not say which files it wants to change.'
-        const input = given({ changes, 'May then change everything in': params.grantRoot, unknown })
+        const changes = this.#changes.get(params.itemId) ?? []
+        if (changes.length === 0) {
+          const text = 'Codex wanted to change files and did not say which, so Agent Hub did not allow it.'
+          this.all.add('note', { isError: true, text })
+          return null
+        }
+        const input = given({ changes, 'May then change everything in': params.grantRoot })
         return { tool: 'Edit', about: '', reason, input, always: [{ type: 'these files' }] } // it names its files
       }
       case 'item/permissions/requestApproval': {

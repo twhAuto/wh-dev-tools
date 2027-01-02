@@ -72,6 +72,7 @@ type Props = {
 export const Composer = ({ session, state, hub, act, move, showTools }: Props) => {
   const [text, setText] = useState(() => draftOf(session).text)
   const [files, setFiles] = useState(() => draftOf(session).files)
+  const [reading, setReading] = useState(0) // files that are not attached yet
   const [asked, setAsked] = useState<{ ask: Ask; said: object } | null>(null)
   const picker = useRef<HTMLInputElement>(null)
   const write = (value: string) => {
@@ -96,7 +97,8 @@ export const Composer = ({ session, state, hub, act, move, showTools }: Props) =
           throw failed.reason
         }
       }
-      act(reading())
+      setReading(count => count + 1)
+      act(reading().finally(() => setReading(count => count - 1)))
     },
     [act, keep],
   )
@@ -139,7 +141,7 @@ export const Composer = ({ session, state, hub, act, move, showTools }: Props) =
   }
   const submit = (said = {}) => {
     const message = text.trim()
-    if (message || files.length > 0) {
+    if (reading === 0 && (message || files.length > 0)) {
       write('')
       keep(() => [])
       act(send(message, files, said))
@@ -225,7 +227,7 @@ export const Composer = ({ session, state, hub, act, move, showTools }: Props) =
         />
         <ModelMenu state={state} hub={hub} choose={(...choice) => act(choose(...choice))} showTools={showTools} />
         <span className="hint" role="status">
-          {STATES[state.is]}
+          {reading > 0 ? 'Reading the files…' : STATES[state.is]}
         </span>
         <span className="space" />
         <Menu label="Mode" name={MODE_NAMES[mode]} title="How often it asks for your approval" isAtEnd>
@@ -249,7 +251,7 @@ export const Composer = ({ session, state, hub, act, move, showTools }: Props) =
             Stop
           </button>
         )}
-        <button type="button" className="primary" disabled={asked !== null} onClick={() => submit()}>
+        <button type="button" className="primary" disabled={asked !== null || reading > 0} onClick={() => submit()}>
           Send
         </button>
       </div>

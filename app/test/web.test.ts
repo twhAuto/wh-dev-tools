@@ -3,6 +3,8 @@ import fs from 'node:fs'
 import http from 'node:http'
 import type { Socket } from 'node:net'
 import path from 'node:path'
+import readline from 'node:readline'
+import { Readable } from 'node:stream'
 import { afterEach, beforeEach, test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 
@@ -63,11 +65,9 @@ const listen = async (shown: Record<string, string>) => {
   const reply = await fetch(url, { headers: signed(), signal: end.signal })
   const heard: Event[] = []
   ;(async () => {
-    let rest = ''
-    for await (const part of reply.body!.pipeThrough(new TextDecoderStream())) {
-      const lines = (rest + part).split('\n')
-      rest = lines.pop()!
-      heard.push(...lines.map(line => JSON.parse(line)))
+    const lines = readline.createInterface({ input: Readable.fromWeb(reply.body as never) })
+    for await (const line of lines) {
+      heard.push(JSON.parse(line))
     }
   })().catch(() => {})
   return { heard, close: () => end.abort() }
@@ -242,6 +242,18 @@ test('any agent can answer in a new session, and one that is unknown cannot', as
   assert.deepEqual([agent, model], ['codex', 'astra'])
   assert.equal((await choose('claude')).status, 409) // the new one took its place
   assert.equal((await post('continue', { session })).status, 409)
+})
+
+test('a very long chat still reaches the window, and so does what comes after it', async () => {
+  const { session } = JSON.parse((await post('new', { project })).text)
+  const chat = await hub.chat(session)
+  chat.items.push({ id: 'long', kind: 'text', text: 'x'.repeat(70 * 1024 * 1024) })
+  const { heard, close } = await listen({ session })
+  await post('mode', { session, mode: 'plan' })
+  await until(() => heard.some(event => event.type === 'state' && 'mode' in event.state && event.state.mode === 'plan'))
+  const all = heard.find(event => event.type === 'all')!
+  assert.equal((all.items[0] as { text: string }).text.length, 70 * 1024 * 1024)
+  close()
 })
 
 test('a file is saved for the agent, and never in the place of another one', async () => {

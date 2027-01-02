@@ -18,7 +18,6 @@ export abstract class RpcChat extends Chat {
   protected readonly asked = new Map<string, Asked>()
   /** The steps that are not done. */
   protected readonly running = new Set<string>()
-  protected isLost = false // the program could not open the session
   #requests = 0
   #calls = new Map<string, Any>() // what we asked the program, by the name of the request
   #waiting = new Map<string, Waiting>() // who waits for the answer to it
@@ -30,7 +29,7 @@ export abstract class RpcChat extends Chat {
   protected abstract heard(method: string, params: Any): void
   /** What was sent, apart from answers. */
   protected abstract asks(method: string, params: Any): void
-  /** What the owner sees of a question, or null when Agent Hub does not know it. */
+  /** What the owner sees of a question, or null when they cannot be asked it. It is then refused. */
   protected abstract show(asked: Asked): Shown | null
   protected abstract resultOf(asked: Asked, answer: Answer): Any
   /** What the owner answered, from the result that told it to the program. */
@@ -99,7 +98,6 @@ export abstract class RpcChat extends Chat {
 
   protected forget(why: string) {
     this.#requests = 0
-    this.isLost = false
     this.#calls.clear()
     this.asked.clear()
     this.#others.clear()

@@ -19,6 +19,9 @@ const modelsOf = (reply: Any): Model[] =>
     about: description ?? '',
   }))
 
+/** Whether an entry of the log comes from VS Code or a terminal. Our own programs are started as the Agent SDK does. */
+const isOther = ({ entrypoint }: Any) => Boolean(entrypoint) && !entrypoint.startsWith('sdk')
+
 /** What the owner answered, from the message that told it to Claude Code. */
 const answerOf = ({ behavior, updatedInput, updatedPermissions, message }: Any): Answer => ({
   allow: behavior === 'allow',
@@ -41,6 +44,7 @@ export class ClaudeChat extends Chat {
   #unheard: string[] = [] // the messages that it did not take up yet
   #hasTaken = false // whether it took one up since its last result
   #log: { file: string; end: number } | null = null // of Claude Code, and up to where its entries are shown
+  #loaded = Date.now() // what the log says of the time before is shown, or belongs to the session that this one copies
 
   isOver(task: string) {
     return this.#over.has(task)
@@ -56,6 +60,7 @@ export class ClaudeChat extends Chat {
 
   async load(started?: number) {
     const { claude } = this.session
+    this.#loaded = Date.now()
     const file = await findLog(claude ?? copied(this.session)?.id)
     if (file) {
       // What came after the program started is in the log of the program.
@@ -81,7 +86,11 @@ export class ClaudeChat extends Chat {
       hasMore = true
     }
     this.on('item', more)
-    for (const entry of entries.filter(({ timestamp }: Any) => Date.parse(timestamp) > this.lastWork)) {
+    const isNew = (entry: Any) => {
+      const time = Date.parse(entry.timestamp)
+      return time > this.lastWork || (isOther(entry) && time > this.#loaded) // they can work at the same time
+    }
+    for (const entry of entries.filter(isNew)) {
       take(this.all, entry)
     }
     this.off('item', more)

@@ -43,6 +43,12 @@ export type Session = {
 export const copied = ({ agent, before }: Session) =>
   before?.agent === agent && ['claude', 'codex'].includes(agent) ? before : null
 
+/** Stands for what was said before when the agent cannot tell it. */
+export const unread = (why: string): Item => ({
+  ...{ id: 'unread', kind: 'note', isError: true },
+  text: `The earlier messages could not be read: ${why}`,
+})
+
 export type Options = {
   session: Session
   /** The folder of the session. */

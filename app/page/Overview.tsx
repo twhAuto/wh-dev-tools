@@ -2,11 +2,13 @@
 import type { HubState } from '../shared/types.ts'
 import { Head } from './Head.tsx'
 import { Mark, PROVIDERS } from './Mark.tsx'
-import { type Node, hubNode, runNode } from './tree.ts'
+import { type Node, hubNode, ownRows, runNode } from './tree.ts'
 import { Tree } from './Tree.tsx'
 
 export const Overview = ({ hub, open }: { hub: HubState; open: (node: Node) => void }) => {
-  const others = hub.runs.filter(({ session }) => !session)
+  const shown = new Set(ownRows(hub).map(({ id }) => id))
+  // The session can have left the list, for example an assistant after a new one took its place.
+  const others = hub.runs.filter(({ session }) => !session || (hub.projects && !shown.has(session)))
   return (
     <main className="overview hub">
       <Head>

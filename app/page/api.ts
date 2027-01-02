@@ -52,11 +52,15 @@ export const follow = (shown: Shown | null, heard: (event: Event) => void, lost:
   const read = async () => {
     const reply = await ask(`/api/events?${new URLSearchParams(shown ?? {})}`, { signal: end.signal })
     const reader = reply.body!.pipeThrough(new TextDecoderStream()).getReader()
-    let rest = ''
+    let rest: string[] = [] // the pieces of a line, which can be many when a chat has pictures
     for (let part = await reader.read(); !part.done; part = await reader.read()) {
-      const lines = (rest + part.value).split('\n')
-      rest = lines.pop()!
-      lines.forEach(line => heard(JSON.parse(line)))
+      const [first, ...lines] = part.value.split('\n')
+      rest.push(first)
+      if (lines.length > 0) {
+        const whole = [rest.join(''), ...lines]
+        rest = [whole.pop()!]
+        whole.forEach(line => heard(JSON.parse(line)))
+      }
     }
     throw new Error('Agent Hub has ended.')
   }

@@ -12,7 +12,7 @@ import { ours } from '../../extension/lib/chat.js'
 export const SLICE = 'agenthubapp.slice' // all agents together share its limits
 const LOOK = 1000 // milliseconds between two looks whether the program still runs
 const AGAIN = 20 // milliseconds until the next try when the pipe to the program is full
-const PATIENCE = 3000 // how long an Agent Hub that ends waits for a program to take a long message
+const PATIENCE = 3000 // how long an Agent Hub that ends waits for a program to take a message
 const LAST_WORDS = 2000
 
 export type Limits = { memory: number; cores: number }
@@ -164,6 +164,15 @@ export class Program extends EventEmitter<{ line: [string]; sent: [Message]; end
     return !this.isSending
   }
 
+  /** Whether the program has opened the pipe. What is in it is lost when nobody has it open. */
+  #hasPipe() {
+    try {
+      return fs.readlinkSync(`/proc/${this.#process.pid}/fd/0`) === fs.realpathSync(path.join(this.folder, 'in'))
+    } catch {
+      return false
+    }
+  }
+
   /** True while the program has not taken all that was sent. */
   get isSending() {
     return this.#unsent.length > 0
@@ -193,7 +202,8 @@ export class Program extends EventEmitter<{ line: [string]; sent: [Message]; end
     clearTimeout(this.#sending)
     this.#watcher?.close()
     const end = Date.now() + PATIENCE
-    while (startOf(this.#process.pid) === this.#process.start && !this.#write() && Date.now() < end) {
+    const isTaken = () => this.#write() && this.#hasPipe()
+    while (startOf(this.#process.pid) === this.#process.start && !isTaken() && Date.now() < end) {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, AGAIN) // nothing else may happen in between
     }
     if (this.isSending) {

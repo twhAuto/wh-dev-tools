@@ -18,7 +18,8 @@ const CODE = 60 * 1000 // how long a code can be used
 const FLUSH = 50 // milliseconds between updates of the page while an answer streams in
 const LOOK = 1000
 const ALIVE = 15 * 1000
-const FULL = 64 * 1024 * 1024 // a window that does not read any more
+const FULL = 64 * 1024 * 1024 // so much may wait for a window that does not read for a while
+const SLOW = 30 * 1000 // a long chat with pictures can be larger, and then needs a moment
 const LONG = 32 * 1024 * 1024 // as much as Claude takes in one message, with its pictures and files
 const PICTURE = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/ // what Claude can read
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
@@ -303,9 +304,13 @@ export class Web {
     const stops: (() => void)[] = []
     response.on('close', () => stops.forEach(stop => stop()))
     response.writeHead(200, { ...SAFE, 'Content-Type': 'application/x-ndjson' })
+    let lastRead = Date.now()
     const say = (event: Event) => {
+      if (!response.writableNeedDrain) {
+        lastRead = Date.now()
+      }
       response.write(`${JSON.stringify(event)}\n`)
-      if (response.writableLength > FULL) {
+      if (response.writableLength > FULL && Date.now() - lastRead > SLOW) {
         response.destroy()
       }
     }

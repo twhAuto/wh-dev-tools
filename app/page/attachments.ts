@@ -56,12 +56,13 @@ export const draftOf = (session: string) => ({
 })
 export const keepText = (session: string, text: string) => sessionStorage.setItem(TEXT + session, text)
 export const keepFiles = (session: string, files: Attachment[]) => drafts.set(session, files)
-/** Take it along to another session. */
+/** Take it along to another session, where something can be written already. */
 export const moveDraft = (from: string, to: string) => {
   const { text, files } = draftOf(from)
   if (text || files.length > 0) {
-    keepText(to, text)
-    keepFiles(to, files)
+    const there = draftOf(to)
+    keepText(to, [there.text, text].filter(Boolean).join('\n'))
+    keepFiles(to, [...there.files, ...files])
     keepText(from, '')
     keepFiles(from, [])
   }

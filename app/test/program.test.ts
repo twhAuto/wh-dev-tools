@@ -99,6 +99,20 @@ test('a long message arrives whole, also when Agent Hub ends while the program i
   assert.ok(!second.isSending && !fs.existsSync(unsent))
 })
 
+test('a message to a program that is still starting is not lost when Agent Hub ends', async () => {
+  const slow = path.join(home, 'slow')
+  fs.mkdirSync(slow)
+  fs.writeFileSync(path.join(slow, 'sh'), '#!/bin/bash\nsleep 0.3\nexec /bin/sh "$@"\n', { mode: 0o755 })
+  const env = { ...process.env, PATH: `${slow}:${process.env.PATH}` }
+  const first = Program.start({
+    ...{ folder, name: 'x', command: [process.execPath, '-e', ECHO], cwd: home, env, limits: null },
+  })
+  first.send({ say: 'one' })
+  first.leave()
+  await until(() => fs.readFileSync(path.join(folder, 'log'), 'utf8') === '{"say":"one"}\n')
+  programs.push(Program.find(folder)!)
+})
+
 test('what it writes while nobody reads is not lost, and neither is its end', async () => {
   const first = start("setTimeout(() => console.log('late'), 200)")
   listen(first)

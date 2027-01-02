@@ -250,11 +250,11 @@ test('the owner sees what they allow, also when a sub-agent asks', async () => {
   const first = open(chat)
   assert.deepEqual(first.input, { changes: [{ path: 'b.txt', kind: { type: 'add' }, diff: 'of the helper' }] })
   await chat.answer(first.id, { allow: true })
-  const second = await until(() => open(chat))
-  assert.deepEqual(second.input, {
-    'May then change everything in': '/x',
-    unknown: 'Codex did not say which files it wants to change.',
-  })
+  await now(chat, 'idle') // the second change was never named, and the owner cannot allow it
+  const [why, reply] = shown(chat).slice(-2)
+  assert.match(why, /did not say which, so Agent Hub did not allow it/)
+  assert.match(reply, /does not know this request/)
+  assert.equal(chat.items.filter(item => item.kind === 'ask').length, 1)
 })
 
 test('work can be stopped, also before it has begun', async () => {
@@ -329,11 +329,12 @@ test('what went wrong is said, and the next message can go better', async () => 
   const lost = path.join(home, 'codex-lost')
   fs.writeFileSync(lost, '')
   chat.setModel('small')
-  assert.equal(await ask(chat, 'hello'), 'no rollout found')
-  assert.equal(shown(chat).filter(one => /not found/.test(one)).length, 0) // said once
+  const before = chat.items.length
+  await assert.rejects(chat.send('hello'), /no rollout found/) // the page keeps the message
+  await until(() => !chat.isRunning)
+  assert.deepEqual([chat.items.length, chat.state().is, chat.state().model], [before, 'idle', 'small'])
   fs.rmSync(lost)
-  assert.equal(chat.state().model, 'small')
-  assert.equal((await told(chat)).at(-1).model, 'small') // the first time, it was not heard
+  assert.equal((await told(chat)).at(-1).model, 'small')
 })
 
 test('after a restart of Agent Hub, the chat shows the same and waits for the same answer', async () => {

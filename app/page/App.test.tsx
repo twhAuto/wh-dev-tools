@@ -325,6 +325,31 @@ test('files of any kind are pasted, dropped or picked, can be removed, and go ou
   expect(shown.className).toBe('large')
 })
 
+test('a message waits until the files that belong to it are read', async () => {
+  canDraw(800, 600)
+  const user = await openChat()
+  let goOn = () => {}
+  const large = { width: 800, height: 600, close: () => {} }
+  vi.stubGlobal(
+    'createImageBitmap',
+    () =>
+      new Promise(resolve => {
+        goOn = () => resolve(large)
+      }),
+  )
+  const field = screen.getByLabelText('Message') as HTMLTextAreaElement
+  fireEvent.paste(field, { clipboardData: { files: [PNG], getData: () => '' } })
+  const sent = calls.length
+  await user.type(field, 'look{Enter}')
+  expect([calls.length, field.value]).toEqual([sent, 'look'])
+  expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.getByText('Reading the files…')).toBeTruthy()
+  goOn()
+  await waitFor(() => expect(added()).toEqual([ADDRESS]))
+  await user.type(field, '{Enter}')
+  expect(last()?.body).toEqual({ session: 's1', text: 'look', pictures: [ADDRESS] })
+})
+
 test('files can go out alone, and come back when they were not sent', async () => {
   canDraw(800, 600)
   const user = await openChat()
@@ -728,6 +753,16 @@ test('a session that is gone leaves the window', async () => {
   await waitFor(() => expect(streams).toHaveLength(2))
 })
 
+test('what is taken along to another session does not replace what was written there', async () => {
+  const user = await openChat()
+  sessionStorage.setItem('agent-hub-draft-s2', 'from before')
+  await user.type(screen.getByLabelText('Message'), 'hello')
+  await say({ type: 'gone', instead: 's2' })
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s2'))
+  await say({ type: 'hub', hub: HUB }, { type: 'all', items: [], state: CHAT, files: FILES })
+  expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('from before\nhello')
+})
+
 test('when another window chose another agent, this one shows the new session, with what was written here', async () => {
   const user = await openChat()
   await user.type(screen.getByLabelText('Message'), 'hello')
@@ -879,6 +914,16 @@ test('a task from outside is shown on its own, and sessions that do something co
   expect(treeIn(hub)).toEqual([['Agent Hub', ['Cup', 'Bag', 'Lid', 'Pot']]])
   expect(treeIn(others)).toEqual([['AH-5: tea', ['pot']]])
   expect(hub.textContent).toContain('needs your answer, in tea')
+})
+
+test('a split task is still shown when its session has left the list', async () => {
+  await start()
+  const old = { ...HUB.runs[0], session: 'an earlier assistant' }
+  await say({ type: 'hub', hub: { ...HUB, runs: [old] } })
+  const others = screen.getByRole('main').querySelector('.log > section > .tree')!
+  expect(treeIn(others)).toEqual([['AH-5: tea', ['pot']]])
+  await say({ type: 'hub', hub: { ...HUB, runs: [{ ...old, session: 's1' }] } })
+  expect(screen.getByRole('main').querySelector('.log > section > .tree')).toBeNull()
 })
 
 test('beside a session is its own tree, and a sub-agent says where it comes from', async () => {

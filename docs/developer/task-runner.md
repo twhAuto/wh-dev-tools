@@ -102,7 +102,7 @@ out of public repositories: they include the agents' full output.
 
 | File | Holds |
 | --- | --- |
-| `plan.json`, `run.json` | the plan, and the result of the run and of each check; the Claude Code session that started it; until there is a result, the process that does the run |
+| `plan.json`, `run.json` | the plan, and the result of the run and of each check; the session that started it, if there was one: by its name in Claude Code, or by its name in Agent Hub when another agent answers in it; until there is a result, the process that does the run |
 | `<part>/record.json` | agent, model, time, tokens, result, and the reason for a failure |
 | `<part>/brief.txt`, `report.md` | what the worker was told and what it reported |
 | `<part>/part.patch` | what it changed |
