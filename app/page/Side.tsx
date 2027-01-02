@@ -11,16 +11,16 @@ type Props = {
   files: Files | null
   tree: Node | null
   shown: Shown
-  show: (shown: Shown) => void
+  open: (node: Node) => void
   openFile: (href: string) => void
 }
 
-export const Side = ({ files, tree, shown, show, openFile }: Props) => (
+export const Side = ({ files, tree, shown, open, openFile }: Props) => (
   <aside aria-label="Beside the chat">
     {tree && (
       <section aria-label="Agents">
         <h2>Agents</h2>
-        <Tree key={tree.key} nodes={[tree]} shown={shown} show={show} />
+        <Tree key={tree.key} nodes={[tree]} shown={shown} open={open} />
         {tree.inside.length === 0 && <p className="hint">The agents that this session starts are shown here.</p>}
       </section>
     )}

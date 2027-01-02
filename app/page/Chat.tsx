@@ -29,7 +29,7 @@ type Props = {
   items: Item[]
   state: ShownState
   tree: Node | null
-  show: (shown: Shown) => void
+  open: (node: Node) => void
   act: (doing: Promise<unknown>) => void
 }
 
@@ -236,7 +236,7 @@ const Composer = ({ session, state, act }: { session: string; state: ChatState; 
   )
 }
 
-export const Chat = ({ shown, items, state, tree, show, act }: Props) => {
+export const Chat = ({ shown, items, state, tree, open, act }: Props) => {
   const log = useRef<HTMLDivElement>(null)
   const isAtEnd = useRef(true)
   const reply = useRef((item: string, answer: Answer) => act(call('answer', { ...shown, item, answer }))).current
@@ -258,14 +258,14 @@ export const Chat = ({ shown, items, state, tree, show, act }: Props) => {
       <header>
         {above.length > 0 && (
           <nav aria-label="Started by">
-            {above.map(({ key, name, shown: to }) => (
-              <span key={key}>
-                {to ? (
-                  <button type="button" className="link" onClick={() => show(to)}>
-                    {name}
+            {above.map(node => (
+              <span key={node.key}>
+                {node.shown ? (
+                  <button type="button" className="link" onClick={() => open(node)}>
+                    {node.name}
                   </button>
                 ) : (
-                  name
+                  node.name
                 )}
                 {' ›'}
               </span>

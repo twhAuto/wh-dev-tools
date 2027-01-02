@@ -43,6 +43,11 @@ started it, and a click opens it:
 | **Worker** | Claude Code or Codex with one part of a split task, in a worktree of its own | a session, with the [task runner](task-runner.md) |
 | **Sub-agent** | a helper inside Claude Code, which works in the folder of its session | a session, or another sub-agent |
 
+The page of a **project** shows the same tree for its own sessions, with those that were never opened
+in the app and the repositories inside it. Click the name of a project in the list to open it, and the
+rest of its line to fold its sessions. **←** goes back to what you had open before, as do the back
+button of your mouse and Alt+←.
+
 Each row says how its agent is doing and for how long. What is at work is always shown. Of those that
 are done, the older ones are folded away. Claude, Codex, Antigravity and Grok each have a colour, which
 is the same everywhere and always stands beside the name.
@@ -169,7 +174,7 @@ plain text, runs no script but its own, and loads nothing from other addresses.
 | `app/server/workers.ts` | what the task runner wrote down |
 | `app/server/helpers.ts` | the sub-agents, from what Claude Code writes down about each |
 | `app/server/tools.ts`, `usage.ts` | the agents with their buttons, and their limits |
-| `app/page` | the page, in React; `tree.ts` says who started whom |
+| `app/page` | the page, in React; `tree.ts` says who started whom, and `places.ts` what is open |
 | `app/test`, `app/page/*.test.tsx` | the tests, with stand-ins for the agents |
 | `extension/lib`, `extension/media/markdown.js` | what the app shares with the [extension](assistant.md): items, history, and how text is shown |
 

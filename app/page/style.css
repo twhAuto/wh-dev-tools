@@ -202,11 +202,20 @@ summary {
 .projects details > details {
   margin-left: 14px;
 }
+.projects summary::before {
+  flex: none;
+  width: 8px;
+  color: var(--quiet);
+  content: "▸";
+}
+.projects details[open] > summary::before {
+  content: "▾";
+}
 summary:hover,
 .row:hover {
   background: var(--raised);
 }
-.row[aria-current="true"] {
+:is(.row, summary)[aria-current="true"] {
   background: var(--raised);
   font-weight: 600;
 }
@@ -657,7 +666,17 @@ button:disabled {
   opacity: 0.5;
   cursor: default;
 }
-:is(summary, .top, .lead) > button:not(.row) {
+.projects summary > .name {
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+}
+.projects summary > .name:hover {
+  text-decoration: underline;
+}
+:is(summary, .top, .lead) > button:not(.row, .name) {
   flex: none;
   padding: 0 7px;
 }

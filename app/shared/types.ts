@@ -79,6 +79,8 @@ export type Row = {
   log: string | null
   /** Where the session was started, or null for Agent Hub. It stays the same when the session goes on here. */
   from: Agent | null
+  /** Who answers in it. */
+  agent: Agent
   name: string | null
   folder: string
   last: number

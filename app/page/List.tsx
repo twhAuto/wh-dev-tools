@@ -5,7 +5,7 @@ import type { HubState, Project, Row } from '../shared/types.ts'
 import type { Shown } from './api.ts'
 import { Limit } from './Limit.tsx'
 import { Mark } from './Mark.tsx'
-import { atWork, hubNode, sessionNode } from './tree.ts'
+import { age, atWork, hubNode, inside, lastIn, outermost, sessionNode } from './tree.ts'
 
 /** Where a session was started. Those of Agent Hub come first. */
 export const KINDS = { hub: 'Agent Hub', claude: 'Claude Code', codex: 'Codex' }
@@ -14,12 +14,6 @@ const STATES = {
   background: 'at work',
   waiting: 'needs your answer',
   idle: 'open',
-}
-
-const age = (last: number) => {
-  const minutes = Math.max(0, Math.round((Date.now() / 1000 - last) / 60))
-  const hours = Math.round(minutes / 60)
-  return minutes < 60 ? `${minutes} min` : hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} days`
 }
 
 const Session = ({ row, more, isShown, open }: { row: Row; more: number; isShown: boolean; open: () => void }) => {
@@ -78,12 +72,14 @@ type Props = {
   hub: HubState
   shown: Shown | null
   show: (shown: Shown | null) => void
+  /** Null when there is nothing to go back to. */
+  back: (() => void) | null
   start: (action: 'new' | 'open' | 'assistant', body?: object) => void
   look: () => void
   showTools: () => void
 }
 
-export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
+export const List = ({ hub, shown, show, back, start, look, showTools }: Props) => {
   const run = shown && 'run' in shown ? hub.runs.find(({ name }) => name === shown.run) : null
   const open = shown && 'session' in shown ? shown.session : run?.session
   const isShown = (row: Row) => row.id !== null && open === row.id
@@ -91,20 +87,26 @@ export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
   const updates = hub.tools.filter(({ next }) => next).length
   const used = hub.usage.filter(one => one.used >= 1)
   const projects = hub.projects ?? []
-  const around = (one: Project) => projects.find(({ folder }) => folder === one.folder.replace(/\/[^/]*$/, ''))
-  const outermost = (one: Project): Project => {
-    const outer = around(one)
-    return outer ? outermost(outer) : one
-  }
-  const inside = (project: Project) => projects.filter(one => around(one) === project)
+  const within = (project: Project) => inside(projects, project)
+  const isHere = ({ folder }: Project) => shown !== null && 'project' in shown && shown.project === folder
   const isOpen = (project: Project): boolean =>
-    project.sessions.some(row => isShown(row) || (row.is && row.is !== 'idle')) || inside(project).some(isOpen)
-  const lastIn = (project: Project): number => Math.max(project.last, ...inside(project).map(lastIn))
+    isHere(project) ||
+    project.sessions.some(row => isShown(row) || (row.is && row.is !== 'idle')) ||
+    within(project).some(isOpen)
   const group = (project: Project) => (
     <details key={project.folder} open={isOpen(project)}>
-      <summary title={project.folder}>
-        <span className="name">{project.name}</span>
-        <span className="hint">{age(lastIn(project))}</span>
+      <summary title={project.folder} aria-current={isHere(project)}>
+        <button
+          type="button"
+          className="name"
+          onClick={event => {
+            event.preventDefault() // which would fold its sessions, as the rest of the line does
+            show({ project: project.folder })
+          }}
+        >
+          {project.name}
+        </button>
+        <span className="hint">{age(lastIn(projects, project))}</span>
         <button
           type="button"
           aria-label={`New session in ${project.name}`}
@@ -141,12 +143,21 @@ export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
         )
       })}
       {project.sessions.length === 0 && <p className="hint">No sessions yet.</p>}
-      {inside(project).map(group)}
+      {within(project).map(group)}
     </details>
   )
   return (
     <nav aria-label="Projects and sessions">
       <div className="top">
+        <button
+          type="button"
+          title="Back (also with the back button of the mouse, or Alt+←)"
+          aria-label="Back"
+          disabled={!back}
+          onClick={() => back?.()}
+        >
+          ←
+        </button>
         <strong>Agent Hub</strong>
         <button type="button" title="Look again" aria-label="Look again" onClick={look}>
           ↻
@@ -185,7 +196,7 @@ export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
       <div className="projects">
         {hub.problem && <p className="error">The projects could not be read: {hub.problem}</p>}
         {!hub.projects && !hub.problem && <p className="hint">Reading the projects…</p>}
-        {[...new Set(projects.map(outermost))].map(group)}
+        {outermost(projects).map(group)}
         {hub.projects && <Other start={start} />}
       </div>
       <div className="limits">

@@ -7,11 +7,11 @@ import { Started } from './Items.tsx'
 import { List } from './List.tsx'
 import { OpenFile } from './Markdown.tsx'
 import { Overview } from './Overview.tsx'
+import { ProjectPage } from './ProjectPage.tsx'
+import { usePlaces } from './places.ts'
 import { Side } from './Side.tsx'
 import { Tools } from './Tools.tsx'
-import { ownRows, treeOf } from './tree.ts'
-
-const SHOWN = 'agent-hub-shown'
+import { type Node, ownRows, treeOf } from './tree.ts'
 
 type Middle = { items: Item[]; state: ShownState; files: Files | null }
 
@@ -30,8 +30,6 @@ const next = (middle: Middle | null, event: Event): Middle | null => {
   }
   return event.type === 'state' || event.type === 'files' ? { ...middle, ...event } : middle
 }
-
-const readShown = (): Shown | null => JSON.parse(sessionStorage.getItem(SHOWN) ?? 'null')
 
 /** Say in the title how many sessions need the owner, and tell them when the window is not in front. */
 const useCalls = (hub: HubState | null, show: (shown: Shown) => void) => {
@@ -55,42 +53,39 @@ const useCalls = (hub: HubState | null, show: (shown: Shown) => void) => {
 
 export const App = () => {
   const [hub, setHub] = useState<HubState | null>(null)
-  const [shown, setShown] = useState(readShown)
+  const { shown, steps, go } = usePlaces()
   const [middle, setMiddle] = useState<Middle | null>(null)
   const [lost, setLost] = useState<Error | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [hasTools, setTools] = useState(false)
   const [mayNotify, setMayNotify] = useState(() => ('Notification' in window ? Notification.permission : 'denied'))
 
-  const show = useCallback((to: Shown | null) => {
-    sessionStorage.setItem(SHOWN, JSON.stringify(to))
-    setMiddle(null)
-    setShown(to)
-    setProblem(null)
-  }, [])
+  const show = useCallback((to: Shown | null) => go(to), [go])
   const act = useCallback((doing: Promise<unknown>) => {
     setProblem(null)
     doing.catch(error => (error instanceof NoKey ? setLost(error) : setProblem(error.message)))
   }, [])
 
-  useEffect(
-    () =>
-      follow(
-        shown,
-        event => {
-          setLost(null)
-          if (event.type === 'hub') {
-            setHub(event.hub)
-          } else if (event.type === 'gone') {
-            show(null)
-          } else {
-            setMiddle(before => next(before, event))
-          }
-        },
-        setLost,
-      ),
-    [shown, show],
-  )
+  const project = shown && 'project' in shown ? shown.project : null
+  const followed = project === null ? shown : null // the list has all that the page of a project shows
+  useEffect(() => {
+    setMiddle(null)
+    setProblem(null)
+    return follow(
+      followed,
+      event => {
+        setLost(null)
+        if (event.type === 'hub') {
+          setHub(event.hub)
+        } else if (event.type === 'gone') {
+          go(null, true)
+        } else {
+          setMiddle(before => next(before, event))
+        }
+      },
+      setLost,
+    )
+  }, [followed, go])
   useCalls(hub, show)
   const session = shown && 'session' in shown ? shown.session : null
   const started = useMemo(() => {
@@ -116,29 +111,35 @@ export const App = () => {
     act(call<{ session: string }>(action, body).then(({ session }) => show({ session })))
   const openFile = (href: string) => act(call('file', { ...shown, href }))
   const tree = shown && treeOf(hub, shown)
+  const open = ({ shown: to, log }: Node) => (to ? show(to) : log && start('open', log))
   return (
     <OpenFile value={openFile}>
-      <div className={shown ? 'app' : 'app wide'}>
+      <div className={shown && project === null ? 'app' : 'app wide'}>
         <List
           hub={hub}
           shown={shown}
           show={show}
+          back={steps > 0 ? () => history.back() : null}
           start={start}
           look={() => act(call('look'))}
           showTools={() => setTools(true)}
         />
         {!shown ? (
-          <Overview hub={hub} show={show} />
+          <Overview hub={hub} open={open} />
+        ) : project !== null ? (
+          <ProjectPage hub={hub} folder={project} open={open} start={start} />
         ) : middle ? (
           <Started value={started}>
-            <Chat key={JSON.stringify(shown)} shown={shown} {...middle} tree={tree} show={show} act={act} />
+            <Chat key={JSON.stringify(shown)} shown={shown} {...middle} tree={tree} open={open} act={act} />
           </Started>
         ) : (
           <main>
             <p className="empty">One moment…</p>
           </main>
         )}
-        {shown && <Side files={middle?.files ?? null} tree={tree} shown={shown} show={show} openFile={openFile} />}
+        {shown && project === null && (
+          <Side files={middle?.files ?? null} tree={tree} shown={shown} open={open} openFile={openFile} />
+        )}
         <div className="messages">
           {lost && <p role="status">Agent Hub does not answer. Trying again…</p>}
           {problem && (

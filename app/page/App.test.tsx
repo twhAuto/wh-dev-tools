@@ -14,8 +14,8 @@ let breakOff: () => void
 
 const KEY = 'agent-hub-key'
 const row = (more: Partial<Row>): Row => ({
-  ...{ id: null, log: null, from: null, name: 'Old', folder: '/tea', last: Date.now() / 1000 - 7200 },
-  ...{ isInUse: false, is: null, hasNews: false, helpers: [], ...more },
+  ...{ id: null, log: null, from: null, agent: more.from ?? 'claude', name: 'Old', folder: '/tea' },
+  ...{ last: Date.now() / 1000 - 7200, isInUse: false, is: null, hasNews: false, helpers: [], ...more },
 })
 const HUB: HubState = {
   assistant: null,
@@ -71,6 +71,7 @@ beforeEach(() => {
   ;[calls, streams, answers] = [[], [], {}]
   sessionStorage.clear()
   sessionStorage.setItem(KEY, 'the key')
+  history.replaceState(null, '', '/')
   const serve = async (url: string, options: RequestInit = {}) => {
     const action = new URL(url, 'http://x').pathname.replace('/api/', '')
     if (action === 'events') {
@@ -124,10 +125,15 @@ const start = async () => {
   await say({ type: 'hub', hub: HUB })
   return user
 }
+/** Show the sessions of a project, without opening it. */
+const unfold = (name: string) => {
+  const summary = list().getByRole('button', { name }).closest('summary')!
+  summary.parentElement!.setAttribute('open', '') // a click does this in a browser
+}
 /** Open the first session, with these items in it. */
 const openChat = async (items: Item[] = [], state: Partial<ChatState> = {}) => {
   const user = await start()
-  await user.click(screen.getByText('tea'))
+  unfold('tea')
   await user.click(list().getByRole('button', { name: /Pot/ }))
   await waitFor(() => expect(streams).toHaveLength(2))
   await say({ type: 'hub', hub: HUB }, { type: 'all', items, state: { ...CHAT, ...state }, files: FILES })
@@ -180,7 +186,7 @@ test('a lost connection is found again, and the window shows the same session', 
 test('sessions open from the list: known ones at once, others through Agent Hub', async () => {
   const user = await start()
   answers.open = () => ({ body: { session: 's2' } })
-  await user.click(screen.getByText('tea'))
+  unfold('tea')
   await user.click(list().getByRole('button', { name: /Cup/ }))
   expect(last()).toEqual({ action: 'open', body: { project: '/tea', log: 'c1' } })
   await waitFor(() => expect(streams.at(-1)).toContain('session=s2'))
@@ -565,11 +571,42 @@ test('the title counts the sessions that need the owner, and Windows tells once'
 })
 
 test('a session that is gone leaves the window', async () => {
-  sessionStorage.setItem('agent-hub-shown', '{"session":"old"}')
+  history.replaceState({ shown: { session: 'old' }, steps: 0 }, '')
   await start()
   await say({ type: 'gone' })
   expect(screen.getByRole('heading', { name: 'Overview' })).toBeTruthy()
   await waitFor(() => expect(streams).toHaveLength(2))
+})
+
+/** The browser says a little later that it went back. */
+const moved = (go: () => unknown) =>
+  act(async () => {
+    const done = new Promise(resolve => window.addEventListener('popstate', resolve, { once: true }))
+    await go()
+    await done
+  })
+
+test('the back button goes through what was open, also the one of the mouse', async () => {
+  const user = await start()
+  const back = () => screen.getByRole('button', { name: 'Back' }) as HTMLButtonElement
+  const title = () => screen.getByRole('main').querySelector('h1')?.textContent
+  expect(back().disabled).toBe(true)
+  await user.click(list().getByRole('button', { name: 'tea' }))
+  expect(streams).toHaveLength(1) // the list has all that the page of a project shows
+  await user.click(list().getByRole('button', { name: /Pot/ }))
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s1'))
+  await say({ type: 'hub', hub: HUB }, { type: 'all', items: [], state: CHAT, files: FILES })
+  await user.click(list().getByRole('button', { name: /Pot/ })) // it is open already, and is no step
+  expect([title(), back().disabled]).toEqual(['Pot', false])
+  await moved(() => user.click(back()))
+  expect(title()).toBe('tea')
+  await moved(() => history.back()) // what a browser does for the mouse
+  expect([title(), back().disabled]).toEqual(['Overview', true])
+  await moved(() => history.forward())
+  expect(title()).toBe('tea')
+  cleanup()
+  await start() // the window is loaded again
+  expect([title(), back().disabled]).toEqual(['tea', false])
 })
 
 const HELPER: Helper = {
@@ -613,6 +650,58 @@ test('the overview shows who started whom, and opens each of them', async () => 
   expect(list().getByRole('button', { name: /Pot.*at work \+3/ })).toBeTruthy()
   await user.click(within(main).getByRole('button', { name: /Look in the kitchen/ }))
   await waitFor(() => expect(streams.at(-1)).toContain('session=s1&helper=h2'))
+})
+
+test('a project shows its tree, with the sessions of other programs and the projects in it', async () => {
+  const user = await start()
+  const [tea] = busy().projects!
+  const sessions = [
+    row({ log: 'c1', from: 'codex', name: 'Cup' }),
+    row({ log: 'c2', from: 'claude', name: null, isInUse: true }),
+    ...tea.sessions,
+  ]
+  const pot = {
+    ...tea,
+    name: 'lid',
+    folder: '/tea/lid',
+    sessions: [row({ id: 's9', name: 'Knob', folder: '/tea/lid' })],
+  }
+  const hub = { ...busy(), projects: [{ ...tea, sessions }, pot, { ...tea, name: 'milk', folder: '/milk' }] }
+  await user.click(list().getByRole('button', { name: 'tea' }))
+  await say({ type: 'hub', hub })
+  const main = within(screen.getByRole('main'))
+  expect(treeIn(screen.getByRole('main').querySelector('.tree')!)).toEqual([
+    [
+      'tea',
+      [
+        [
+          'Pot',
+          [
+            ['AH-5: tea', ['pot']],
+            ['Look for tea', ['Look in the kitchen']],
+          ],
+        ],
+        'Cup',
+        'Without a name',
+        ['lid', [undefined]], // only how many are in it, because none of them is at work
+      ],
+    ],
+  ])
+  expect(main.getByRole('button', { name: /Cup.*Codex.*not at work, 2 h ago/ }).className).toBe('agent codex')
+  expect(main.getByRole('button', { name: /Without a name.*in use elsewhere/ })).toBeTruthy()
+  answers.open = () => ({ body: { session: 's2' } })
+  await user.click(main.getByRole('button', { name: /Cup/ }))
+  expect(last()).toEqual({ action: 'open', body: { project: '/tea', log: 'c1' } })
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s2'))
+})
+
+test('a new session starts from the page of a project', async () => {
+  const user = await start()
+  answers.new = () => ({ body: { session: 's3' } })
+  await user.click(list().getByRole('button', { name: 'tea' }))
+  await user.click(await screen.findByRole('button', { name: 'New session' }))
+  expect(last()).toEqual({ action: 'new', body: { project: '/tea' } })
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s3'))
 })
 
 test('a task from outside is shown on its own, and sessions that do something come first', async () => {
@@ -679,14 +768,11 @@ test('many agents that are done are folded away, but never one that is at work',
   expect(jobs()).toBe(9)
   const done = many.map(one => ({ ...one, state: 'done' as const }))
   const sessions = [row({ id: 's1', name: 'Pot', helpers: done })]
-  sessionStorage.clear()
-  cleanup()
-  sessionStorage.setItem(KEY, 'the key')
-  await start()
+  await user.click(list().getByRole('button', { name: /Overview/ }))
   await say({ type: 'hub', hub: { ...HUB, projects: [{ ...HUB.projects![0], sessions }] } })
   const main = within(screen.getByRole('main'))
   expect(main.queryByRole('button', { name: /Job/ })).toBeNull() // the overview is about what goes on now
-  await userEvent.click(main.getByRole('button', { name: '9 agents that are done' }))
+  await userEvent.click(main.getByRole('button', { name: '9 not at work' }))
   expect(main.getAllByRole('button', { name: /Job/ })).toHaveLength(9)
 })
 

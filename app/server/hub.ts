@@ -200,7 +200,8 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     const is = this.chats.get(id)?.state().is ?? null
     const from = fromOf(session, !fs.existsSync(this.#folder(id)))
     const helpers = this.#helpers.get(id)?.list ?? []
-    return { id, log: null, from, name, folder, last, isInUse: false, is, hasNews: this.#news.has(id), helpers }
+    const hasNews = this.#news.has(id)
+    return { id, log: null, from, agent: 'claude', name, folder, last, isInUse: false, is, hasNews, helpers }
   }
 
   /** The session that goes on with one of Claude Code. */
@@ -234,9 +235,9 @@ export class Hub extends EventEmitter<{ changed: [] }> {
         : own.some(({ id, from }) => from === 'codex' && this.#sessions.get(id ?? '')?.codex?.log === log.log)
     const others = sessions
       .filter(log => !isOwn(log))
-      .map(({ agent: from, id, in_use: isInUse, ...log }): Row => {
+      .map(({ agent, id, in_use: isInUse, ...log }): Row => {
         const { name: title, folder: place, last: used } = log
-        const row = { id: null, log: id, from, name: title, folder: place, last: used, isInUse }
+        const row = { id: null, log: id, from: agent, agent, name: title, folder: place, last: used, isInUse }
         return { ...row, is: null, hasNews: false, helpers: [] }
       })
     const shown = [...own, ...others].sort((a, b) => b.last - a.last)

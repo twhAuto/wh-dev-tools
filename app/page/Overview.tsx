@@ -1,11 +1,10 @@
 // The middle when no session is open: everything that Agent Hub leads, as one tree.
 import type { HubState } from '../shared/types.ts'
-import type { Shown } from './api.ts'
 import { Mark, PROVIDERS } from './Mark.tsx'
-import { hubNode, runNode } from './tree.ts'
+import { type Node, hubNode, runNode } from './tree.ts'
 import { Tree } from './Tree.tsx'
 
-export const Overview = ({ hub, show }: { hub: HubState; show: (shown: Shown) => void }) => {
+export const Overview = ({ hub, open }: { hub: HubState; open: (node: Node) => void }) => {
   const others = hub.runs.filter(({ session }) => !session)
   return (
     <main className="overview hub">
@@ -18,12 +17,12 @@ export const Overview = ({ hub, show }: { hub: HubState; show: (shown: Shown) =>
         ))}
       </header>
       <div className="log">
-        <Tree nodes={[hubNode(hub)]} shown={null} show={show} />
+        <Tree nodes={[hubNode(hub)]} shown={null} open={open} />
         <p className="hint">Pick a session, or start one with + beside a project.</p>
         {others.length > 0 && (
           <section>
             <h2>Split tasks from outside these sessions</h2>
-            <Tree nodes={others.map(runNode)} shown={null} show={show} />
+            <Tree nodes={others.map(runNode)} shown={null} open={open} />
           </section>
         )}
       </div>

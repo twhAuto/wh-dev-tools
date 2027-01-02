@@ -11,14 +11,14 @@ const SIGNS = { done: '✓', failed: '✗', stopped: '–', next: '·' }
 type Props = {
   nodes: Node[]
   shown: Shown | null
-  show: (shown: Shown) => void
+  open: (node: Node) => void
   /** How many to show, besides those at work and what is open. */
   few?: number
   isTop?: boolean
 }
 
-const Agent = ({ node, shown, show }: { node: Node } & Pick<Props, 'shown' | 'show'>) => {
-  const { name, layer, agent, sign, about, reason, shown: own } = node
+const Agent = ({ node, shown, open }: { node: Node } & Pick<Props, 'shown' | 'open'>) => {
+  const { name, layer, agent, sign, about, reason, shown: own, log } = node
   const text = (
     <>
       <span className="name">
@@ -37,8 +37,8 @@ const Agent = ({ node, shown, show }: { node: Node } & Pick<Props, 'shown' | 'sh
   )
   const title = [name, reason].filter(Boolean).join('\n')
   const look = `agent ${agent ?? 'task'}`
-  return own ? (
-    <button type="button" className={look} title={title} aria-current={isSame(own, shown)} onClick={() => show(own)}>
+  return own || log ? (
+    <button type="button" className={look} title={title} aria-current={isSame(own, shown)} onClick={() => open(node)}>
       {text}
     </button>
   ) : (
@@ -48,7 +48,7 @@ const Agent = ({ node, shown, show }: { node: Node } & Pick<Props, 'shown' | 'sh
   )
 }
 
-export const Tree = ({ nodes, shown, show, few = FEW, isTop = true }: Props) => {
+export const Tree = ({ nodes, shown, open, few = FEW, isTop = true }: Props) => {
   const [isAll, setAll] = useState(false)
   const isNeeded = (node: Node) => isBusy(node) || (shown !== null && pathTo(node, shown).length > 0)
   const some = nodes.filter((node, place) => isAll || place < few || isNeeded(node))
@@ -57,16 +57,16 @@ export const Tree = ({ nodes, shown, show, few = FEW, isTop = true }: Props) => 
     <ul className="tree">
       {some.map(node => (
         <li key={node.key}>
-          <Agent node={node} shown={shown} show={show} />
+          <Agent node={node} shown={shown} open={open} />
           {node.inside.length > 0 && (
-            <Tree nodes={node.inside} shown={shown} show={show} few={isTop || isBusy(node) ? FEW : 0} isTop={false} />
+            <Tree nodes={node.inside} shown={shown} open={open} few={isTop || isBusy(node) ? FEW : 0} isTop={false} />
           )}
         </li>
       ))}
       {more > 0 && (
         <li>
           <button type="button" className="link" onClick={() => setAll(true)}>
-            {more} {some.length > 0 ? 'more' : 'agents that are done'}
+            {more} {some.length > 0 ? 'more' : 'not at work'}
           </button>
         </li>
       )}

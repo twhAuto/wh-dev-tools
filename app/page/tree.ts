@@ -1,5 +1,5 @@
 // Who started whom: Agent Hub, its sessions, their workers and sub-agents, and the sub-agents of those.
-import type { Helper, HubState, Row, Run } from '../shared/types.ts'
+import type { Helper, HubState, Project, Row, Run } from '../shared/types.ts'
 import type { Shown } from './api.ts'
 import type { Provider } from './Mark.tsx'
 
@@ -7,13 +7,15 @@ export type Sign = 'working' | 'waiting' | 'news' | 'done' | 'failed' | 'stopped
 export type Node = {
   key: string
   name: string
-  layer: 'Agent Hub' | 'Session' | 'Split task' | 'Worker' | 'Sub-agent'
-  /** Null for a split task, which only holds its workers. */
+  layer: 'Agent Hub' | 'Project' | 'Session' | 'Split task' | 'Worker' | 'Sub-agent'
+  /** Null for a project and a split task, which only hold others. */
   agent: Provider | 'hub' | null
   sign: Sign
   about: string
   reason?: string
   shown: Shown | null
+  /** A session that was not opened in Agent Hub yet, and its project. */
+  log?: { project: string; log: string }
   inside: Node[]
 }
 
@@ -41,12 +43,12 @@ const helperNode = (session: string, helper: Helper, all: Helper[]): Node => ({
   inside: all.filter(({ parent }) => parent === helper.id).map(one => helperNode(session, one, all)),
 })
 
-/** A session with everything that it started. Every session of Agent Hub runs on Claude Code. */
-export const sessionNode = ({ runs }: HubState, { id, name, is, hasNews, helpers }: Row): Node => {
+/** A session with everything that it started. */
+export const sessionNode = ({ runs }: HubState, { id, name, agent, is, hasNews, helpers }: Row): Node => {
   const known = new Set(helpers.map(one => one.id))
   const sign = hasNews && is !== 'waiting' ? 'news' : is === 'background' ? 'working' : (is ?? 'idle')
   return {
-    ...{ key: id!, name: name ?? 'New session', layer: 'Session', agent: 'claude', sign, shown: { session: id! } },
+    ...{ key: id!, name: name ?? 'New session', layer: 'Session', agent, sign, shown: { session: id! } },
     about: `${hasNews && is !== 'waiting' ? 'new, ' : ''}${SESSION[is ?? 'idle']}`,
     inside: [
       ...runs.filter(({ session }) => session === id).map(runNode),
@@ -62,19 +64,68 @@ export const isBusy = (node: Node): boolean =>
 export const atWork = ({ inside }: Node): number =>
   inside.reduce((sum, one) => sum + (one.agent && one.sign === 'working' ? 1 : 0) + atWork(one), 0)
 
-/** Agent Hub with its sessions: first those that do something, then the latest. */
+/** First those that need the owner, then those at work, those with news, and the others as they were. */
+const inOrder = (nodes: Node[]) => {
+  const first = (node: Node) => (node.sign === 'waiting' ? 0 : isBusy(node) ? 1 : node.sign === 'news' ? 2 : 3)
+  return [...nodes].sort((a, b) => first(a) - first(b))
+}
+
+const inAll = (nodes: Node[]) => {
+  const busy = nodes.filter(isBusy).length
+  return busy ? `${busy} ${busy === 1 ? 'session' : 'sessions'} at work` : 'nothing is at work'
+}
+
+/** How long ago something was. */
+export const age = (last: number) => {
+  const minutes = Math.max(0, Math.round((Date.now() / 1000 - last) / 60))
+  const hours = Math.round(minutes / 60)
+  return minutes < 60 ? `${minutes} min` : hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} days`
+}
+
+const around = (all: Project[], one: Project) => all.find(({ folder }) => folder === one.folder.replace(/\/[^/]*$/, ''))
+
+/** The projects directly inside one. */
+export const inside = (all: Project[], project: Project) => all.filter(one => around(all, one) === project)
+
+/** When something was last done in a project, or in one inside it. */
+export const lastIn = (all: Project[], project: Project): number =>
+  Math.max(project.last, ...inside(all, project).map(one => lastIn(all, one)))
+
+/** The projects that are in no other one, latest first. */
+export const outermost = (all: Project[]) =>
+  all.filter(one => !around(all, one)).sort((a, b) => lastIn(all, b) - lastIn(all, a))
+
+/** A project with its sessions, also those that Agent Hub only knows from their logs, and the projects in it. */
+export const projectNode = (hub: HubState, project: Project): Node => {
+  const { folder, name } = project
+  const sessions = project.sessions.map((row): Node => {
+    if (row.id) {
+      const node = sessionNode(hub, row)
+      return { ...node, about: node.sign === 'idle' ? `${node.about}, ${age(row.last)} ago` : node.about }
+    }
+    const about = row.isInUse ? 'in use elsewhere' : `not at work, ${age(row.last)} ago`
+    return {
+      ...{ key: row.log!, name: row.name ?? 'Without a name', layer: 'Session', agent: row.agent, sign: 'idle', about },
+      ...{ shown: null, log: { project: folder, log: row.log! }, inside: [] },
+    }
+  })
+  const others = inside(hub.projects ?? [], project).map(one => projectNode(hub, one))
+  return {
+    ...{ key: folder, name, layer: 'Project', agent: null, shown: { project: folder } },
+    ...{ sign: [...sessions, ...others].some(isBusy) ? 'working' : 'idle', about: inAll(sessions) },
+    inside: [...inOrder(sessions), ...inOrder(others)],
+  }
+}
+
+/** Agent Hub with its sessions. */
 export const hubNode = (hub: HubState): Node => {
   const rows = ownRows(hub).sort((a, b) => b.last - a.last)
   const nodes = rows.map(row => ({ ...sessionNode(hub, row), where: row.folder.split('/').at(-1) }))
-  const first = (node: Node) => (node.sign === 'waiting' ? 0 : isBusy(node) ? 1 : node.sign === 'news' ? 2 : 3)
-  const inside = nodes
-    .sort((a, b) => first(a) - first(b))
-    .map(({ where, ...node }) => ({ ...node, about: `${node.about}, in ${where}` }))
-  const busy = inside.filter(isBusy).length
+  const inside = inOrder(nodes.map(({ where, ...node }) => ({ ...node, about: `${node.about}, in ${where}` })))
   return {
     ...{ key: 'hub', name: 'Agent Hub', layer: 'Agent Hub', agent: 'hub', shown: null, inside },
-    sign: busy ? 'working' : 'idle',
-    about: busy ? `${busy} ${busy === 1 ? 'session' : 'sessions'} at work` : 'nothing is at work',
+    sign: inside.some(isBusy) ? 'working' : 'idle',
+    about: inAll(inside),
   }
 }
 
@@ -87,7 +138,8 @@ export const treeOf = (hub: HubState, shown: Shown): Node | null => {
 }
 
 export const isSame = (one: Shown | null, other: Shown | null) => {
-  const all = ({ session, helper, run, part }: Record<string, string>) => [session, helper, run, part].join()
+  const all = (place: Record<string, string>) =>
+    ['project', 'session', 'helper', 'run', 'part'].map(one => place[one]).join()
   return one !== null && other !== null && all(one as never) === all(other as never)
 }
 
