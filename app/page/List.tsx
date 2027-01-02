@@ -5,7 +5,8 @@ import type { HubState, Project, Row } from '../shared/types.ts'
 import type { Shown } from './api.ts'
 import { Limit } from './Limit.tsx'
 
-const AGENTS = { claude: 'Claude', codex: 'Codex' }
+/** Where a session was started. Those of Agent Hub come first. */
+export const KINDS = { hub: 'Agent Hub', claude: 'Claude Code', codex: 'Codex' }
 const STATES = {
   working: 'at work',
   background: 'at work',
@@ -34,13 +35,12 @@ const Session = ({ row, isShown, open }: { row: Row; isShown: boolean; open: () 
       className="row"
       aria-current={isShown}
       onClick={open}
-      title={`${name}\n${row.folder}${row.log ? `\nIn the terminal: ${row.agent === 'codex' ? 'codex resume' : 'claude --resume'} ${row.log}` : ''}`}
+      title={`${name}\n${row.folder}${row.log ? `\nIn the terminal: ${row.from === 'codex' ? 'codex resume' : 'claude --resume'} ${row.log}` : ''}`}
     >
       <span className={`dot ${row.is ?? ''} ${row.hasNews ? 'news' : ''}`} />
       <span className="name">{name}</span>
       <span className="hint">
         {row.hasNews && 'new, '}
-        {row.agent === 'codex' && `${AGENTS.codex}, `}
         {about}
       </span>
     </button>
@@ -117,14 +117,26 @@ export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
           +
         </button>
       </summary>
-      {project.sessions.map(row => (
-        <Session
-          key={row.id ?? row.log}
-          row={row}
-          isShown={isShown(row)}
-          open={() => (row.id ? show({ session: row.id }) : start('open', { project: project.folder, log: row.log }))}
-        />
-      ))}
+      {Object.entries(KINDS).map(([kind, name]) => {
+        const rows = project.sessions.filter(({ from }) => (from ?? 'hub') === kind)
+        return (
+          rows.length > 0 && (
+            <section key={kind} aria-label={`${name} sessions in ${project.name}`}>
+              <h3 className={`kind ${kind}`}>{name}</h3>
+              {rows.map(row => (
+                <Session
+                  key={row.id ?? row.log}
+                  row={row}
+                  isShown={isShown(row)}
+                  open={() =>
+                    row.id ? show({ session: row.id }) : start('open', { project: project.folder, log: row.log })
+                  }
+                />
+              ))}
+            </section>
+          )
+        )
+      })}
       {project.sessions.length === 0 && <p className="hint">No sessions yet.</p>}
       {inside(project).map(group)}
     </details>

@@ -14,7 +14,7 @@ let breakOff: () => void
 
 const KEY = 'agent-hub-key'
 const row = (more: Partial<Row>): Row => ({
-  ...{ id: null, log: null, agent: 'claude', name: 'Old', folder: '/tea', last: Date.now() / 1000 - 7200 },
+  ...{ id: null, log: null, from: null, name: 'Old', folder: '/tea', last: Date.now() / 1000 - 7200 },
   ...{ isInUse: false, is: null, hasNews: false, ...more },
 })
 const HUB: HubState = {
@@ -22,7 +22,7 @@ const HUB: HubState = {
   projects: [
     {
       ...{ name: 'tea', folder: '/tea', last: Date.now() / 1000 },
-      sessions: [row({ id: 's1', name: 'Pot' }), row({ log: 'c1', agent: 'codex', name: 'Cup' })],
+      sessions: [row({ id: 's1', name: 'Pot' }), row({ log: 'c1', from: 'codex', name: 'Cup' })],
     },
   ],
   problem: null,
@@ -50,7 +50,16 @@ const HUB: HubState = {
   ],
 }
 const CHAT: ChatState = {
-  ...{ kind: 'chat', from: null, is: 'idle', name: 'Pot', folder: '/tea', mode: 'manual', model: null },
+  ...{
+    kind: 'chat',
+    from: null,
+    isUntouched: true,
+    is: 'idle',
+    name: 'Pot',
+    folder: '/tea',
+    mode: 'manual',
+    model: null,
+  },
   models: [
     { value: 'default', name: 'Default', about: '' },
     { value: 'small', name: 'Small', about: 'Fast' },
@@ -364,20 +373,40 @@ test('the agents show their version, their button and the command behind it', as
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
+test('the sessions of Agent Hub, Claude Code and Codex are apart, and the open one says what it is', async () => {
+  await openChat()
+  const sessions = [
+    ...[row({ log: 'c2', from: 'claude', name: 'Bag' }), row({ log: 'c1', from: 'codex', name: 'Cup' })],
+    ...[row({ id: 's2', from: 'claude', name: 'Lid' }), row({ id: 's1', name: 'Pot' })],
+  ]
+  await say({ type: 'hub', hub: { ...HUB, projects: [{ ...HUB.projects![0], sessions }] } })
+  const names = (kind: string) =>
+    within(screen.getByRole('region', { name: `${kind} sessions in tea` }))
+      .getAllByRole('button')
+      .map(one => one.querySelector('.name')?.textContent)
+  expect([names('Agent Hub'), names('Claude Code'), names('Codex')]).toEqual([['Pot'], ['Bag', 'Lid'], ['Cup']])
+  const header = within(screen.getByRole('main')).getByRole('heading', { level: 1 }).parentElement
+  expect(header?.textContent).toContain('Agent Hub session')
+  await say({ type: 'state', state: { ...CHAT, from: 'claude' } })
+  expect(header?.textContent).toContain('Claude Code session')
+})
+
 test('before the first message to an earlier session, the page says where it goes on', async () => {
   await openChat()
-  expect(screen.queryByText(/earlier/)).toBeNull()
+  expect(screen.queryByText(/Your message/)).toBeNull()
   await say({ type: 'state', state: { ...CHAT, from: 'claude' } })
-  expect(screen.getByText(/earlier Claude Code session.*same session/)).toBeTruthy()
+  expect(screen.getByText(/Your message goes on in this same Claude Code session/)).toBeTruthy()
   await say({ type: 'state', state: { ...CHAT, from: 'codex' } })
-  expect(screen.getByText(/earlier Codex session.*new Claude Code session/)).toBeTruthy()
+  expect(screen.getByText(/Your message starts a new session in Agent Hub/)).toBeTruthy()
+  await say({ type: 'state', state: { ...CHAT, from: 'claude', isUntouched: false } })
+  expect(screen.queryByText(/Your message/)).toBeNull()
 })
 
 test('a repository is shown inside the folder that holds it, and the latest comes first', async () => {
   await start()
   const project = (folder: string, last: number, name: string | null = null) => ({
     ...{ name: folder.split('/').at(-1)!, folder, last: Date.now() / 1000 - last },
-    sessions: name ? [row({ log: name, name, folder })] : [],
+    sessions: name ? [row({ log: name, from: 'claude', name, folder })] : [],
   })
   const projects = [
     ...[project('/src/tea/pot', 3600), project('/src/milk', 7200, 'Cow'), project('/src/tea', 10_800, 'Leaves')],

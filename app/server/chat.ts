@@ -27,6 +27,8 @@ export type Session = {
   project: string
   mode: Mode
   model: string | null
+  /** Where it was started, or null for Agent Hub. */
+  from: Agent | null
   /** An earlier Codex session that this one goes on with. */
   codex: { name: string | null; folder: string; log: string } | null
   isAssistant: boolean
@@ -64,6 +66,9 @@ const answerOf = ({ behavior, updatedInput, updatedPermissions, message }: Any):
   ...(updatedInput?.answers && { answers: updatedInput.answers }),
 })
 
+/** Where the session was started. One that goes on with a Codex session is a new one from its first message on. */
+export const fromOf = ({ from, codex }: Session, isUntouched: boolean) => (codex && isUntouched ? 'codex' : from)
+
 /** Events: `item` with each new or changed item, and `state` when anything that `state()` returns changed. */
 export class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
   readonly session: Session
@@ -84,17 +89,14 @@ export class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
   #choices = new Map<string, Any>() // new modes and models that the program did not accept yet
   #others = new Set<string>() // what it asked that Agent Hub does not know
   #message = '' // the one that streams in
-  #from: Agent | null = null
+  #isUntouched: boolean
 
   constructor(options: Options) {
     super()
     this.#options = options
     this.session = options.session
     this.home = options.home
-    const { claude, codex } = options.session
-    if (!fs.existsSync(this.home)) {
-      this.#from = codex ? 'codex' : claude ? 'claude' : null // the folder comes with the first message
-    }
+    this.#isUntouched = !fs.existsSync(options.home) // the folder comes with the first message
   }
 
   get items(): Item[] {
@@ -110,7 +112,10 @@ export class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
     const isWaiting = this.items.some(item => 'isOpen' in item && item.isOpen)
     const isBusy = this.#isWorking ? 'working' : this.#background.size > 0 ? 'background' : 'idle'
     const is = isWaiting ? 'waiting' : isBusy
-    return { kind: 'chat', from: this.#from, is, name, folder, mode: this.#current ?? mode, model, models: this.models }
+    return {
+      ...{ kind: 'chat', is, name, folder, mode: this.#current ?? mode, model, models: this.models },
+      ...{ from: fromOf(this.session, this.#isUntouched), isUntouched: this.#isUntouched },
+    }
   }
 
   /** Show which models there are. What the chat's own program says comes first. */
@@ -255,7 +260,7 @@ export class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
 
   #follow(program: Program) {
     this.#program = program
-    this.#from = null
+    this.#isUntouched = false
     this.#requests = 0
     program.on('line', line => this.#line(line))
     program.on('sent', message => this.#sent(message))

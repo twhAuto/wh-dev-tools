@@ -39,10 +39,14 @@ sessions. **+** starts a session, and **Another folder…** starts one anywhere 
 neither tickets nor Git. A session is listed under the folder in which it started, and repositories
 are shown inside the folder that holds them if a session started there.
 
-Earlier sessions from the terminal and VS Code are listed, too. What you write in one of Claude Code
-goes on in that same session: it knows all that was said, and your messages are also there when you
-open it in the terminal or VS Code again. For a Codex session, a new Claude session reads its log
-first. The page says which of the two it is before your first message.
+In each project, the sessions stand under the name of the program in which they were started. The open
+session has that name next to its title. It stays the same when you go on with a session in the app:
+
+| Name | Where it was started | What your first message in the app does |
+| --- | --- | --- |
+| **Agent Hub** | in the app | starts the session |
+| **Claude Code** | in the terminal or VS Code | goes on in that same session, which knows all that was said; you can still open it in the terminal or VS Code |
+| **Codex** | in Codex | starts a new session under **Agent Hub**, which reads the Codex log first; the Codex session stays as it is |
 
 **In the middle** is the chat. Below it you choose the model and how often the session asks before it
 changes a file or runs a command. **Allow for this chat** is forgotten when the session's program

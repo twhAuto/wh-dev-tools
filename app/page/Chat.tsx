@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Answer, Ask, ChatState, Item, Mode, ShownState } from '../shared/types.ts'
 import { type Shown, call } from './api.ts'
 import { ItemView, MODES } from './Items.tsx'
+import { KINDS } from './List.tsx'
 
 const STATES = {
   idle: '',
@@ -13,9 +14,8 @@ const STATES = {
 }
 const FROM = {
   claude:
-    'This is an earlier Claude Code session. Your message goes on in the same session, which knows all that was said. For something new, start a session with + instead.',
-  codex:
-    'This is an earlier Codex session. Your message starts a new Claude Code session, which reads the Codex log first.',
+    'Your message goes on in this same Claude Code session, which knows all that was said. For something new, start a session with + instead.',
+  codex: 'Your message starts a new session in Agent Hub, which reads the log of this Codex session first.',
 }
 const NEAR = 80 // pixels from the end that still count as the end
 
@@ -89,7 +89,7 @@ const Composer = ({ session, state, act }: { session: string; state: ChatState; 
   return (
     <footer>
       {asked && <Question ask={asked.ask} answer={answer} />}
-      {state.from && <p className="hint">{FROM[state.from]}</p>}
+      {state.from && state.isUntouched && <p className="hint">{FROM[state.from]}</p>}
       <textarea
         rows={3}
         aria-label="Message"
@@ -162,6 +162,7 @@ export const Chat = ({ shown, items, state, act }: Props) => {
     <main>
       <header>
         <h1>{state.name ?? 'New session'}</h1>
+        {isChat && <span className={`kind ${state.from ?? 'hub'}`}>{KINDS[state.from ?? 'hub']} session</span>}
         <span className="hint">{isChat ? state.folder : state.about}</span>
       </header>
       <div

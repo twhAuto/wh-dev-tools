@@ -18,7 +18,7 @@ import {
   readProjects,
 } from '../../extension/lib/hub.js'
 import type { Agent, Ask, Files, HubState, Model, Project, Row } from '../shared/types.ts'
-import { Chat, type Session } from './chat.ts'
+import { Chat, fromOf, type Session } from './chat.ts'
 import { ask, which } from './computer.ts'
 import { type Limits, SLICE } from './program.ts'
 import { type Settings, keep, readSettings, root, writeJson } from './settings.ts'
@@ -89,13 +89,21 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     this.#limits = limits === undefined ? { memory, cores } : limits
   }
 
+  /** Where a session was started that was saved without it. The log of one that only went on here is older. */
+  async #origin({ id, claude, codex }: Session): Promise<Session['from']> {
+    const log = codex ? null : await findLog(claude)
+    const made = (file: string) => fs.statSync(file).birthtimeMs
+    return log && made(log) < made(this.#folder(id)) ? 'claude' : null
+  }
+
   /** Find the sessions, and go on with those that are at work. */
   async start() {
     const folder = path.join(root(), 'sessions')
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 })
     for (const id of fs.readdirSync(folder)) {
       try {
-        this.#sessions.set(id, JSON.parse(fs.readFileSync(path.join(folder, id, 'session.json'), 'utf8')))
+        const session = JSON.parse(fs.readFileSync(path.join(folder, id, 'session.json'), 'utf8'))
+        this.#sessions.set(id, { from: await this.#origin(session), ...session })
       } catch {
         continue // nothing was sent in it
       }
@@ -184,7 +192,8 @@ export class Hub extends EventEmitter<{ changed: [] }> {
   #row(session: Session): Row {
     const { id, name, folder, last } = session
     const is = this.chats.get(id)?.state().is ?? null
-    return { id, log: null, agent: 'claude', name, folder, last, isInUse: false, is, hasNews: this.#news.has(id) }
+    const from = fromOf(session, !fs.existsSync(this.#folder(id)))
+    return { id, log: null, from, name, folder, last, isInUse: false, is, hasNews: this.#news.has(id) }
   }
 
   /** The projects, latest first, with the folders in which a session was only started here. */
@@ -206,12 +215,16 @@ export class Hub extends EventEmitter<{ changed: [] }> {
       .filter(one => one.project === folder && !one.isAssistant)
       .map(one => ({ ...this.#row(one), last: Math.max(one.last, logs.get(one.claude ?? '') ?? 0) }))
       .filter(one => one.last > now() - SHOWN)
-    const isOwn = (log: Log) => log.agent === 'claude' && all.some(one => one.claude === log.id)
+    // A Codex session is listed beside the one that goes on with it, from that one's first message on.
+    const isOwn = (log: Log) =>
+      log.agent === 'claude'
+        ? all.some(one => one.claude === log.id)
+        : own.some(({ id, from }) => from === 'codex' && this.#sessions.get(id ?? '')?.codex?.log === log.log)
     const others = sessions
       .filter(log => !isOwn(log))
-      .map(({ agent, id, in_use: isInUse, ...log }): Row => {
+      .map(({ agent: from, id, in_use: isInUse, ...log }): Row => {
         const { name: title, folder: place, last: used } = log
-        return { id: null, log: id, agent, name: title, folder: place, last: used, isInUse, is: null, hasNews: false }
+        return { id: null, log: id, from, name: title, folder: place, last: used, isInUse, is: null, hasNews: false }
       })
     const shown = [...own, ...others].sort((a, b) => b.last - a.last)
     return { name, folder, last: Math.max(last, shown[0]?.last ?? 0), sessions: shown }
@@ -342,7 +355,7 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     }
     const session: Session = {
       ...{ id: randomUUID(), claude: null, name: null, mode: this.settings.mode, model: null },
-      ...{ codex: null, isAssistant: false, last: now() },
+      ...{ from: null, codex: null, isAssistant: false, last: now() },
       ...fields,
     }
     this.#sessions.set(session.id, session)
@@ -370,7 +383,9 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     const old = [...this.#sessions.values()].find(one => one.claude === id)
     // The worktree of a finished task may be gone. The session can go on in the project itself.
     const place = isFolder(folder) ? folder : project
-    return old?.id ?? this.#make({ folder: place, project, name, last, claude: isSessionId(id) ? id : null })
+    return (
+      old?.id ?? this.#make({ folder: place, project, name, last, from: 'claude', claude: isSessionId(id) ? id : null })
+    )
   }
 
   openAssistant(isNew: boolean) {

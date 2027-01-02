@@ -48,8 +48,10 @@ export type Item =
 /** What is shown in the middle: a chat, or a worker, which takes no messages. */
 export type ChatState = {
   kind: 'chat'
-  /** Whose earlier session this is, until the first message from here. */
+  /** Where the session was started, like in the list. */
   from: Agent | null
+  /** Whether nothing was sent to it from here yet. */
+  isUntouched: boolean
   is: Is
   name: string | null
   folder: string
@@ -68,7 +70,8 @@ export type Agent = 'claude' | 'codex'
 export type Row = {
   id: string | null
   log: string | null
-  agent: Agent
+  /** Where the session was started, or null for Agent Hub. It stays the same when the session goes on here. */
+  from: Agent | null
   name: string | null
   folder: string
   last: number

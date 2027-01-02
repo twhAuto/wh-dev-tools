@@ -247,6 +247,24 @@ h2 {
   margin: 0 0 6px;
   font-size: 13px;
 }
+.kind {
+  margin: 0;
+  color: var(--quiet);
+  font-size: 12px;
+  font-weight: 600;
+}
+.kind.hub {
+  color: var(--accent);
+}
+.projects .kind {
+  padding: 6px 8px 2px;
+}
+main header .kind {
+  flex: none;
+  padding: 1px 8px;
+  border: 1px solid;
+  border-radius: 10px;
+}
 .log {
   flex: 1;
   overflow-y: auto;

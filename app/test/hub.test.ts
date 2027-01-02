@@ -180,13 +180,43 @@ test('an earlier session goes on in its folder, or in the project when that is g
     const chat = await hub.chat(id)
     assert.deepEqual([chat.session.claude, chat.session.folder, chat.session.name], [session, project, 'Old'])
     assert.equal(hub.openLog(project, session), id) // the same one
-    assert.equal(chat.state().from, 'claude')
   }
-  const chat = await hub.chat(hub.openLog(project, sessions[0]))
-  await hub.send(chat.session.id, 'hello', { trusts: project })
-  assert.equal(chat.state().from, null) // it is a session of Agent Hub from here on
-  assert.equal(rows(hub).length, 2) // each is listed once
+  assert.deepEqual(
+    rows(hub).map(({ from }) => from),
+    ['claude', 'claude'],
+  ) // each is listed once
   assert.throws(() => hub.openLog(project, 'unknown'), /no longer in the list/)
+})
+
+test('a Claude Code session stays one when it goes on here', async () => {
+  const logs = path.join(home, '.claude/projects/tea')
+  fs.mkdirSync(logs, { recursive: true })
+  fs.writeFileSync(path.join(logs, `${CLAUDE}.jsonl`), '')
+  listed([{ id: CLAUDE }])
+  const first = await open()
+  await first.readProjects()
+  const old = await first.chat(first.openLog(project, CLAUDE))
+  assert.deepEqual([old.state().from, old.state().isUntouched], ['claude', true])
+  await first.send(old.session.id, 'hello', { trusts: project })
+  assert.deepEqual([old.state().from, old.state().isUntouched], ['claude', false])
+  const { chat: own } = await begin(first, 'hello')
+  await until(() => [old, own].every(chat => chat.state().is === 'idle' && chat.session.claude))
+  const kinds = async (hub: Hub) => {
+    await hub.readProjects()
+    return Object.fromEntries(rows(hub).map(({ id, from }) => [id, from]))
+  }
+  const right = { [old.session.id]: 'claude', [own.session.id]: null }
+  assert.deepEqual(await kinds(first), right)
+  first.end()
+  assert.deepEqual(await kinds(await open()), right)
+  // The first version did not write down where a session was started.
+  own.session.claude = CLAUDE.replaceAll('1', 'a')
+  fs.writeFileSync(path.join(logs, `${own.session.claude}.jsonl`), '') // newer than the folder of its session
+  for (const { session } of [old, own]) {
+    const { from, ...saved } = session
+    fs.writeFileSync(path.join(home, 'agent-hub/sessions', session.id, 'session.json'), JSON.stringify(saved))
+  }
+  assert.deepEqual(await kinds(await open()), right)
 })
 
 test('a session that is open elsewhere is only taken over after yes', async () => {
@@ -246,6 +276,8 @@ test('a Codex session goes on in a chat that is told where its log is', async ()
   const hub = await open()
   await hub.readProjects()
   const id = hub.openLog(project, 'codex-1')
+  const kinds = () => rows(hub).map(row => [row.id, row.from])
+  assert.deepEqual(kinds(), [[id, 'codex']])
   await hub.send(id, 'arguments', { trusts: project })
   const chat = await hub.chat(id)
   await until(() => chat.state().is === 'idle' && chat.items.length === 2)
@@ -253,6 +285,13 @@ test('a Codex session goes on in a chat that is told where its log is', async ()
   assert.match(texts(chat.items)[1], /notes\.md/)
   assert.ok(!texts(chat.items)[1].includes('--resume'))
   assert.equal(hub.openLog(project, 'codex-1'), id)
+  assert.deepEqual(
+    kinds().sort(),
+    [
+      [id, null],
+      [null, 'codex'],
+    ].sort(),
+  ) // two sessions from here on
 })
 
 test('there is one assistant, and a new one only when the old one is done', async () => {

@@ -37,7 +37,7 @@ afterEach(() => {
 const make = ({ rest, patience, claude = [process.execPath, FAKE], number = chats.length, ...more }: More = {}) => {
   const session: Session = {
     ...{ id: `chat-${number}`, claude: null, name: null, folder: project, project, mode: 'manual', model: null },
-    ...{ codex: null, isAssistant: false, last: 0, ...more },
+    ...{ from: null, codex: null, isAssistant: false, last: 0, ...more },
   }
   const chat = new Chat({
     ...{ session, home: path.join(home, `chat-${number}`), rules: () => 'Be kind', claude: async () => claude },
@@ -96,7 +96,7 @@ test('an answer streams in and is shown once', async () => {
   assert.deepEqual(chat.state(), {
     ...{
       kind: 'chat',
-      from: null,
+      ...{ from: null, isUntouched: false },
       is: 'idle',
       name: 'hello',
       folder: project,
