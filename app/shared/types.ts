@@ -81,6 +81,14 @@ export type ShownState = ChatState | WorkerState
 /** The folder of a session: its notes, and its other files with their sizes. */
 export type Files = { folder: string; notes: string; files: { name: string; size: number }[] }
 
+/** What is directly in a folder of a project, or not all when it has very many entries. */
+export type Folder = { entries: { name: string; isFolder: boolean; isLink: boolean }[]; isAll: boolean }
+/**
+ * What is at a place in a project: a folder, a text, or a picture as an address that holds all of it. Only
+ * the version comes when the page knows that one already.
+ */
+export type Place = { version: string } & Partial<Folder & { text: string; address: string }>
+
 export type Agent = 'claude' | 'codex' | 'antigravity' | 'grok'
 /** What the app asks beside the agents, each with a command of its own. */
 export type Service = 'github' | 'notion'

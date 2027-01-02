@@ -3,8 +3,9 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
+import { setTimeout as wait } from 'node:timers/promises'
 
-import { placeOf, readFolder, readText } from '../server/files.ts'
+import { placeOf, readFolder, readPlace, readText } from '../server/files.ts'
 import { makeHome, removeHome } from './world.ts'
 
 let home: string
@@ -71,4 +72,37 @@ test('what is no file does not keep the app waiting', async () => {
   execFileSync('mkfifo', [pipe])
   await assert.rejects(readText(pipe), /is not a file/)
   await assert.rejects(readText(project), /is not a file|EISDIR/)
+})
+
+test('a place is a folder, a text or a picture, and is read again only after a change', async () => {
+  const png = Buffer.from('89504e470d0a1a0a', 'hex')
+  const [text, picture, wrong] = [write('a.txt', 'tea'), write('a.PNG', png), write('b.png', 'not a picture')]
+  const change = (words: string) => {
+    write('a.txt', words)
+    fs.utimesSync(text, 1000, 1000) // some tools keep the time of a file
+  }
+  let seen: string | undefined
+  for (const words of Array.from({ length: 50 }, (_, place) => ['tea', 'pot'][place % 2])) {
+    change(words) // often in the same moment as the one before
+    const now = await readPlace(text, seen)
+    assert.equal(now.text, words)
+    seen = now.version
+  }
+  await wait(150)
+  const { version, ...first } = await readPlace(text)
+  assert.deepEqual(first, { text: 'pot' })
+  assert.deepEqual(await readPlace(text, version), { version })
+  change('tea')
+  await wait(150)
+  assert.equal((await readPlace(text, version)).text, 'tea')
+  assert.equal((await readPlace(picture)).address, `data:image/png;base64,${png.toString('base64')}`)
+  await assert.rejects(readPlace(wrong), /is not a PNG/)
+  const folder = await readPlace(project)
+  assert.equal(folder.entries?.length, 3)
+  assert.deepEqual(await readPlace(project, folder.version), { version: folder.version })
+  write('c.txt', '')
+  assert.equal((await readPlace(project, folder.version)).entries?.length, 4)
+  const pipe = path.join(project, 'pipe.png')
+  execFileSync('mkfifo', [pipe])
+  await assert.rejects(readPlace(pipe), /is not a file/)
 })

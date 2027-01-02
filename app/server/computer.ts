@@ -177,15 +177,20 @@ export const findFile = (href: string, folders: string[]) => {
   return { file, line }
 }
 
-/** Open a file that an answer links to. */
-export const openFile = (href: string, folders: string[]) => {
-  const { file, line } = findFile(href, folders)
+/** Open a file in VS Code, maybe at a line. */
+export const openInCode = (file: string, line?: string) => {
   // The one inside VS Code's own terminals only works there.
   const code = which('code', one => !one.includes('.vscode-server'))
   if (!code) {
     throw new Error(`VS Code was not found. The file is ${file}.`)
   }
   start(code, ['--goto', line ? `${file}:${line}` : file])
+}
+
+/** Open a file that an answer links to. */
+export const openFile = (href: string, folders: string[]) => {
+  const { file, line } = findFile(href, folders)
+  openInCode(file, line)
 }
 
 /** Open the address as a window of its own, and say whether that was possible. */

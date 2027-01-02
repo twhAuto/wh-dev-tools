@@ -39,6 +39,7 @@ import { type Chat, type Options, type Session, copied } from './chat.ts'
 import { ClaudeChat } from './claude.ts'
 import { CodexChat, readCodexModels } from './codex.ts'
 import { ask, programsWithFile, which } from './computer.ts'
+import { placeOf } from './files.ts'
 import { readPulls } from './github.ts'
 import { Helpers, SubAgent } from './helpers.ts'
 import { forgetPictures } from './pictures.ts'
@@ -60,6 +61,7 @@ const SHOWN = 30 * 24 * 60 * 60 // seconds without use after which a session lea
 const SOON = 200 // changes that come together are told together
 const NOTES = 50_000
 const FILES = 200
+const NO_PROJECT = 'This project is no longer in the list.'
 
 /** What comes with a message: what the owner answered before it, pictures, and other files in base64. */
 type Said = { trusts?: string; goesOn?: boolean; pictures?: string[]; files?: { name: string; data: string }[] }
@@ -404,7 +406,7 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
       throw new Error('There is no such session.')
     }
     if (!this.#folders().some(({ folder }) => folder === project)) {
-      throw new Error('This project is no longer in the list.')
+      throw new Error(NO_PROJECT)
     }
     this.#keep({ moved: { ...this.settings.moved, [nameOf(session)]: project } })
     this.change()
@@ -469,9 +471,18 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     const all = this.state().projects ?? []
     const project = all.find(({ folder }) => folder === name)
     if (!project) {
-      throw new Error('This project is no longer in the list.')
+      throw new Error(NO_PROJECT)
     }
     return [project, ...all.filter(({ root }) => root === name)]
+  }
+
+  /** Where a file or folder of a project is. Its name starts from the folder of the project. */
+  placeOf(project: string, name: string) {
+    const folders = this.#folders().map(({ folder }) => folder)
+    if (!folders.includes(project)) {
+      throw new Error(NO_PROJECT)
+    }
+    return placeOf(project, name, folders)
   }
 
   /** The open pull requests of a project and of the repositories in it. */

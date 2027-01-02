@@ -163,6 +163,8 @@ export const App = () => {
             <ProjectPage
               hub={hub}
               folder={project}
+              file={shown && 'file' in shown ? shown.file : undefined}
+              show={show}
               open={open}
               start={start}
               showTools={() => setTools(true)}

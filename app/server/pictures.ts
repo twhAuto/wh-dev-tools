@@ -36,9 +36,8 @@ export const keepPicture = (address: string) => {
 /** The agents have the pictures in their logs, from which the next Agent Hub takes what it shows. */
 export const forgetPictures = () => fs.rmSync(folder(), { recursive: true, force: true })
 
-/** A picture that the chat names, as an address that holds all of it. A short name is in one of the folders. */
-export const readPicture = async (href: string, folders: string[]) => {
-  const { file } = findFile(href, folders)
+/** The picture in a file, as an address that holds all of it. */
+export const pictureIn = async (file: string) => {
   const parts: Buffer[] = []
   // Never more than this, whatever the size of the file is said to be.
   for await (const part of fs.createReadStream(file, { end: LARGEST })) {
@@ -55,3 +54,6 @@ export const readPicture = async (href: string, folders: string[]) => {
   }
   return { address: `data:image/${type};base64,${data.toString('base64')}` }
 }
+
+/** A picture that the chat names. A short name is in one of the folders. */
+export const readPicture = (href: string, folders: string[]) => pictureIn(findFile(href, folders).file)

@@ -485,6 +485,39 @@ test('a window that shows something gone is told so', async () => {
   }
 })
 
+test('the files of a project can be read and opened in VS Code, and those around it cannot', async () => {
+  const secret = path.join(home, 'secret.html')
+  fs.writeFileSync(path.join(project, 'a#1:2.md'), 'tea')
+  fs.symlinkSync(secret, path.join(project, 'link'))
+  const read = async (more: object, headers?: Record<string, string>) => {
+    const { status, text } = await post('read', more, headers)
+    return { status, ...JSON.parse(text) }
+  }
+  assert.equal((await read({ project, name: '' })).error, 'This project is no longer in the list.')
+  await hub.addProject(project)
+  const { entries } = await read({ project, name: '' })
+  assert.deepEqual(
+    entries.map(({ name }: { name: string }) => name),
+    ['a#1:2.md', 'link'],
+  )
+  const file = { project, name: 'a#1:2.md' }
+  await wait(150) // a file that changed in this moment is read again
+  const { text, version } = await read(file)
+  assert.equal(text, 'tea')
+  assert.deepEqual(await read({ ...file, version }), { status: 200, version })
+  assert.equal((await read(file, {})).status, 401)
+  assert.equal((await read({ project })).status, 400)
+  for (const name of ['link', '../secret.html']) {
+    assert.match((await read({ project, name })).error, /outside your projects/)
+    assert.equal((await post('file', { project, name })).status, 409)
+  }
+  const opened = path.join(home, 'opened')
+  assert.equal(fs.existsSync(opened), false)
+  assert.equal((await post('file', file)).status, 200)
+  await until(() => fs.existsSync(opened) && fs.readFileSync(opened, 'utf8'))
+  assert.equal(fs.readFileSync(opened, 'utf8'), `--goto ${project}/a#1:2.md\n`)
+})
+
 test('a link opens a file of the project or of the session in VS Code, and nothing else', async () => {
   const { session } = JSON.parse((await post('new', { project })).text)
   fs.writeFileSync(path.join(project, 'my list.md'), 'tea')

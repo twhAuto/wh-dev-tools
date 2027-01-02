@@ -1,16 +1,20 @@
 // The folders and files of a project, to look at. Nothing here changes a file.
+import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import { isInside } from '../../extension/lib/hub.js'
+import type { Folder, Place } from '../shared/types.ts'
+import { pictureIn } from './pictures.ts'
 
 const MOST = 2000 // entries of one folder
 const LARGEST = 1024 * 1024 // of a text
+const MOMENT = 100 // milliseconds
+const PICTURE = /\.(png|jpe?g|gif|webp)$/i
 const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = constants
 
-export type Entry = { name: string; isFolder: boolean; isLink: boolean }
-export type Folder = { entries: Entry[]; isAll: boolean }
+type Entry = Folder['entries'][number]
 
 /**
  * Where a name in a project leads. It has to be inside one of the projects: a link in one can lead to
@@ -81,4 +85,19 @@ export const readText = async (place: string) => {
   } finally {
     await file.close()
   }
+}
+
+/** What is at a place now, or only its version when that is the one that is known. */
+export const readPlace = async (place: string, known?: unknown): Promise<Place> => {
+  const found = await fs.stat(place)
+  // Two changes in the same moment have the same time, so until that is over, the page has to read it again.
+  const isSettled = Date.now() - found.ctimeMs > MOMENT
+  const version = isSettled ? [found.ino, found.ctimeMs, found.size].join(' ') : randomUUID()
+  if (version === known) {
+    return { version }
+  }
+  if (found.isDirectory()) {
+    return { version, ...(await readFolder(place)) }
+  }
+  return { version, ...(found.isFile() && PICTURE.test(place) ? await pictureIn(place) : { text: await readText(place) }) }
 }

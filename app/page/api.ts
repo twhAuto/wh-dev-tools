@@ -4,8 +4,11 @@ import type { Event } from '../shared/types.ts'
 const KEY = 'agent-hub-key'
 const AGAIN = 1000
 
-/** What the middle shows, or null for the overview. */
-export type Shown = { project: string } | { session: string; helper?: string } | { run: string; part: string }
+/**
+ * What the middle shows, or null for the overview. A project shows its files when there is a `file`, which is
+ * empty until one is open.
+ */
+export type Shown = { project: string; file?: string } | { session: string; helper?: string } | { run: string; part: string }
 
 /** Agent Hub does not know this window, for example because it was started again. */
 export class NoKey extends Error {}
