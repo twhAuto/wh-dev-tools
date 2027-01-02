@@ -142,7 +142,14 @@ export const App = () => {
           {!shown ? (
             <Overview hub={hub} open={open} />
           ) : project !== null ? (
-            <ProjectPage hub={hub} folder={project} open={open} start={start} />
+            <ProjectPage
+              hub={hub}
+              folder={project}
+              open={open}
+              start={start}
+              showTools={() => setTools(true)}
+              act={act}
+            />
           ) : middle ? (
             <Started value={started}>
               <Chat

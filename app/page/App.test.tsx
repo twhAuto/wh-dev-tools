@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { withFiles } from '../shared/attached.ts'
-import type { ChatState, Event, Files, Helper, HubState, Item, Row } from '../shared/types.ts'
+import type { ChatState, Event, Files, Helper, HubState, Item, Pull, Row, Tool } from '../shared/types.ts'
 import { App } from './App.tsx'
 
 // Stands for Agent Hub: answers what the page asks, and says what happens.
@@ -1052,4 +1052,110 @@ test('every agent has its name beside its colour', async () => {
   expect(marks.every(one => / \w/.test(one))).toBe(true)
   expect(marks).toContain('codex Codex')
   expect(screen.getByRole('button', { name: /pot.*Codex.*Worker/ }).className).toBe('agent codex')
+})
+
+/** Open the page of the project, with what is open in it. */
+const openProject = async (pulls: object, tickets: object = { backlog: null, groups: [], isAll: true }) => {
+  answers.pulls ??= () => ({ body: pulls })
+  answers.tickets ??= () => ({ body: tickets })
+  const user = await start()
+  await user.click(list().getByRole('button', { name: 'tea' }))
+  return user
+}
+const pull = (number: number, more: Partial<Pull> = {}): Pull => ({
+  ...{ number, title: 'AH-5: Warm the pot', address: `https://github.com/me/tea/pull/${number}`, author: 'me' },
+  ...{ from: 'feat/pot', into: 'main', last: Date.now() / 1000 - 7200, isDraft: false, hasConflicts: false },
+  ...{ checks: 'passed', ...more },
+})
+const noPulls = { repository: null, pulls: [], isAll: true }
+const backlog = { system: 'notion', id: 'pot', name: 'Tea tickets' }
+const ticket = (id: string, name: string, priority: string | null = null) => ({
+  ...{ id, name, priority, status: null, address: `https://notion/${id}` },
+})
+
+test('the page of a project shows its open pull requests, and opens them on GitHub', async () => {
+  const pulls = [pull(7), pull(8, { isDraft: true, checks: null, hasConflicts: true })]
+  await openProject({ repository: 'me/tea', pulls, isAll: false })
+  const part = within(await screen.findByRole('region', { name: 'Pull requests' }))
+  expect(calls.find(({ action }) => action === 'pulls')?.body).toEqual({ project: '/tea' })
+  const [, ready, draft] = part.getAllByRole('link')
+  expect(part.getByRole('link', { name: 'me/tea' }).getAttribute('href')).toBe('https://github.com/me/tea/pulls')
+  expect(ready.getAttribute('href')).toBe('https://github.com/me/tea/pull/7')
+  expect(ready.getAttribute('target')).toBe('_blank')
+  expect(ready.textContent).toContain('✓#7 AH-5: Warm the potready · checks passed · into main · 2 h ago')
+  expect(draft.textContent).toContain('draft · no checks · has conflicts · into main')
+  part.getByText('There are more on GitHub.')
+})
+
+test('a project without GitHub and tickets only offers to choose where its tickets are', async () => {
+  await openProject(noPulls)
+  const part = within(await screen.findByRole('region', { name: 'Tickets' }))
+  await part.findByRole('button', { name: 'Choose where they are' })
+  expect(screen.queryByRole('region', { name: 'Pull requests' })).toBeNull()
+  expect(part.queryAllByRole('link')).toHaveLength(0)
+})
+
+test('the owner picks the list of tickets, and sees what is open in it', async () => {
+  const user = await openProject(noPulls)
+  const groups = [
+    { status: 'In Progress', isLater: false, tickets: [ticket('T-1', 'Warm the pot', 'P1')] },
+    { status: 'Backlog', isLater: true, tickets: [ticket('T-2', 'Buy a cup')] },
+  ]
+  answers.backlogs = () => ({ body: { backlogs: [backlog, { ...backlog, id: 'cup', name: 'Cups' }] } })
+  answers.backlog = () => ({ body: { backlog, groups, isAll: true } })
+  const part = within(await screen.findByRole('region', { name: 'Tickets' }))
+  await user.click(await part.findByRole('button', { name: 'Choose where they are' }))
+  const menu: HTMLSelectElement = await part.findByRole('combobox', { name: 'Where the tickets are' })
+  expect(menu.value).toBe('')
+  await user.selectOptions(menu, 'Tea tickets')
+  expect(calls.at(-1)).toEqual({ action: 'backlog', body: { project: '/tea', backlog: 'pot' } })
+  const first = await part.findByRole('link', { name: /Warm the pot/ })
+  expect(first.textContent).toContain('T-1Warm the potP1')
+  expect(first.getAttribute('href')).toBe('https://notion/T-1')
+  expect(part.getByText('In Progress').closest('details')!.hasAttribute('open')).toBe(true)
+  expect(part.getByText('Backlog').closest('details')!.hasAttribute('open')).toBe(false) // it can be long
+  expect(part.getByRole('heading').textContent).toContain('TicketsTea ticketsChange')
+  expect(part.queryByRole('combobox')).toBeNull()
+})
+
+test('what is not set up yet leads to its button, and is asked again when that is done', async () => {
+  const user = await openProject({ needs: 'github' })
+  answers.backlogs = () => ({ body: { needs: 'notion' } })
+  await user.click(await screen.findByRole('button', { name: 'Choose where they are' }))
+  await user.click(await screen.findByRole('button', { name: 'Set up Notion' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Agents' }))
+  dialog.getByRole('heading', { name: 'For pull requests and tickets' })
+  await user.click(dialog.getByRole('button', { name: 'Close' }))
+  screen.getByRole('button', { name: 'Set up GitHub' })
+  answers.pulls = () => ({ body: { repository: 'me/tea', pulls: [], isAll: true } })
+  const github: Tool = {
+    ...{ id: 'github', name: 'GitHub', version: '2.0.0', newest: null, isSignedIn: true, next: null },
+    ...{ isBusy: false, said: null },
+  }
+  await say({ type: 'hub', hub: { ...HUB, tools: [...HUB.tools, github] } })
+  await screen.findByText('None is open.')
+  expect(screen.queryByRole('button', { name: 'Set up GitHub' })).toBeNull()
+})
+
+test('the pull requests are asked again when the owner comes back, and not from a hidden window', async () => {
+  const asked = () => calls.filter(({ action }) => action === 'pulls').length
+  const user = await openProject({ repository: 'me/tea', pulls: [pull(7)], isAll: true })
+  await screen.findByRole('link', { name: /#7/ })
+  expect(asked()).toBe(1)
+  const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  fireEvent.focus(window)
+  expect(asked()).toBe(1)
+  hidden.mockRestore()
+  answers.pulls = () => ({ status: 500, body: { error: 'No network' } })
+  fireEvent.focus(window)
+  await screen.findByText('No network')
+  screen.getByRole('link', { name: /#7/ }) // what was known stays
+  answers.pulls = () => ({ body: { repository: 'me/tea', pulls: [pull(9)], isAll: true } })
+  fireEvent.focus(window)
+  await screen.findByRole('link', { name: /#9/ })
+  expect(screen.queryByText('No network')).toBeNull()
+  await user.click(list().getByRole('button', { name: /^Overview/ }))
+  const before = asked()
+  fireEvent.focus(window)
+  expect(asked()).toBe(before)
 })

@@ -4,7 +4,7 @@ import { useState } from 'react'
 import type { HubState, Project, Row } from '../shared/types.ts'
 import type { Shown } from './api.ts'
 import { Limit } from './Limit.tsx'
-import { Mark } from './Mark.tsx'
+import { Mark, isAgent } from './Mark.tsx'
 import { age, atWork, hubNode, inside, lastIn, outermost, sessionNode } from './tree.ts'
 
 /** Where a session was started. Those of Agent Hub come first. */
@@ -82,7 +82,8 @@ export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
   const open = shown && 'session' in shown ? shown.session : run?.session
   const isShown = (row: Row) => row.id !== null && open === row.id
   const moreOf = (row: Row) => (row.id ? atWork(sessionNode(hub, row)) : 0)
-  const updates = hub.tools.filter(({ next }) => next).length
+  // Not everybody needs the services.
+  const updates = hub.tools.filter(({ id, next }) => next && (isAgent(id) || next.does === 'update')).length
   const used = hub.usage.filter(one => one.used >= 1)
   const projects = hub.projects ?? []
   const within = (project: Project) => inside(projects, project)
@@ -189,18 +190,21 @@ export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
         {hub.projects && <Other start={start} />}
       </div>
       <div className="limits">
-        {[...new Set(used.map(({ agent }) => agent))].map(name => (
-          <div key={name}>
-            <strong>
-              <Mark of={hub.tools.find(tool => tool.name === name)?.id ?? 'hub'} name={name} />
-            </strong>
-            {used
-              .filter(({ agent }) => agent === name)
-              .map(one => (
-                <Limit key={one.limit} usage={one} isShort />
-              ))}
-          </div>
-        ))}
+        {[...new Set(used.map(({ agent }) => agent))].map(name => {
+          const id = hub.tools.find(tool => tool.name === name)?.id ?? 'hub'
+          return (
+            <div key={name}>
+              <strong>
+                <Mark of={isAgent(id) ? id : 'hub'} name={name} />
+              </strong>
+              {used
+                .filter(({ agent }) => agent === name)
+                .map(one => (
+                  <Limit key={one.limit} usage={one} isShort />
+                ))}
+            </div>
+          )
+        })}
         <button type="button" onClick={showTools}>
           Agents and limits{updates > 0 && ` (${updates} to do)`}
         </button>

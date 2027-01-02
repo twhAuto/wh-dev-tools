@@ -1,4 +1,5 @@
-// The agents on this computer: which are installed, signed in and up to date, and the buttons for that.
+// The agents and services on this computer: which are installed, signed in and up to date, and the buttons
+// for that.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -8,6 +9,7 @@ import { readModels } from '../../extension/lib/chat.js'
 import type { Tool } from '../shared/types.ts'
 import { readAntigravityModels, readGrokModels } from './acp.ts'
 import { ask, openTerminal, which } from './computer.ts'
+import { NotReady, askService } from './services.ts'
 import { readCodex } from './usage.ts'
 
 const LAST_WORDS = 1500
@@ -17,11 +19,12 @@ type Kind = {
   id: Tool['id']
   name: string
   command: string
-  install: string
+  /** Null when the owner has to do it. */
+  install: string | null
   signIn: string
-  update: string
+  update: string | null
   newest: () => Promise<string>
-  /** Whether the owner is signed in, or null when the agent cannot say so. */
+  /** Whether the owner is signed in, or null when the command cannot say so. */
   isSignedIn: (file: string) => Promise<boolean | null>
   /** Fails when Agent Hub can no longer talk to it. */
   talks: (file: string) => Promise<unknown>
@@ -51,6 +54,12 @@ const works = (file: string, ...args: string[]) =>
   ask([file, ...args]).then(
     () => true,
     () => false,
+  )
+
+const isReady = (...asked: Parameters<typeof askService>) =>
+  askService(...asked).then(
+    () => true,
+    error => (error instanceof NotReady ? false : null),
   )
 
 const KINDS: Kind[] = [
@@ -104,6 +113,29 @@ const KINDS: Kind[] = [
       Boolean(process.env.XAI_API_KEY) || fs.existsSync(path.join(os.homedir(), '.grok/auth.json')),
     talks: readGrokModels,
   },
+  {
+    id: 'github',
+    name: 'GitHub',
+    command: 'gh',
+    // Linux installs and updates it with everything else.
+    install: null,
+    signIn: 'gh auth login',
+    update: null,
+    newest: async () => '',
+    isSignedIn: () => isReady('github', 'api', 'rate_limit'),
+    talks: async () => {},
+  },
+  {
+    id: 'notion',
+    name: 'Notion',
+    command: 'ntn',
+    install: 'npm install -g ntn',
+    signIn: 'NOTION_KEYRING=0 ntn login',
+    update: 'npm install -g ntn@latest',
+    newest: () => fromNpm('ntn', 'latest'),
+    isSignedIn: () => isReady('notion', 'api', 'v1/users/me'),
+    talks: file => ask([file, '--version']),
+  },
 ]
 
 const isOlder = (version: string, newest: string) => version.localeCompare(newest, 'en', { numeric: true }) < 0
@@ -112,12 +144,12 @@ const versionIn = (text: string) => /\d+\.\d+\.\d+[\w.-]*/.exec(text)?.[0] ?? nu
 
 const nextFor = (kind: Kind, { version, newest, isSignedIn }: Tool): Tool['next'] => {
   if (!version) {
-    return { does: 'install', command: kind.install }
+    return kind.install ? { does: 'install', command: kind.install } : null
   }
   if (isSignedIn === false) {
     return { does: 'sign in', command: kind.signIn }
   }
-  return newest && isOlder(version, newest) ? { does: 'update', command: kind.update } : null
+  return kind.update && newest && isOlder(version, newest) ? { does: 'update', command: kind.update } : null
 }
 
 export class Tools {
@@ -135,9 +167,9 @@ export class Tools {
     this.#ready = ready
   }
 
-  /** Look at all agents again. */
-  async check() {
-    await Promise.all(KINDS.map(kind => this.#check(kind)))
+  /** Look at all of them again, or at one. */
+  async check(id?: Tool['id']) {
+    await Promise.all(KINDS.filter(kind => !id || kind.id === id).map(kind => this.#check(kind)))
   }
 
   #put(id: string, change: Partial<Tool>) {

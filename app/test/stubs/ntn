@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Stands for Notion's command. Each address has a file with its answer in notion, which is gone when nobody is
+# signed in. Like the real one, it waits for more when nothing ends its input.
+[[ $1 == --version ]] && { echo 'ntn 1.0.0'; exit; }
+[[ $NOTION_KEYRING == 0 ]] || { echo 'error: There is no keychain' >&2; exit 5; }
+[[ $4 ]] || cat >/dev/null
+echo "$2 $4" >>"$HOME/asked"
+[[ -e $HOME/notion ]] || { echo 'error: No workspace selected.' >&2; exit 4; }
+cat "$HOME/notion/${2//\//_}.json" 2>/dev/null || { echo 'error: Public API request failed (404 Not Found)' >&2; exit 5; }

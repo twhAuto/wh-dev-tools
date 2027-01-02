@@ -1,0 +1,89 @@
+// The open tickets of a project, and where the owner says that they are. Each one opens in its ticket system.
+import { useState } from 'react'
+
+import type { Backlog, Needs, Ticket, Tickets as Said } from '../shared/types.ts'
+import { useAnswer } from './answer.ts'
+import { call } from './api.ts'
+import { SetUp } from './SetUp.tsx'
+
+const Row = ({ ticket: { id, name, address, priority } }: { ticket: Ticket }) => (
+  <li>
+    <a className="agent task ticket" href={address} target="_blank" rel="noopener noreferrer" title={name}>
+      {id && <span className="hint">{id}</span>}
+      <span>{name}</span>
+      {priority && <span className="hint">{priority}</span>}
+    </a>
+  </li>
+)
+
+type Props = { project: string; showTools: () => void; act: (doing: Promise<unknown>) => void }
+
+export const Tickets = ({ project, showTools, act }: Props) => {
+  const { answer, problem, put } = useAnswer<Said | Needs>('tickets', project)
+  const [choice, setChoice] = useState<{ backlogs: Backlog[] } | Needs | 'asked' | null>(null)
+  const said = answer && 'groups' in answer ? answer : null
+  const needs = [choice, answer].find(one => one && typeof one === 'object' && 'needs' in one) as Needs | undefined
+  const ask = () => {
+    setChoice('asked')
+    const asking = call<{ backlogs: Backlog[] } | Needs>('backlogs')
+    act(
+      asking.then(setChoice, error => {
+        setChoice(null)
+        throw error
+      }),
+    )
+  }
+  const choose = (backlog: string) => {
+    setChoice(null)
+    act(call<Said | Needs>('backlog', { project, backlog }).then(put))
+  }
+  return (
+    <section aria-label="Tickets">
+      <h2>
+        Tickets
+        {said?.backlog && <span className="hint">{said.backlog.name}</span>}
+        {said && !choice && (
+          <button type="button" className="link" onClick={ask}>
+            {said.backlog ? 'Change' : 'Choose where they are'}
+          </button>
+        )}
+      </h2>
+      {choice === 'asked' && <p className="hint">Asking for the lists of tickets…</p>}
+      {choice && typeof choice === 'object' && 'backlogs' in choice && (
+        <p className="buttons">
+          <select
+            aria-label="Where the tickets are"
+            value={said?.backlog?.id ?? ''}
+            onChange={event => choose(event.target.value)}
+          >
+            <option value="">This project has no tickets</option>
+            {choice.backlogs.map(({ id, name }) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <button type="button" onClick={() => setChoice(null)}>
+            Cancel
+          </button>
+        </p>
+      )}
+      {problem && <p className="note error">{problem}</p>}
+      {needs && <SetUp service={needs.needs} showTools={showTools} />}
+      {said?.backlog && said.groups.length === 0 && <p className="hint">None is open.</p>}
+      {said?.groups.map(({ status, isLater, tickets }) => (
+        <details key={status} open={!isLater}>
+          <summary>
+            {status ?? 'Without a status'} <span className="hint">{tickets.length}</span>
+          </summary>
+          <ul className="tree">
+            {tickets.map(one => (
+              <Row key={one.address} ticket={one} />
+            ))}
+          </ul>
+        </details>
+      ))}
+      {said && !said.isAll && <p className="hint">Only the 100 that changed last are shown.</p>}
+    </section>
+  )
+}

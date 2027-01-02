@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Stands for GitHub's command. What it says is in github.json, and what it fails with in github-error.
+echo "gh $*" >>"$HOME/asked"
+if [[ -e $HOME/github-error ]]; then
+  cat "$HOME/github-error" >&2
+  grep -q 'gh auth login' "$HOME/github-error" && exit 4
+  exit 1
+fi
+cat "$HOME/github.json"
