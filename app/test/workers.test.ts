@@ -5,7 +5,7 @@ import { afterEach, beforeEach, test } from 'node:test'
 
 import { Worker, listRuns } from '../server/workers.ts'
 import type { Item } from '../shared/types.ts'
-import { makeHome, removeHome } from './world.ts'
+import { CLAUDE, makeHome, removeHome } from './world.ts'
 
 const NAME = '20270102-120000-ah-5'
 let home: string
@@ -26,7 +26,7 @@ beforeEach(() => {
     { name: 'cup', agent: 'codex', minutes: 10 },
   ]
   write('plan.json', { ticket: 'AH-5', branch: 'feat/ah-5-tea-pot', parts })
-  write('run.json', { result: 'running', process: { pid: process.pid, start: start() } })
+  write('run.json', { session: CLAUDE, result: 'running', process: { pid: process.pid, start: start() } })
   write('pot/brief.txt', 'Make a pot')
 })
 afterEach(() => removeHome(home))
@@ -37,10 +37,10 @@ const texts = (items: Item[]) => items.flatMap(item => ('text' in item ? [item.t
 
 test('the split tasks are listed with what their workers do', async () => {
   const [run] = await listRuns()
-  assert.deepEqual([run.title, run.state, run.isRunning], ['AH-5: tea pot', 'at work', true])
+  assert.deepEqual([run.title, run.session, run.state, run.isRunning], ['AH-5: tea pot', CLAUDE, 'at work', true])
   assert.deepEqual(
     run.parts.map(({ about }) => about),
-    ['Claude, at work, 0 of 20 min', 'Codex, waits for its turn'],
+    ['at work, 0 of 20 min', 'waits for its turn'],
   )
 })
 
@@ -55,7 +55,8 @@ test('a worker is shown while it works, and to its end', async () => {
   await worker.follow()
   await worker.follow()
   assert.deepEqual(texts(worker.items), ['Make a pot', 'One', 'Two', 'Claude, passed, 2 min.'])
-  assert.deepEqual(worker.state(), { kind: 'worker', is: 'idle', name: 'pot', about: 'Claude, passed, 2 min' })
+  const state = { kind: 'worker', is: 'idle', name: 'pot', agent: 'claude', about: 'passed, 2 min' }
+  assert.deepEqual(worker.state(), state)
 })
 
 test('a worker that failed shows its last words', async () => {

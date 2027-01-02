@@ -46,7 +46,7 @@ export type Item =
     }
   | ({ kind: 'ask' | 'plan' | 'question' } & Asked)
 
-/** What is shown in the middle: a chat, or a worker, which takes no messages. */
+/** What is shown in the middle: a chat, or a worker or sub-agent, which takes no messages. */
 export type ChatState = {
   kind: 'chat'
   /** Where the session was started, like in the list. */
@@ -60,7 +60,13 @@ export type ChatState = {
   model: string | null
   models: Model[]
 }
-export type WorkerState = { kind: 'worker'; is: 'idle' | 'working'; name: string; about: string }
+export type WorkerState = {
+  kind: 'worker' | 'helper'
+  is: 'idle' | 'working'
+  name: string
+  agent: Agent
+  about: string
+}
 export type ShownState = ChatState | WorkerState
 
 /** The folder of a session: its notes, and its other files with their sizes. */
@@ -79,10 +85,32 @@ export type Row = {
   isInUse: boolean
   is: Is | null
   hasNews: boolean
+  /** Its sub-agents, newest first. */
+  helpers: Helper[]
+}
+/** An agent that a session or another sub-agent started by itself. */
+export type Helper = {
+  id: string
+  /** The step of the chat that started it. */
+  call: string
+  /** The sub-agent that started it, or null for the session. */
+  parent: string | null
+  name: string
+  state: 'working' | 'done' | 'stopped'
+  about: string
 }
 export type Project = { name: string; folder: string; last: number; sessions: Row[] }
 export type Part = { name: string; agent: Agent; state: string; about: string; reason: string }
-export type Run = { name: string; title: string; state: string; reason: string; isRunning: boolean; parts: Part[] }
+export type Run = {
+  name: string
+  title: string
+  /** The session that started it, or null when it was not one of Agent Hub. */
+  session: string | null
+  state: string
+  reason: string
+  isRunning: boolean
+  parts: Part[]
+}
 
 export type Tool = {
   id: 'claude' | 'codex' | 'antigravity' | 'grok'

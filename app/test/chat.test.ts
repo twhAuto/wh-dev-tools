@@ -237,6 +237,7 @@ test('a command that Claude waited for leaves nothing behind', async () => {
   const states = statesOf(chat)
   await ask(chat, 'foreground')
   assert.deepEqual(states, ['working', 'idle'])
+  assert.deepEqual([chat.isOver('t6'), chat.isOver('t7')], [true, false])
 })
 
 test('stop also ends what still runs in the background', async () => {

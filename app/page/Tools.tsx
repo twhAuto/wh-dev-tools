@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react'
 
 import type { Tool, Usage } from '../shared/types.ts'
 import { Limit } from './Limit.tsx'
+import { Mark } from './Mark.tsx'
 
 const BUTTONS = { install: 'Install', 'sign in': 'Sign in', update: 'Update' }
 
@@ -25,7 +26,9 @@ export const Tools = ({ tools, usage, press, look, close }: Props) => {
       {tools.map(tool => (
         <section key={tool.id} className="card">
           <div className="line">
-            <strong>{tool.name}</strong>
+            <strong>
+              <Mark of={tool.id} name={tool.name} />
+            </strong>
             <span className="hint">{tool.isBusy ? 'One moment…' : about(tool)}</span>
             {tool.next && (
               <button type="button" className="primary" disabled={tool.isBusy} onClick={() => press(tool.id)}>

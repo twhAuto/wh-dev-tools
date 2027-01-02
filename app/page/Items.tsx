@@ -1,5 +1,5 @@
 // What happened in a chat: messages, tools, and the questions that the owner answers.
-import { memo, useState } from 'react'
+import { createContext, memo, useContext, useState } from 'react'
 
 import type { Answer, Input, Item, Mode, Question, Rule } from '../shared/types.ts'
 import { Markdown } from './Markdown.tsx'
@@ -10,6 +10,9 @@ export const MODES: Record<Mode, string> = {
   plan: 'Plan first',
   auto: 'Ask when risky',
 }
+
+/** The sub-agents that are known, by the step that started each, and how to open them. */
+export const Started = createContext(new Map<string, () => void>())
 
 type Reply = (item: string, answer: Answer) => void
 type Asked = Extract<Item, { request: string }>
@@ -238,7 +241,8 @@ const Questions = ({ item, reply }: { item: Asked; reply: Reply }) => {
 const SIGNS = { running: '…', done: '✓', failed: '✗', stopped: '–' }
 const ToolLine = ({ item }: { item: Extract<Item, { kind: 'tool' }> }) => {
   const [isOpen, setOpen] = useState(false)
-  return (
+  const watch = useContext(Started).get(item.id)
+  const line = (
     <details className={`tool ${item.state}`} onToggle={event => setOpen(event.currentTarget.open)}>
       <summary>
         <span className="sign" title={item.state}>
@@ -249,6 +253,16 @@ const ToolLine = ({ item }: { item: Extract<Item, { kind: 'tool' }> }) => {
       {isOpen && <Detail input={item.input} />}
       {isOpen && item.result && <pre>{item.result}</pre>}
     </details>
+  )
+  return watch ? (
+    <div className="started claude">
+      {line}
+      <button type="button" onClick={watch}>
+        Open
+      </button>
+    </div>
+  ) : (
+    line
   )
 }
 

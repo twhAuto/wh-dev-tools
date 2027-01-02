@@ -9,6 +9,7 @@ import path from 'node:path'
 import type { Answer, Event, Files, Item, Mode } from '../shared/types.ts'
 import type { Chat } from './chat.ts'
 import { openFile, userOf } from './computer.ts'
+import type { SubAgent } from './helpers.ts'
 import type { Hub } from './hub.ts'
 import type { Worker } from './workers.ts'
 
@@ -272,12 +273,17 @@ export class Web {
     return worker
   }
 
-  /** Everything that one window shows: the list, and the chat or worker in the middle. */
+  /** Everything that one window shows: the list, and the chat, worker or sub-agent in the middle. */
   async #events(shown: URLSearchParams, response: http.ServerResponse) {
     const hub = this.#hub
-    const [session, run, part] = ['session', 'run', 'part'].map(name => shown.get(name))
-    const chat = session ? await hub.chat(session).catch(() => null) : null
-    const worker = run && part ? await hub.worker(run, part) : null
+    const [session, helper, run, part] = ['session', 'helper', 'run', 'part'].map(name => shown.get(name))
+    const chat = session && !helper ? await hub.chat(session).catch(() => null) : null
+    const worker =
+      session && helper
+        ? await hub.subAgent(session, helper).catch(() => null)
+        : run && part
+          ? await hub.worker(run, part)
+          : null
     await chat?.follow().catch(() => {}) // it can have gone on in another program
     if (response.destroyed) {
       return // the window shows something else already
@@ -323,8 +329,8 @@ export class Web {
     return () => clearInterval(timer)
   }
 
-  /** Tell a window about a chat or worker: first all of it, and then what changes. */
-  #show(one: Chat | Worker, say: (event: Event) => void, readFiles?: () => Files) {
+  /** Tell a window about what is in the middle: first all of it, and then what changes. */
+  #show(one: Chat | Worker | SubAgent, say: (event: Event) => void, readFiles?: () => Files) {
     const changed = new Map<string, Item>()
     let timer: NodeJS.Timeout | undefined
     let files: Files | null = null

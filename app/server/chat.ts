@@ -84,6 +84,7 @@ export class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
   #requests = 0
   #isWorking = false
   #isStopping = false
+  #over = new Set<string>() // commands and sub-agents that Claude Code says are done or stopped
   #background = new Map<string, boolean>() // commands that go on after the answer, and whether each is done
   #news: NodeJS.Timeout | undefined
   #rest: NodeJS.Timeout | undefined
@@ -106,6 +107,10 @@ export class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
 
   get items(): Item[] {
     return this.#items.list
+  }
+
+  isOver(task: string) {
+    return this.#over.has(task)
   }
 
   get isRunning() {
@@ -432,7 +437,11 @@ export class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
       this.session.claude = message.session_id
       this.emit('state')
     }
+    if (message.subtype === 'task_notification') {
+      this.#over.add(message.task_id)
+    }
     if (message.subtype === 'task_started') {
+      this.#over.delete(message.task_id) // it can go on again
       this.#background.set(message.task_id, false)
     }
     if (message.subtype === 'task_notification' && this.#background.has(message.task_id)) {

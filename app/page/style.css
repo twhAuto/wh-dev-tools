@@ -11,6 +11,11 @@
   --good: light-dark(#1f7a3d, #6cc98a);
   --warn: light-dark(#9a5b00, #f0b454);
   --bad: light-dark(#b3261e, #ff8f87);
+  /* One colour for each agent. Colour-blind people can tell all of them apart, on either background. */
+  --claude: light-dark(#dd6222, #fd9156);
+  --codex: light-dark(#26998e, #2bdbbe);
+  --antigravity: light-dark(#931157, #cd3f9b);
+  --grok: light-dark(#1b1e24, #e4e7ec);
   --added: light-dark(#e2f5e7, #17331f);
   --removed: light-dark(#fce6e4, #3c1d1c);
   font:
@@ -35,9 +40,44 @@ body {
 
 .app {
   display: grid;
-  grid-template-columns: 290px minmax(0, 1fr) 300px;
+  grid-template-columns: 290px minmax(0, 1fr) 330px;
   height: 100%;
 }
+.app.wide {
+  grid-template-columns: 290px minmax(0, 1fr);
+}
+.hub {
+  --of: var(--accent);
+}
+.claude {
+  --of: var(--claude);
+}
+.codex {
+  --of: var(--codex);
+}
+.antigravity {
+  --of: var(--antigravity);
+}
+.grok {
+  --of: var(--grok);
+}
+.task {
+  --of: var(--line);
+}
+.mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+}
+.mark::before {
+  width: 9px;
+  height: 9px;
+  content: "";
+  background: var(--of);
+  border-radius: 2px;
+}
+
 .alone,
 .empty {
   max-width: 34em;
@@ -232,6 +272,7 @@ main header {
   align-items: baseline;
   gap: 12px;
   padding: 10px 20px;
+  border-top: 3px solid var(--of, var(--line));
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
 }
@@ -247,23 +288,26 @@ h2 {
   margin: 0 0 6px;
   font-size: 13px;
 }
-.kind {
+h3 {
   margin: 0;
+  padding: 6px 8px 2px;
   color: var(--quiet);
   font-size: 12px;
   font-weight: 600;
 }
-.kind.hub {
-  color: var(--accent);
+main header:has(nav) {
+  flex-wrap: wrap;
+  row-gap: 0;
 }
-.projects .kind {
-  padding: 6px 8px 2px;
+main header nav {
+  flex-direction: row;
+  gap: 6px;
+  flex: 0 0 100%;
+  background: none;
+  border: 0;
 }
-main header .kind {
-  flex: none;
-  padding: 1px 8px;
-  border: 1px solid;
-  border-radius: 10px;
+main header .space {
+  flex: 1;
 }
 .log {
   flex: 1;
@@ -435,6 +479,112 @@ a,
 }
 .tool + .tool {
   margin-top: -8px;
+}
+
+.started {
+  display: flex;
+  gap: 8px;
+  align-items: start;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--of);
+  border-radius: 6px;
+}
+.started .tool {
+  flex: 1;
+  min-width: 0;
+}
+.started > button {
+  flex: none;
+  padding: 0 10px;
+}
+
+.tree {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tree li {
+  position: relative;
+  padding-top: 6px;
+}
+.tree .tree {
+  margin-left: 7px;
+  padding-left: 12px;
+}
+/* The lines from an agent to those that it started. */
+.tree .tree > li::before,
+.tree .tree > li::after {
+  position: absolute;
+  left: -12px;
+  content: "";
+  border-left: 1px solid var(--quiet);
+}
+.tree .tree > li::before {
+  top: 0;
+  width: 10px;
+  height: 22px;
+  border-bottom: 1px solid var(--quiet);
+}
+.tree .tree > li:not(:last-child)::after {
+  top: 0;
+  bottom: 0;
+}
+.agent {
+  display: block;
+  width: 100%;
+  padding: 4px 8px;
+  text-align: left;
+  background: var(--back);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--of);
+  border-radius: 6px;
+}
+.agent.task {
+  background: none;
+}
+.agent[aria-current="true"] {
+  background: var(--raised);
+  border-color: var(--of);
+}
+.agent .name {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.agent .dot {
+  margin: 0 2px;
+}
+.agent .sign {
+  width: 12px;
+}
+.agent .name > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agent .about {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.sign.done {
+  color: var(--good);
+}
+.sign.failed {
+  color: var(--bad);
+}
+.overview .log {
+  padding: 16px 20px;
+}
+.overview .tree {
+  max-width: 640px;
+}
+nav > .row {
+  flex: none;
+  width: auto;
+  margin: 0 8px;
 }
 
 .card {

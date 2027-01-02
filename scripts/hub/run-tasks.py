@@ -378,6 +378,7 @@ def run_plan(review, repo, plan, source, run):
     (run / 'trees').mkdir()
     (run / 'plan.json').write_bytes(source)
     summary = {'run': run.name, 'ticket': plan['ticket'], 'base': commit, 'branch': plan['branch'],
+               'session': os.environ.get('CLAUDE_CODE_SESSION_ID'),  # the chat with Claude Code that started it
                'result': 'failed', 'checks': []}
     write_json(run / 'run.json', summary | {'result': 'running', 'process': this_process()})
     stop = threading.Event()

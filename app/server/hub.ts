@@ -20,13 +20,14 @@ import {
 import type { Agent, Ask, Files, HubState, Model, Project, Row } from '../shared/types.ts'
 import { Chat, fromOf, type Session } from './chat.ts'
 import { ask, which } from './computer.ts'
+import { Helpers, SubAgent } from './helpers.ts'
 import { type Limits, SLICE } from './program.ts'
 import { type Settings, keep, readSettings, root, writeJson } from './settings.ts'
 import { Tools } from './tools.ts'
 import { keepReadings, readAntigravity, readClaude, readCodex, readings, usageOf } from './usage.ts'
 import { Worker, listRuns } from './workers.ts'
 
-const LOOK = 1000 // milliseconds between two looks at the workers while any is at work
+const LOOK = 1000 // milliseconds between two looks at the workers and sub-agents while anything is at work
 const LOOK_IDLE = 5000
 const USAGE = 10 * 60 * 1000
 const PROJECTS = 2 * 60 * 1000
@@ -75,10 +76,12 @@ export class Hub extends EventEmitter<{ changed: [] }> {
   #found: Found[] | null = null
   #problem: string | null = null
   #runs: HubState['runs'] = []
+  #helpers = new Map<string, Helpers>() // by session
   #tools = new Tools(() => this.change())
   #readings = readings()
   #models: Model[] = []
-  #timers: NodeJS.Timeout[] = []
+  #timers: (NodeJS.Timeout | undefined)[] = []
+  #hasEnded = false
   #telling: NodeJS.Timeout | undefined
   #loading = new Map<string, Promise<Chat>>()
   #sending = new Map<string, Promise<unknown>>()
@@ -128,18 +131,18 @@ export class Hub extends EventEmitter<{ changed: [] }> {
         action()
           .catch(error => console.error(error))
           .finally(() => {
-            this.#timers[index] = setTimeout(go, time())
+            this.#timers[index] = this.#hasEnded ? undefined : setTimeout(go, time())
           })
       }
       this.#timers.push(setTimeout(go, 0))
     }
     repeat(
-      () => (this.#runs.some(run => run.isRunning) ? LOOK : LOOK_IDLE),
-      () => this.#lookAtRuns(),
+      () => (this.busy > 0 || this.#runs.some(run => run.isRunning) ? LOOK : LOOK_IDLE),
+      () => this.lookAtAgents(),
     )
     repeat(
       () => TOOLS,
-      () => this.#tools.check(),
+      () => this.checkTools(),
     )
     repeat(
       () => PROJECTS,
@@ -174,6 +177,7 @@ export class Hub extends EventEmitter<{ changed: [] }> {
 
   /** Stop looking. What is at work goes on without Agent Hub. */
   end() {
+    this.#hasEnded = true // also for the looks that are not done yet
     this.#timers.forEach(clearTimeout)
     clearTimeout(this.#telling)
     this.chats.forEach(chat => chat.leave())
@@ -185,7 +189,7 @@ export class Hub extends EventEmitter<{ changed: [] }> {
       assistant: assistant ? this.#row(assistant) : null,
       projects: this.#found ? this.#projects(this.#found) : null,
       problem: this.#problem,
-      runs: this.#runs,
+      runs: this.#runs.map(run => ({ ...run, session: run.session && this.#withLog(run.session) })),
       tools: this.#tools.list,
       usage: usageOf(this.#readings),
     }
@@ -195,7 +199,13 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     const { id, name, folder, last } = session
     const is = this.chats.get(id)?.state().is ?? null
     const from = fromOf(session, !fs.existsSync(this.#folder(id)))
-    return { id, log: null, from, name, folder, last, isInUse: false, is, hasNews: this.#news.has(id) }
+    const helpers = this.#helpers.get(id)?.list ?? []
+    return { id, log: null, from, name, folder, last, isInUse: false, is, hasNews: this.#news.has(id), helpers }
+  }
+
+  /** The session that goes on with one of Claude Code. */
+  #withLog(claude: string) {
+    return [...this.#sessions.values()].find(one => one.claude === claude)?.id ?? null
   }
 
   /** The projects, latest first, with the folders in which a session was only started here. */
@@ -226,7 +236,8 @@ export class Hub extends EventEmitter<{ changed: [] }> {
       .filter(log => !isOwn(log))
       .map(({ agent: from, id, in_use: isInUse, ...log }): Row => {
         const { name: title, folder: place, last: used } = log
-        return { id: null, log: id, from, name: title, folder: place, last: used, isInUse, is: null, hasNews: false }
+        const row = { id: null, log: id, from, name: title, folder: place, last: used, isInUse }
+        return { ...row, is: null, hasNews: false, helpers: [] }
       })
     const shown = [...own, ...others].sort((a, b) => b.last - a.last)
     return { name, folder, last: Math.max(last, shown[0]?.last ?? 0), sessions: shown }
@@ -242,10 +253,13 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     this.change()
   }
 
-  async #lookAtRuns() {
-    const before = JSON.stringify(this.#runs)
-    this.#runs = await listRuns()
-    if (JSON.stringify(this.#runs) !== before) {
+  /** Look at the agents that the sessions started. */
+  async lookAtAgents() {
+    const all = () => JSON.stringify([this.#runs, [...this.#helpers.values()].map(({ list }) => list)])
+    const before = all()
+    const [runs] = await Promise.all([listRuns(), ...[...this.#helpers.values()].map(one => one.look())])
+    this.#runs = runs
+    if (all() !== before) {
       this.change()
     }
   }
@@ -338,6 +352,9 @@ export class Hub extends EventEmitter<{ changed: [] }> {
       this.change()
     })
     this.chats.set(id, chat)
+    const helpers = new Helpers(chat)
+    await helpers.look().catch(() => {}) // the next look comes soon
+    this.#helpers.set(id, helpers)
     return chat
   }
 
@@ -487,5 +504,11 @@ export class Hub extends EventEmitter<{ changed: [] }> {
 
   worker(run: string, part: string) {
     return Worker.find(run, part)
+  }
+
+  /** A sub-agent of a session, or null when there is no such one. */
+  async subAgent(id: string, name: string) {
+    const { session } = await this.chat(id)
+    return SubAgent.find(this.#helpers.get(id)!, name, session.folder)
   }
 }

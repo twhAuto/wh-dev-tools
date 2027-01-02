@@ -4,6 +4,8 @@ import { useState } from 'react'
 import type { HubState, Project, Row } from '../shared/types.ts'
 import type { Shown } from './api.ts'
 import { Limit } from './Limit.tsx'
+import { Mark } from './Mark.tsx'
+import { atWork, hubNode, sessionNode } from './tree.ts'
 
 /** Where a session was started. Those of Agent Hub come first. */
 export const KINDS = { hub: 'Agent Hub', claude: 'Claude Code', codex: 'Codex' }
@@ -20,13 +22,7 @@ const age = (last: number) => {
   return minutes < 60 ? `${minutes} min` : hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} days`
 }
 
-/** Every session that Agent Hub knows by itself. */
-export const ownRows = ({ assistant, projects }: HubState) => [
-  ...(assistant ? [assistant] : []),
-  ...(projects ?? []).flatMap(({ sessions }) => sessions.filter(({ id }) => id)),
-]
-
-const Session = ({ row, isShown, open }: { row: Row; isShown: boolean; open: () => void }) => {
+const Session = ({ row, more, isShown, open }: { row: Row; more: number; isShown: boolean; open: () => void }) => {
   const name = row.name ?? 'New session'
   const about = row.is && row.is !== 'idle' ? STATES[row.is] : row.isInUse ? 'in use elsewhere' : age(row.last)
   return (
@@ -35,13 +31,14 @@ const Session = ({ row, isShown, open }: { row: Row; isShown: boolean; open: () 
       className="row"
       aria-current={isShown}
       onClick={open}
-      title={`${name}\n${row.folder}${row.log ? `\nIn the terminal: ${row.from === 'codex' ? 'codex resume' : 'claude --resume'} ${row.log}` : ''}`}
+      title={`${name}\n${row.folder}${row.log ? `\nIn the terminal: ${row.from === 'codex' ? 'codex resume' : 'claude --resume'} ${row.log}` : ''}${more ? `\nAgents at work for it: ${more}` : ''}`}
     >
       <span className={`dot ${row.is ?? ''} ${row.hasNews ? 'news' : ''}`} />
       <span className="name">{name}</span>
       <span className="hint">
-        {row.hasNews && 'new, '}
+        {row.hasNews && row.is !== 'waiting' && 'new, '}
         {about}
+        {more > 0 && ` +${more}`}
       </span>
     </button>
   )
@@ -80,14 +77,17 @@ const Other = ({ start }: { start: Props['start'] }) => {
 type Props = {
   hub: HubState
   shown: Shown | null
-  show: (shown: Shown) => void
+  show: (shown: Shown | null) => void
   start: (action: 'new' | 'open' | 'assistant', body?: object) => void
   look: () => void
   showTools: () => void
 }
 
 export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
-  const isShown = (row: Row) => shown !== null && 'session' in shown && shown.session === row.id
+  const run = shown && 'run' in shown ? hub.runs.find(({ name }) => name === shown.run) : null
+  const open = shown && 'session' in shown ? shown.session : run?.session
+  const isShown = (row: Row) => row.id !== null && open === row.id
+  const moreOf = (row: Row) => (row.id ? atWork(sessionNode(hub, row)) : 0)
   const updates = hub.tools.filter(({ next }) => next).length
   const used = hub.usage.filter(one => one.used >= 1)
   const projects = hub.projects ?? []
@@ -122,11 +122,14 @@ export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
         return (
           rows.length > 0 && (
             <section key={kind} aria-label={`${name} sessions in ${project.name}`}>
-              <h3 className={`kind ${kind}`}>{name}</h3>
+              <h3>
+                <Mark of={kind as keyof typeof KINDS} name={name} />
+              </h3>
               {rows.map(row => (
                 <Session
                   key={row.id ?? row.log}
                   row={row}
+                  more={moreOf(row)}
                   isShown={isShown(row)}
                   open={() =>
                     row.id ? show({ session: row.id }) : start('open', { project: project.folder, log: row.log })
@@ -149,9 +152,18 @@ export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
           ↻
         </button>
       </div>
+      <button type="button" className="row" aria-current={shown === null} onClick={() => show(null)}>
+        <span className="name">Overview</span>
+        <span className="hint">{hubNode(hub).about}</span>
+      </button>
       <div className="lead">
         {hub.assistant ? (
-          <Session row={hub.assistant} isShown={isShown(hub.assistant)} open={() => start('assistant')} />
+          <Session
+            row={hub.assistant}
+            more={moreOf(hub.assistant)}
+            isShown={isShown(hub.assistant)}
+            open={() => start('assistant')}
+          />
         ) : (
           <button type="button" className="row" onClick={() => start('assistant')}>
             <span className="dot" />
@@ -179,7 +191,9 @@ export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
       <div className="limits">
         {[...new Set(used.map(({ agent }) => agent))].map(name => (
           <div key={name}>
-            <strong>{name}</strong>
+            <strong>
+              <Mark of={hub.tools.find(tool => tool.name === name)?.id ?? 'hub'} name={name} />
+            </strong>
             {used
               .filter(({ agent }) => agent === name)
               .map(one => (

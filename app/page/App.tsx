@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { Event, Files, HubState, Item, ShownState } from '../shared/types.ts'
 import { NoKey, type Shown, call, follow } from './api.ts'
 import { Chat } from './Chat.tsx'
-import { List, ownRows } from './List.tsx'
+import { Started } from './Items.tsx'
+import { List } from './List.tsx'
 import { OpenFile } from './Markdown.tsx'
+import { Overview } from './Overview.tsx'
 import { Side } from './Side.tsx'
 import { Tools } from './Tools.tsx'
+import { ownRows, treeOf } from './tree.ts'
 
 const SHOWN = 'agent-hub-shown'
 
@@ -89,6 +92,11 @@ export const App = () => {
     [shown, show],
   )
   useCalls(hub, show)
+  const session = shown && 'session' in shown ? shown.session : null
+  const started = useMemo(() => {
+    const helpers = hub && session ? ownRows(hub).find(({ id }) => id === session)?.helpers : null
+    return new Map(helpers?.map(({ id, call }) => [call, () => show({ session: session!, helper: id })]))
+  }, [hub, session, show])
 
   if (lost instanceof NoKey) {
     return (
@@ -107,9 +115,10 @@ export const App = () => {
   const start = (action: 'new' | 'open' | 'assistant', body: object = {}) =>
     act(call<{ session: string }>(action, body).then(({ session }) => show({ session })))
   const openFile = (href: string) => act(call('file', { ...shown, href }))
+  const tree = shown && treeOf(hub, shown)
   return (
     <OpenFile value={openFile}>
-      <div className="app">
+      <div className={shown ? 'app' : 'app wide'}>
         <List
           hub={hub}
           shown={shown}
@@ -118,14 +127,18 @@ export const App = () => {
           look={() => act(call('look'))}
           showTools={() => setTools(true)}
         />
-        {shown && middle ? (
-          <Chat key={JSON.stringify(shown)} shown={shown} {...middle} act={act} />
+        {!shown ? (
+          <Overview hub={hub} show={show} />
+        ) : middle ? (
+          <Started value={started}>
+            <Chat key={JSON.stringify(shown)} shown={shown} {...middle} tree={tree} show={show} act={act} />
+          </Started>
         ) : (
           <main>
-            <p className="empty">{shown ? 'One moment…' : 'Pick a session, or start one with + beside a project.'}</p>
+            <p className="empty">One moment…</p>
           </main>
         )}
-        <Side files={middle?.files ?? null} runs={hub.runs} shown={shown} show={show} openFile={openFile} />
+        {shown && <Side files={middle?.files ?? null} tree={tree} shown={shown} show={show} openFile={openFile} />}
         <div className="messages">
           {lost && <p role="status">Agent Hub does not answer. Trying again…</p>}
           {problem && (

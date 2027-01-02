@@ -34,6 +34,19 @@ at once.
 
 ## Use it
 
+**Overview** shows everything that Agent Hub leads as one tree. Each agent stands below the one that
+started it, and a click opens it:
+
+| Layer | What it is | Who starts it |
+| --- | --- | --- |
+| **Session** | a chat with you, in a project | you |
+| **Worker** | Claude Code or Codex with one part of a split task, in a worktree of its own | a session, with the [task runner](task-runner.md) |
+| **Sub-agent** | a helper inside Claude Code, which works in the folder of its session | a session, or another sub-agent |
+
+Each row says how its agent is doing and for how long. What is at work is always shown. Of those that
+are done, the older ones are folded away. Claude, Codex, Antigravity and Grok each have a colour, which
+is the same everywhere and always stands beside the name.
+
 **On the left** are the assistant, which leads the work in all projects, and your projects with their
 sessions. **+** starts a session, and **Another folder…** starts one anywhere else: a project needs
 neither tickets nor Git. A session is listed under the folder in which it started, and repositories
@@ -54,10 +67,14 @@ Large ones are made smaller first. Below the message you choose the model and ho
 asks before it changes a file or runs a command. **Allow for this chat** is forgotten when the
 session's program ends, and is never written to the settings of a project.
 
-**On the right** are the notes of the session, its files, and the workers of tasks that the
-[task runner](task-runner.md) split. A worker takes no messages, because its brief holds all it may
-do. To change something, write to the session that started the task.
+**On the right** are the open session with the agents it started, its notes and its files. You can also
+open a sub-agent from the step in the chat that started it, and go back with the names above its title.
+Workers and sub-agents take no messages. To change something, write to the session that started them.
+You can stop a worker on its own, and a sub-agent only with its session.
 
+- A split task belongs to the Claude Code session that started it. Tasks from elsewhere, such as a
+  terminal, have a place of their own in the overview.
+- In the list on the left, **+2** beside a session means that two more agents are at work for it.
 - Before the first message in a folder, the app asks whether you trust it: the Claude Code settings of
   a folder can run programs without asking. A yes counts for everything inside it. Folders that you
   trusted in Claude Code count as well, except your whole home folder.
@@ -150,8 +167,9 @@ plain text, runs no script but its own, and loads nothing from other addresses.
 | `app/server/chat.ts` | one chat: what it sends to Claude Code, and what follows from each answer |
 | `app/server/program.ts` | the program of a session, which goes on without the app |
 | `app/server/workers.ts` | what the task runner wrote down |
+| `app/server/helpers.ts` | the sub-agents, from what Claude Code writes down about each |
 | `app/server/tools.ts`, `usage.ts` | the agents with their buttons, and their limits |
-| `app/page` | the page, in React |
+| `app/page` | the page, in React; `tree.ts` says who started whom |
 | `app/test`, `app/page/*.test.tsx` | the tests, with stand-ins for the agents |
 | `extension/lib`, `extension/media/markdown.js` | what the app shares with the [extension](assistant.md): items, history, and how text is shown |
 

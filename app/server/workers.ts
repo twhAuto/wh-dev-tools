@@ -14,16 +14,17 @@ const NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex' }
 // biome-ignore lint/suspicious/noExplicitAny: the records of the runner have no types of their own
 type Any = any
 
-/** One line that says how a worker is doing. */
-const describePart = ({ agent, state, minutes, limit }: Any) => {
-  const time = minutes < 1 ? 'under 1 min' : `${minutes} min`
+export const inWords = (minutes: number) => (minutes < 1 ? 'under 1 min' : `${minutes} min`)
+
+/** How a worker is doing. */
+const describePart = ({ state, minutes, limit }: Any) => {
   const how: Record<string, string> = {
     waiting: 'waits for its turn',
     working: `at work, ${minutes} of ${limit} min`,
     not_started: 'not started',
     stopped: 'stopped',
   }
-  return `${NAMES[agent]}, ${how[state] ?? `${state}, ${time}`}`
+  return how[state] ?? `${state}, ${inWords(minutes)}`
 }
 
 const partOf = (part: Any): Part => {
@@ -38,11 +39,11 @@ const titleOf = ({ ticket, branch }: Any) => {
   return words ? `${ticket}: ${words}` : ticket
 }
 
-/** The latest split tasks, newest first. */
+/** The latest split tasks, newest first. Each names the Claude Code session that started it. */
 export const listRuns = async (): Promise<Run[]> =>
   (await readRuns()).map((run: Any) => {
-    const { name, state, reason, isRunning, parts } = run
-    return { name, title: titleOf(run), state, reason, isRunning, parts: parts.map(partOf) }
+    const { name, session, state, reason, isRunning, parts } = run
+    return { name, title: titleOf(run), session, state, reason, isRunning, parts: parts.map(partOf) }
   })
 
 /** Events: `item` with each new or changed item, and `state` when the worker got further. */
@@ -83,8 +84,9 @@ export class Worker extends EventEmitter<{ item: [Item]; state: [] }> {
   }
 
   state(): WorkerState {
-    const { name, state } = this.#part
-    return { kind: 'worker', is: state === 'working' ? 'working' : 'idle', name, about: describePart(this.#part) }
+    const { name, agent, state } = this.#part
+    const is = state === 'working' ? 'working' : 'idle'
+    return { kind: 'worker', is, name, agent, about: describePart(this.#part) }
   }
 
   async stop() {
@@ -120,11 +122,11 @@ export class Worker extends EventEmitter<{ item: [Item]; state: [] }> {
   }
 
   async #finish(folder: string) {
-    const { state, reason } = this.#part
+    const { agent, state, reason } = this.#part
     this.#items.stop()
     const hasWords = reason.includes('stderr.log')
     const words = hasWords ? await fs.readFile(path.join(folder, 'stderr.log'), 'utf8').catch(() => '') : ''
-    const said = [`${describePart(this.#part)}. ${reason}`.trim(), words.trim().slice(-LAST_WORDS)]
+    const said = [`${NAMES[agent]}, ${describePart(this.#part)}. ${reason}`.trim(), words.trim().slice(-LAST_WORDS)]
     this.#items.add('note', { isError: state !== 'passed', text: said.filter(Boolean).join('\n') })
   }
 

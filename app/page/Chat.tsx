@@ -1,11 +1,13 @@
-// The middle of the window: a chat, or what a worker does.
+// The middle of the window: a chat, or what a worker or sub-agent does.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import type { Answer, Ask, ChatState, Item, Mode, ShownState } from '../shared/types.ts'
+import type { Answer, Ask, ChatState, Item, Mode, ShownState, WorkerState } from '../shared/types.ts'
 import { type Shown, call } from './api.ts'
 import { ItemView, MODES } from './Items.tsx'
 import { KINDS } from './List.tsx'
+import { Mark } from './Mark.tsx'
 import { copied, readPicture } from './pictures.ts'
+import { type Node, pathTo } from './tree.ts'
 
 const STATES = {
   idle: '',
@@ -18,10 +20,18 @@ const FROM = {
     'Your message goes on in this same Claude Code session, which knows all that was said. For something new, start a session with + instead.',
   codex: 'Your message starts a new session in Agent Hub, which reads the log of this Codex session first.',
 }
+const LAYERS = { worker: 'Worker', helper: 'Sub-agent' }
 const pictureDrafts = new Map<string, string[]>() // by session; too large for sessionStorage
 const NEAR = 80 // pixels from the end that still count as the end
 
-type Props = { shown: Shown; items: Item[]; state: ShownState; act: (doing: Promise<unknown>) => void }
+type Props = {
+  shown: Shown
+  items: Item[]
+  state: ShownState
+  tree: Node | null
+  show: (shown: Shown) => void
+  act: (doing: Promise<unknown>) => void
+}
 
 /** What the owner has to answer before the message goes out. */
 const Question = ({ ask, answer }: { ask: Ask; answer: (yes: boolean) => void }) => {
@@ -226,7 +236,7 @@ const Composer = ({ session, state, act }: { session: string; state: ChatState; 
   )
 }
 
-export const Chat = ({ shown, items, state, act }: Props) => {
+export const Chat = ({ shown, items, state, tree, show, act }: Props) => {
   const log = useRef<HTMLDivElement>(null)
   const isAtEnd = useRef(true)
   const reply = useRef((item: string, answer: Answer) => act(call('answer', { ...shown, item, answer }))).current
@@ -241,12 +251,31 @@ export const Chat = ({ shown, items, state, act }: Props) => {
     return () => window.removeEventListener('resize', toEnd)
   }, [])
   const isChat = state.kind === 'chat'
+  const from = isChat ? (state.from ?? 'hub') : null
+  const above = tree ? pathTo(tree, shown).slice(0, -1) : []
   return (
-    <main>
+    <main className={from ?? (state as WorkerState).agent}>
       <header>
+        {above.length > 0 && (
+          <nav aria-label="Started by">
+            {above.map(({ key, name, shown: to }) => (
+              <span key={key}>
+                {to ? (
+                  <button type="button" className="link" onClick={() => show(to)}>
+                    {name}
+                  </button>
+                ) : (
+                  name
+                )}
+                {' ›'}
+              </span>
+            ))}
+          </nav>
+        )}
         <h1>{state.name ?? 'New session'}</h1>
-        {isChat && <span className={`kind ${state.from ?? 'hub'}`}>{KINDS[state.from ?? 'hub']} session</span>}
-        <span className="hint">{isChat ? state.folder : state.about}</span>
+        {from && <Mark of={from} name={`${KINDS[from]} session`} />}
+        {!isChat && <Mark of={state.agent} />}
+        <span className="hint">{isChat ? state.folder : `${LAYERS[state.kind]} · ${state.about}`}</span>
       </header>
       <div
         ref={log}
@@ -258,7 +287,7 @@ export const Chat = ({ shown, items, state, act }: Props) => {
         }}
       >
         {items.length === 0 && (
-          <p className="empty">{isChat ? `A session in ${state.folder}` : 'This worker has not started.'}</p>
+          <p className="empty">{isChat ? `A session in ${state.folder}` : 'It has not done anything yet.'}</p>
         )}
         {items.map(item => (
           <ItemView key={item.id} item={item} reply={reply} />
@@ -269,9 +298,11 @@ export const Chat = ({ shown, items, state, act }: Props) => {
       ) : (
         <footer>
           <p className="hint">
-            You can watch this worker and stop it. To change something, write to the chat that started the task.
+            {state.kind === 'helper'
+              ? 'You can watch this sub-agent. To change something or to stop it, go to the session that started it.'
+              : 'You can watch this worker and stop it. To change something, write to the session that started the task.'}
           </p>
-          {state.is === 'working' && (
+          {state.kind === 'worker' && state.is === 'working' && (
             <button type="button" onClick={() => act(call('stop', shown))}>
               Stop
             </button>

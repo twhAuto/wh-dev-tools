@@ -386,3 +386,63 @@ test('it looks by itself at the agents, their use, their models and the split ta
   await hub.pressTool('claude')
   assert.equal(tool('claude')?.version, '9.9.9')
 })
+
+test('split tasks and sub-agents belong to the session that started them', async () => {
+  const hub = await open()
+  const { id, chat } = await begin(hub, 'hello')
+  await until(() => chat.session.claude === CLAUDE && chat.state().is === 'idle')
+  const logs = path.join(home, '.claude/projects/-tea')
+  const folder = path.join(logs, CLAUDE, 'subagents')
+  fs.mkdirSync(folder, { recursive: true })
+  fs.writeFileSync(path.join(logs, `${CLAUDE}.jsonl`), '')
+  fs.writeFileSync(path.join(folder, 'agent-a.jsonl'), '')
+  fs.writeFileSync(path.join(folder, 'agent-a.meta.json'), '{"description": "Look", "finished": true}')
+  for (const [name, session] of [
+    ['20270102-120000-ah-5', CLAUDE],
+    ['20270102-110000-ah-4', 'another session'],
+    ['20270102-100000-ah-3', null],
+  ] as const) {
+    const run = path.join(home, 'agent-hub/runs', name)
+    fs.mkdirSync(run, { recursive: true })
+    fs.writeFileSync(
+      path.join(run, 'plan.json'),
+      JSON.stringify({ ticket: 'AH-5', branch: 'feat/ah-5-pot', parts: [] }),
+    )
+    fs.writeFileSync(path.join(run, 'run.json'), JSON.stringify({ result: 'joined', session }))
+  }
+  listed([])
+  await hub.readProjects()
+  await hub.lookAtAgents()
+  assert.deepEqual(
+    hub.state().runs.map(({ session }) => session),
+    [id, null, null],
+  )
+  assert.deepEqual([rows(hub)[0].id, rows(hub)[0].helpers[0].name], [id, 'Look'])
+  assert.equal((await hub.subAgent(id, 'a'))?.state().name, 'Look')
+  assert.equal(await hub.subAgent(id, 'b'), null)
+})
+
+test('nothing looks any more after the end, also when a look was not done yet', async t => {
+  const hub = await open()
+  let looks = 0
+  let answer = () => {}
+  t.mock.method(hub, 'lookAtAgents', () => {
+    looks++
+    return new Promise<void>(resolve => {
+      answer = resolve
+    })
+  })
+  for (const name of ['checkTools', 'readProjects', 'readUsage', 'readModels'] as const) {
+    t.mock.method(hub, name, async () => {})
+  }
+  const timers = t.mock.timers
+  timers.enable({ apis: ['setTimeout'] })
+  hub.watch()
+  timers.tick(1)
+  assert.equal(looks, 1)
+  hub.end()
+  answer()
+  await new Promise(resolve => setImmediate(resolve))
+  timers.tick(60_000)
+  assert.equal(looks, 1)
+})

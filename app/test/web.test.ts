@@ -329,13 +329,45 @@ test('a window shows a worker while it works', async () => {
   close()
 })
 
+test('a window shows a sub-agent of a session while it works', async () => {
+  const { session } = JSON.parse((await post('new', { project })).text)
+  await post('send', { session, text: 'long', trusts: project })
+  const chat = await hub.chat(session)
+  await until(() => chat.session.claude === CLAUDE)
+  const logs = path.join(home, '.claude/projects/-tea')
+  const log = path.join(logs, CLAUDE, 'subagents/agent-a.jsonl')
+  const said = (text: string) => {
+    const message = { id: text, content: [{ type: 'text', text }] }
+    return `${JSON.stringify({ type: 'assistant', isSidechain: true, message })}\n`
+  }
+  fs.mkdirSync(path.dirname(log), { recursive: true })
+  fs.writeFileSync(path.join(logs, `${CLAUDE}.jsonl`), '')
+  fs.writeFileSync(log, said('One'))
+  fs.writeFileSync(log.replace('.jsonl', '.meta.json'), '{"description": "Look"}')
+  await hub.lookAtAgents()
+  const { heard, close } = await listen({ session, helper: 'a' })
+  const first = await until(() => heard.find(event => event.type === 'all'))
+  assert.deepEqual([first.items.length, first.state.kind, first.state.name], [1, 'helper', 'Look'])
+  fs.appendFileSync(log, said('Two'))
+  await until(() => heard.some(event => event.type === 'items' && JSON.stringify(event.items).includes('Two')))
+  close()
+})
+
 test('a window that shows something gone is told so', async () => {
   const { heard, close } = await listen({ session: 'gone' })
   await until(() => heard.some(({ type }) => type === 'gone'))
   close()
-  const worker = await listen({ run: '../..', part: 'x' })
-  await until(() => worker.heard.some(({ type }) => type === 'gone'))
-  worker.close()
+  const { session } = JSON.parse((await post('new', { project })).text)
+  const gone: Record<string, string>[] = [
+    { run: '../..', part: 'x' },
+    { session, helper: '../x' },
+    { session: 'gone', helper: 'x' },
+  ]
+  for (const shown of gone) {
+    const other = await listen(shown)
+    await until(() => other.heard.some(({ type }) => type === 'gone'))
+    other.close()
+  }
 })
 
 test('a link opens a file of the project or of the session in VS Code, and nothing else', async () => {
