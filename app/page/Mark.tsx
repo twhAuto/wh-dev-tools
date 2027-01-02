@@ -8,6 +8,7 @@ export const NAMES: Record<Agent, string> = {
   grok: 'Grok',
 }
 export const PROVIDERS = Object.keys(NAMES) as Agent[]
+export const isAgent = (id: string): id is Agent => Object.hasOwn(NAMES, id)
 
 /** `of` is an agent, or Agent Hub itself. */
 export const Mark = ({ of, name }: { of: Agent | 'hub'; name?: string }) => (

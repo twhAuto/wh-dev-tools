@@ -51,7 +51,30 @@ test('each agent shows what it is and what it needs', async () => {
   assert.deepEqual(claude.next, { does: 'update', command: 'claude update' })
   const grok = get(tools, 'grok')
   assert.deepEqual([grok.version, grok.newest, grok.next?.does], [null, null, 'install']) // also when the newest is unknown
-  assert.equal(tools.list.length, 4)
+  assert.equal(tools.list.length, 6)
+})
+
+test('GitHub and Notion say whether they are ready, and Notion has buttons', async () => {
+  let tools = await check()
+  const github = get(tools, 'github')
+  assert.deepEqual([github.version, github.isSignedIn, github.next], ['2.45.0', true, null])
+  const notion = get(tools, 'notion')
+  assert.deepEqual([notion.version, notion.newest, notion.isSignedIn], ['1.0.0', '9.9.9', false])
+  assert.deepEqual(notion.next, { does: 'sign in', command: 'NOTION_KEYRING=0 ntn login' })
+  fs.writeFileSync(path.join(home, 'github-error'), 'error connecting to api.github.com')
+  fs.mkdirSync(path.join(home, 'notion'))
+  fs.writeFileSync(path.join(home, 'notion/v1_users_me.json'), '{}')
+  tools = await check()
+  assert.deepEqual([get(tools, 'github').isSignedIn, get(tools, 'github').next], [null, null]) // nobody knows
+  fs.writeFileSync(path.join(home, 'github-error'), 'To get started with GitHub CLI, please run:  gh auth login')
+  assert.deepEqual(get(await check(), 'github').next, { does: 'sign in', command: 'gh auth login' })
+  assert.deepEqual([get(tools, 'notion').isSignedIn, get(tools, 'notion').next?.does], [true, 'update'])
+  const { PATH } = process.env
+  process.env.PATH = home
+  tools = await check()
+  process.env.PATH = PATH
+  assert.deepEqual([get(tools, 'github').version, get(tools, 'github').next], [null, null])
+  assert.deepEqual(get(tools, 'notion').next, { does: 'install', command: 'npm install -g ntn' })
 })
 
 test('the newest version is the one that an update would bring', async () => {
