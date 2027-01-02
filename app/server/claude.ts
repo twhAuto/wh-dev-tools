@@ -182,7 +182,7 @@ export class ClaudeChat extends Chat {
       ...['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'],
       ...['--include-partial-messages', '--replay-user-messages'],
       ...['--permission-prompt-tool', 'stdio', '--permission-mode', mode],
-      ...['--add-dir', own, '--allowedTools', `Edit(/${own}/**)`],
+      ...['--add-dir', own, ...this.options.folders(), '--allowedTools', `Edit(/${own}/**)`],
       ...(model && model !== 'default' ? ['--model', model] : []),
       ...(claude ? ['--resume', claude] : fork ? ['--resume', fork, '--fork-session'] : []),
       ...['--append-system-prompt', this.options.rules()],

@@ -39,6 +39,7 @@ import { type Chat, type Options, type Session, copied } from './chat.ts'
 import { ClaudeChat } from './claude.ts'
 import { CodexChat, readCodexModels } from './codex.ts'
 import { ask, programsWithFile, which } from './computer.ts'
+import { lookElsewhere } from './elsewhere.ts'
 import { readPulls } from './github.ts'
 import { Helpers, SubAgent } from './helpers.ts'
 import { forgetPictures } from './pictures.ts'
@@ -60,16 +61,19 @@ const SHOWN = 30 * 24 * 60 * 60 // seconds without use after which a session lea
 const SOON = 200 // changes that come together are told together
 const NOTES = 50_000
 const FILES = 200
+const ASSISTANT = 'assistant' // the folder in which the assistant works, beside the sessions
 
 /** What comes with a message: what the owner answered before it, pictures, and other files in base64. */
 type Said = { trusts?: string; goesOn?: boolean; pictures?: string[]; files?: { name: string; data: string }[] }
-type Log = { agent: From; id: string; name: string | null; folder: string; log: string; last: number; in_use: boolean }
+type Log = { agent: From; id: string; name: string | null; folder: string; log: string; last: number }
 /** The sessions that were started in a repository, or in a folder that is in none. */
 type Found = { folder: string; sessions: Log[] }
 
 const home = path.join(import.meta.dirname, '../..') // the clone
 const isFolder = (folder: string) => fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory() ?? false
 const now = () => Date.now() / 1000
+/** The name that the agent gave a session, or nothing before its first message. */
+const logOf = ({ claude, thread }: Session) => claude ?? thread?.id ?? ''
 /** The name that a session keeps. One from a log has no other before its first message from here. */
 const nameOf = ({ id, from, claude, thread }: Session) => (from && (claude ?? thread?.id)) || id
 
@@ -114,6 +118,11 @@ const claudeOfCode = () => {
   return found.sort((a, b) => versionOf(a).localeCompare(versionOf(b), 'en', { numeric: true })).at(-1)
 }
 
+const projectRules = (roots: string[]) =>
+  roots.length > 0
+    ? `The owner's projects. Repositories are in them, up to five levels below:\n${roots.map(one => `- ${one}`).join('\n')}`
+    : 'The owner has added no project to Agent Hub yet.'
+
 const ownRules = (folder: string) => `This session has a folder of its own: ${folder}
 - Keep notes.md in it short and current: what was decided, what is done and what comes next. Read it first when you go on with the session, and when your context was shortened.
 - Put your own scratch files there. What the owner asks for belongs in the project, unless they say otherwise. They see this folder beside the chat.
@@ -137,6 +146,7 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
   #problem: string | null = null
   #runs: HubState['runs'] = []
   #helpers = new Map<string, Helpers>() // by session
+  #elsewhere: Awaited<ReturnType<typeof lookElsewhere>> = new Map() // by the name of the log
   #tools = new Tools(
     () => this.change(),
     id => Object.hasOwn(NAMES, id) && this.readModels([id as Agent]),
@@ -217,6 +227,10 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
       () => this.lookAtAgents(),
     )
     repeat(
+      () => LOOK_IDLE,
+      async () => this.windows > 0 && this.lookElsewhere(),
+    )
+    repeat(
       () => TOOLS,
       () => this.checkTools(),
     )
@@ -282,7 +296,8 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     const is = this.chats.get(id)?.state().is ?? null
     const helpers = this.#helpers.get(id)?.list ?? []
     const hasNews = this.#news.has(id)
-    return { id, log: null, from, agent, name, folder, last, isInUse: false, is, hasNews, helpers }
+    const elsewhere = is && is !== 'idle' ? null : (this.#elsewhere.get(logOf(session)) ?? null)
+    return { id, log: null, from, agent, name, folder, last, is, elsewhere, hasNews, helpers }
   }
 
   /** The session that started a split task, which the task runner knows by the name that its agent gave it. */
@@ -309,7 +324,7 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     const own = all
       .filter(one => !one.isAssistant)
       .map(one => {
-        const last = Math.max(one.last, logs.get(one.claude ?? one.thread?.id ?? '') ?? 0)
+        const last = Math.max(one.last, logs.get(logOf(one)) ?? 0)
         return { row: { ...this.#row(one), last }, repository: one.project, name: nameOf(one) }
       })
       .filter(({ row }) => row.last > now() - SHOWN)
@@ -317,8 +332,9 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     const others = found.flatMap(({ folder: repository, sessions }) =>
       sessions
         .filter(({ id }) => !known.has(id))
-        .map(({ agent, id, name, folder, last, in_use: isInUse }) => {
-          const row = { id: null, log: id, from: agent, agent, name, folder, last, isInUse }
+        .map(({ agent, id, name, folder, last }) => {
+          const elsewhere = this.#elsewhere.get(id) ?? null
+          const row = { id: null, log: id, from: agent, agent, name, folder, last, elsewhere }
           return { row: { ...row, is: null, hasNews: false, helpers: [] }, repository, name: id }
         }),
     )
@@ -364,7 +380,7 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
       this.#problem = (error as Error).message
       this.#found ??= [] // the projects can be shown without them
     }
-    await Promise.all(all)
+    await Promise.all([...all, this.lookElsewhere().catch(error => console.error(error))])
     this.change()
   }
 
@@ -417,6 +433,22 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     const [runs] = await Promise.all([listRuns(), ...[...this.#helpers.values()].map(one => one.look())])
     this.#runs = runs
     if (all() !== before) {
+      this.change()
+    }
+  }
+
+  /** Look at what other programs do with the sessions in the list. */
+  async lookElsewhere() {
+    const mine = [...this.#sessions.values()].flatMap(({ id, thread }) =>
+      thread?.log ? [{ id: thread.id, log: thread.log, own: path.join(this.#folder(id), 'program') }] : [],
+    )
+    const known = new Set(mine.map(({ id }) => id))
+    const others = (this.#found ?? [])
+      .flatMap(({ sessions }) => sessions)
+      .filter(({ agent, id }) => agent === 'codex' && !known.has(id))
+    const before = JSON.stringify([...this.#elsewhere])
+    this.#elsewhere = await lookElsewhere([...mine, ...others.map(({ id, log }) => ({ id, log, own: '' }))])
+    if (JSON.stringify([...this.#elsewhere]) !== before) {
       this.change()
     }
   }
@@ -561,13 +593,19 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     const rules = () => {
       const { isAssistant, before } = session
       return [
-        ...(isAssistant ? [assistantRules(home)] : []),
+        ...(isAssistant ? [assistantRules(home), projectRules(this.settings.roots)] : []),
         ...(before && !copied(session) ? [goOnRules({ ...before, agent: NAMES[before.agent] })] : []),
         ownRules(path.join(this.#folder(id), 'files')),
       ].join('\n\n')
     }
     const command = () => this.#command(session.agent)
-    const options: Options = { session, home: this.#folder(id), rules, limits: this.#limits, command }
+    // The settings and skills in a folder count as well, so only those that the owner trusts.
+    const folders = () => {
+      const roots = session.isAssistant ? this.settings.roots.filter(isFolder) : []
+      // A name can lead somewhere else since the owner added it.
+      return roots.map(one => fs.realpathSync(one)).filter(one => this.#trusts(one))
+    }
+    const options: Options = { session, home: this.#folder(id), rules, limits: this.#limits, command, folders }
     const Kind = { claude: ClaudeChat, codex: CodexChat, antigravity: AcpChat, grok: AcpChat }[session.agent]
     const chat: Chat = new Kind(options)
     const started = fs.statSync(path.join(this.#folder(id), 'program/process.json'), { throwIfNoEntry: false })
@@ -747,7 +785,9 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     if (assistant && (this.chats.get(assistant)?.state().is ?? 'idle') !== 'idle') {
       throw new Error('The assistant is still at work. Stop it first.')
     }
-    const folder = assistantFolder || path.dirname(mainFolderOf(home)) // also when Agent Hub runs from a worktree
+    const own = path.join(root(), ASSISTANT)
+    fs.mkdirSync(own, { recursive: true, mode: 0o700 })
+    const folder = assistantFolder || fs.realpathSync(own)
     const id = this.#make({ folder, project: folder, name: 'Assistant', isAssistant: true })
     this.#keep({ assistant: id })
     return id
@@ -771,7 +811,8 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
   async #send(id: string, text: string, { trusts, goesOn = false, pictures, files = [] }: Said): Promise<Ask | null> {
     const chat = await this.chat(id)
     const { session } = chat
-    if (!chat.isRunning) {
+    // A program without work can start anew for the message, which is as good as none.
+    if (!chat.isRunning || chat.state().is === 'idle') {
       const folder = fs.realpathSync(session.folder)
       if (trusts === folder) {
         this.#keep({ trusted: [...new Set([...this.settings.trusted, folder])] })
@@ -806,6 +847,10 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
 
   /** Whether the owner trusts a folder: they said so here, or in Claude Code's own question. */
   #trusts(folder: string) {
+    const own = path.join(root(), ASSISTANT)
+    if (fs.lstatSync(own, { throwIfNoEntry: false })?.isDirectory() && folder === fs.realpathSync(own)) {
+      return true // Agent Hub made it. A link there can lead to any folder.
+    }
     let claude: string[] = []
     try {
       const { projects } = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude.json'), 'utf8'))

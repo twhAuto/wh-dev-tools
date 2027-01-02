@@ -81,6 +81,7 @@ export const Chat = ({ shown, items, state, hub, tree, open, continueHere, move,
   const above = tree ? pathTo(tree, shown).slice(0, -1) : []
   // An assistant leads the work in all projects, so it is listed in none.
   const session = isChat && 'session' in shown ? shown.session : null
+  const isAssistant = session !== null && hub.assistant?.id === session
   const isListed = session && (projectWith(hub, session) || hub.others.some(({ id }) => id === session))
   return (
     <main className={from ?? (state as WorkerState).agent}>
@@ -105,7 +106,9 @@ export const Chat = ({ shown, items, state, hub, tree, open, continueHere, move,
         <h1>{state.name ?? 'New session'}</h1>
         {from && <Mark of={from} name={`${KINDS[from]} session`} />}
         {from === (isChat ? 'hub' : null) && <Mark of={state.agent} />}
-        <span className="hint">{isChat ? state.folder : `${LAYERS[state.kind]} · ${state.about}`}</span>
+        <span className="hint" title={isChat ? state.folder : undefined}>
+          {isAssistant ? 'all projects' : isChat ? state.folder : `${LAYERS[state.kind]} · ${state.about}`}
+        </span>
         {isChat && state.from && (
           <>
             <span className="space" />
@@ -129,7 +132,13 @@ export const Chat = ({ shown, items, state, hub, tree, open, continueHere, move,
         }}
       >
         {items.length === 0 && (
-          <p className="empty">{isChat ? `A session in ${state.folder}` : 'It has not done anything yet.'}</p>
+          <p className="empty">
+            {isAssistant
+              ? 'The assistant leads the work in all your projects. Say which one you mean.'
+              : isChat
+                ? `A session in ${state.folder}`
+                : 'It has not done anything yet.'}
+          </p>
         )}
         {items.map(item => (
           <ItemView key={item.id} item={item} reply={reply} />

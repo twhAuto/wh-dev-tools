@@ -29,7 +29,8 @@ const make = (more: Partial<Session> = {}) => {
     ...{ model: null, from: null, before: null, isAssistant: false, last: 0, ...more },
   }
   const command = async () => [path.join(STUBS, session.agent === 'grok' ? 'grok' : 'agy')]
-  const chat = new AcpChat({ session, home: path.join(home, 'chat'), rules: () => 'Be kind', command, limits: null })
+  const rest = { rules: () => 'Be kind', command, limits: null, folders: () => [path.join(home, 'more')] }
+  const chat = new AcpChat({ session, home: path.join(home, 'chat'), ...rest })
   chats.push(chat)
   return chat
 }
@@ -76,7 +77,7 @@ test('each agent hears the rules and the mode in its own way', async () => {
   assert.deepEqual(agy.args, ['acp'])
   const meta = { antigravity: { systemPrompt: { append: 'Be kind' } } }
   assert.deepEqual(agy.got, [
-    ['session/new', { ...session, _meta: meta, additionalDirectories: [own] }],
+    ['session/new', { ...session, _meta: meta, additionalDirectories: [own, path.join(home, 'more')] }],
     ['session/set_mode', 'accept-edits'],
     ['session/set_model', 'small'],
   ])

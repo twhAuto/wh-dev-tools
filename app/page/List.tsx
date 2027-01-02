@@ -4,7 +4,7 @@ import type { Shown } from './api.ts'
 import { Limit } from './Limit.tsx'
 import { Mark, isAgent } from './Mark.tsx'
 import { AddProject } from './Projects.tsx'
-import { age, atWork, hubNode, inside, lastIn, nameIn, outermost, sessionNode } from './tree.ts'
+import { age, atWork, doesElsewhere, inside, lastIn, nameIn, outermost, sessionNode, workOf } from './tree.ts'
 
 /** Where a session was started. Those of Agent Hub come first. */
 export const KINDS = { hub: 'Agent Hub', claude: 'Claude Code', codex: 'Codex' }
@@ -19,16 +19,17 @@ type OfSession = { row: Row; more: number; isShown: boolean; hasFolder?: boolean
 
 const Session = ({ row, more, isShown, hasFolder = false, open }: OfSession) => {
   const name = row.name ?? 'New session'
-  const about = row.is && row.is !== 'idle' ? STATES[row.is] : row.isInUse ? 'in use elsewhere' : age(row.last)
+  const does = row.is && row.is !== 'idle' ? row.is : row.elsewhere
+  const about = does ? STATES[does] : age(row.last)
   return (
     <button
       type="button"
       className="row"
       aria-current={isShown}
       onClick={open}
-      title={`${name}\n${row.folder}${row.log ? `\nIn the terminal: ${row.from === 'codex' ? 'codex resume' : 'claude --resume'} ${row.log}` : ''}${more ? `\nAgents at work for it: ${more}` : ''}`}
+      title={`${name}\n${row.folder}${row.log ? `\nIn the terminal: ${row.from === 'codex' ? 'codex resume' : 'claude --resume'} ${row.log}` : ''}${more ? `\nAgents at work for it: ${more}` : ''}${row.elsewhere ? `\nNow ${doesElsewhere(row)}` : ''}`}
     >
-      <span className={`dot ${row.is ?? ''} ${row.hasNews ? 'news' : ''}`} />
+      <span className={`dot ${does ?? row.is ?? ''} ${row.hasNews ? 'news' : ''}`} />
       <span className="name">{name}</span>
       <span className="hint">
         {row.hasNews && row.is !== 'waiting' && 'new, '}
@@ -61,7 +62,7 @@ export const List = ({ hub, shown, show, start, add, look, showTools }: Props) =
   const projects = hub.projects ?? []
   const within = (project: Project) => inside(projects, project)
   const isHere = ({ folder }: Project) => shown !== null && 'project' in shown && shown.project === folder
-  const isNeeded = (rows: Row[]) => rows.some(row => isShown(row) || (row.is && row.is !== 'idle'))
+  const isNeeded = (rows: Row[]) => rows.some(row => isShown(row) || (row.is && row.is !== 'idle') || row.elsewhere)
   const isOpen = (project: Project): boolean =>
     isHere(project) || isNeeded(project.sessions) || within(project).some(isOpen)
   /** Sessions under the names of the programs in which they were started. */
@@ -129,7 +130,7 @@ export const List = ({ hub, shown, show, start, add, look, showTools }: Props) =
       </div>
       <button type="button" className="row" aria-current={shown === null} onClick={() => show(null)}>
         <span className="name">Overview</span>
-        <span className="hint">{hubNode(hub).about}</span>
+        <span className="hint">{workOf(hub)}</span>
       </button>
       <div className="lead">
         {hub.assistant ? (

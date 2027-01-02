@@ -249,7 +249,8 @@ export class CodexChat extends RpcChat {
     await fs.mkdir(own, { recursive: true, mode: 0o700 })
     // The owner gets every question, whatever the settings of Codex say.
     const rights = { approvalPolicy: ASKS[mode], approvalsReviewer: 'user', sandbox: 'workspace-write' }
-    const more = from ? {} : { developerInstructions: this.options.rules(), config: { [WRITABLE]: [own] } }
+    const config = { [WRITABLE]: [own, ...this.options.folders()] }
+    const more = from ? {} : { developerInstructions: this.options.rules(), config }
     this.start([...command, 'app-server'])
     this.tell(this.call(HELLO.method, HELLO.params))
     this.tell({ method: 'initialized' })
