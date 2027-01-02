@@ -76,6 +76,15 @@ test('pull requests that are ready come first, each with its checks', async () =
     // A check that ran again counts only the last time.
     pull(4, { isDraft: true, statusCheckRollup: [run('a', 'SUCCESS', '2'), run('a', 'FAILURE', '1')] }),
     pull(5, { isDraft: true, statusCheckRollup: [run('a', ''), run('b', 'SKIPPED')] }),
+    // Three that only share the name.
+    pull(6, {
+      isDraft: true,
+      statusCheckRollup: [
+        { ...run('a', 'FAILURE', '1'), workflowName: 'Build' },
+        { ...run('a', 'SUCCESS', '2'), workflowName: 'Docs' },
+        { context: 'a', state: 'SUCCESS', startedAt: '3' },
+      ],
+    }),
   ])
   const { repository, pulls, isAll } = (await hub.pulls(project)) as Pulls
   assert.deepEqual([repository, isAll], ['me/tea', true])
@@ -87,6 +96,7 @@ test('pull requests that are ready come first, each with its checks', async () =
       [1, 'running', false],
       [4, 'passed', false],
       [5, 'running', false],
+      [6, 'failed', false],
     ],
   )
   assert.match(asked()[0], /^gh pr list --repo github\.com\/me\/tea --state open /)
@@ -181,15 +191,20 @@ test('the owner picks where the tickets of a project are, and that is kept', asy
 })
 
 test('a status of Notion says itself what is complete', async () => {
-  const options = ['Brewing', 'Drunk'].map(option)
+  const options = ['Not started', 'In progress', 'Drunk'].map(option)
   const groups = [
-    { name: 'In progress', option_ids: ['id of Brewing'] },
+    { name: 'To-do', option_ids: ['id of Not started'] },
     { name: 'Complete', option_ids: ['id of Drunk'] },
   ]
-  inNotion({ type: 'status', status: { options, groups } }, [ticket(1, 'Brewing', null, 'status')], true)
+  const tickets = [ticket(1, 'Not started', 'High', 'status'), ticket(2, 'In progress', 'Low', 'status')]
+  inNotion({ type: 'status', status: { options, groups } }, tickets, true)
   await hub.backlogs()
   const said = (await hub.setBacklog(project, 'pot')) as Tickets
-  assert.deepEqual([shown(said), said.isAll], [[['Brewing', false, 'T-1']], false])
+  const both = [
+    ['In progress', false, 'T-2'],
+    ['Not started', false, 'T-1'],
+  ]
+  assert.deepEqual([shown(said), said.isAll], [both, false])
   assert.match(asked().at(-1)!, /"filter":\{"and":\[\{"property":"Status","status":\{"does_not_equal":"Drunk"\}\}\]\}/)
 })
 
@@ -210,4 +225,15 @@ test('when Notion no longer knows the owner, it is to be set up again, and the b
   fs.renameSync(inHome('notion-before'), inHome('notion'))
   fs.rmSync(inHome('notion/v1_data_sources_pot.json'))
   await assert.rejects(hub.tickets(project), /404 Not Found/)
+})
+
+test('all databases can be picked, also when Notion names them in several steps', async () => {
+  inNotion({ type: 'rich_text' }, [])
+  const some = (from: number, count: number) =>
+    Array.from({ length: count }, (_, n) => ({ id: `list-${from + n}`, title: text(`List ${from + n}`) }))
+  write('notion/v1_search.json', { results: some(0, 100), has_more: true, next_cursor: 'more' })
+  write('notion/v1_search-more.json', { results: some(100, 3), has_more: false, next_cursor: null })
+  const said = await hub.backlogs()
+  assert.equal('backlogs' in said && said.backlogs.length, 103)
+  assert.match(asked().at(-1)!, /"start_cursor":"more"/)
 })

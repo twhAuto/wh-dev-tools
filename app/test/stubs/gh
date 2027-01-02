@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Stands for GitHub's command. What it says is in github.json, and what it fails with in github-error.
+[[ $1 == --version ]] && { echo 'gh version 2.45.0 (2025-07-18)'; exit; }
 echo "gh $*" >>"$HOME/asked"
 if [[ -e $HOME/github-error ]]; then
   cat "$HOME/github-error" >&2

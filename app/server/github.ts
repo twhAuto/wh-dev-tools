@@ -9,6 +9,7 @@ const BAD = ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'S
 
 /** A check of GitHub itself has a status and a conclusion, one from elsewhere a state. */
 type Check = {
+  workflowName?: string
   name?: string
   context?: string
   startedAt?: string
@@ -40,7 +41,9 @@ export const repositoryOf = async (folder: string) => {
 
 const checksOf = (all: Check[]): Pull['checks'] => {
   const byTime = all.toSorted((a, b) => (a.startedAt ?? '').localeCompare(b.startedAt ?? ''))
-  const latest = [...new Map(byTime.map(one => [one.name ?? one.context, one])).values()] // one can run again
+  // One can run again. Others can have the same name, in another workflow or from elsewhere.
+  const keyOf = ({ workflowName, name, context }: Check) => JSON.stringify([workflowName, name, context])
+  const latest = [...new Map(byTime.map(one => [keyOf(one), one])).values()]
   const results = latest.map(({ status, conclusion, state }) =>
     status && status !== 'COMPLETED' ? 'PENDING' : conclusion || state || 'PENDING',
   )

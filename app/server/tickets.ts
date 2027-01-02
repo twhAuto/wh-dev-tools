@@ -12,7 +12,7 @@ type System = {
 const MOST = 100 // as many as Notion gives at once
 const DONE = /^(done|closed|completed?|cancell?ed|won.?t (do|fix)|resolved|duplicate|archived|released|shipped)$/i
 /** The order in which the statuses are shown, by what their names usually mean. */
-const ORDER = [/progress|doing|started/i, /review|verif|test/i, /block|wait/i, /to.?do|ready|next|open/i]
+const ORDER = [/progress|doing|^started/i, /review|verif|test/i, /block|wait/i, /to.?do|not started|ready|next|open/i]
 const LATER = /backlog|hold|later|icebox|someday/i
 
 type Text = { plain_text: string }[]
@@ -53,9 +53,14 @@ const SYSTEMS: Record<Backlog['system'], System> = {
     async backlogs() {
       const filter = { property: 'object', value: 'data_source' }
       const sort = { timestamp: 'last_edited_time', direction: 'descending' }
-      const { results } = await notion('v1/search', { filter, sort, page_size: MOST })
-      type Found = { id: string; title: Text; in_trash?: boolean }
-      return (results as Found[])
+      const found: { id: string; title: Text; in_trash?: boolean }[] = []
+      for (let next: string | null | undefined; next !== null; ) {
+        const from = next ? { start_cursor: next } : {}
+        const said = await notion('v1/search', { filter, sort, page_size: MOST, ...from })
+        found.push(...said.results)
+        next = said.has_more ? said.next_cursor : null
+      }
+      return found
         .filter(one => !one.in_trash)
         .map(({ id, title }) => ({ system: 'notion', id, name: words(title) || 'Without a name' }))
     },

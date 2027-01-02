@@ -57,7 +57,7 @@ test('each agent shows what it is and what it needs', async () => {
 test('GitHub and Notion say whether they are ready, and Notion has buttons', async () => {
   let tools = await check()
   const github = get(tools, 'github')
-  assert.deepEqual([github.isSignedIn, github.next], [true, null])
+  assert.deepEqual([github.version, github.isSignedIn, github.next], ['2.45.0', true, null])
   const notion = get(tools, 'notion')
   assert.deepEqual([notion.version, notion.newest, notion.isSignedIn], ['1.0.0', '9.9.9', false])
   assert.deepEqual(notion.next, { does: 'sign in', command: 'NOTION_KEYRING=0 ntn login' })
@@ -65,7 +65,9 @@ test('GitHub and Notion say whether they are ready, and Notion has buttons', asy
   fs.mkdirSync(path.join(home, 'notion'))
   fs.writeFileSync(path.join(home, 'notion/v1_users_me.json'), '{}')
   tools = await check()
-  assert.equal(get(tools, 'github').isSignedIn, null) // without the network, nobody knows
+  assert.deepEqual([get(tools, 'github').isSignedIn, get(tools, 'github').next], [null, null]) // nobody knows
+  fs.writeFileSync(path.join(home, 'github-error'), 'To get started with GitHub CLI, please run:  gh auth login')
+  assert.deepEqual(get(await check(), 'github').next, { does: 'sign in', command: 'gh auth login' })
   assert.deepEqual([get(tools, 'notion').isSignedIn, get(tools, 'notion').next?.does], [true, 'update'])
   const { PATH } = process.env
   process.env.PATH = home

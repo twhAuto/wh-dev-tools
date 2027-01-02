@@ -1159,3 +1159,46 @@ test('the pull requests are asked again when the owner comes back, and not from 
   fireEvent.focus(window)
   expect(asked()).toBe(before)
 })
+
+test('a list of tickets that is gone can be changed, and also given up', async () => {
+  answers.tickets = () => ({ status: 500, body: { error: 'Could not find it' } })
+  const other = { ...HUB.projects![0], name: 'milk', folder: '/milk', sessions: [] } // nothing is known of it yet
+  const user = await start()
+  await say({ type: 'hub', hub: { ...HUB, projects: [other] } })
+  await user.click(list().getByRole('button', { name: 'milk' }))
+  answers.backlogs = () => ({ body: { backlogs: [{ ...backlog, id: 'cup', name: 'Cups' }] } })
+  answers.backlog = () => ({ body: { backlog: null, groups: [], isAll: true } })
+  const part = within(await screen.findByRole('region', { name: 'Tickets' }))
+  await part.findByText('Could not find it')
+  await user.click(part.getByRole('button', { name: 'Change' }))
+  const menu: HTMLSelectElement = await part.findByRole('combobox')
+  expect(menu.selectedOptions[0].textContent).toBe('Choose…')
+  await user.selectOptions(menu, 'This project has no tickets')
+  expect(calls.at(-1)).toEqual({ action: 'backlog', body: { project: '/milk', backlog: '' } })
+  await part.findByRole('button', { name: 'Choose where they are' })
+  expect(part.queryByText('Could not find it')).toBeNull()
+})
+
+test('a choice is kept before another one can be made', async () => {
+  const user = await openProject(noPulls)
+  answers.backlogs = () => ({ body: { backlogs: [backlog] } })
+  answers.backlog = () => ({ status: 500, body: { error: 'This list of tickets is gone.' } })
+  const real = fetch
+  let goOn = () => {}
+  const isKept = new Promise<void>(resolve => {
+    goOn = resolve
+  })
+  vi.stubGlobal('fetch', async (...asked: Parameters<typeof fetch>) => {
+    String(asked[0]).endsWith('/backlog') && (await isKept)
+    return real(...asked)
+  })
+  const part = within(await screen.findByRole('region', { name: 'Tickets' }))
+  await user.click(await part.findByRole('button', { name: /Choose where they are|Change/ }))
+  await user.selectOptions(await part.findByRole('combobox'), 'Tea tickets')
+  await part.findByText('One moment…')
+  expect(part.queryByRole('button')).toBeNull()
+  expect(part.queryByRole('combobox')).toBeNull()
+  goOn()
+  await screen.findByText('This list of tickets is gone.')
+  await part.findByRole('button', { name: /Choose where they are|Change/ })
+})
