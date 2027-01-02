@@ -1343,21 +1343,21 @@ test('the page of a project also shows what is open in its repositories', async 
 test('a list that cannot be read just now keeps what was known, beside the others', async () => {
   await openProject({ lists: [pullsIn('me/tea', [pull(7)]), pullsIn('me/cup', [pull(8)])] })
   await screen.findByRole('link', { name: /#7/ })
-  const gone = ['me/lid', 'me/bag'].map(id => pullsIn(id, [], 'Gone'))
-  const lists = [pullsIn('me/tea', [], 'No access'), pullsIn('me/cup', [pull(9)]), ...gone]
+  const gone = ['me/tea', 'me/lid', 'me/bag'].map(id => pullsIn(id, [], 'Gone'))
+  const lists = [pullsIn('me/cup', [pull(9)]), ...gone]
   answers.pulls = () => ({ body: { lists } })
   for (const _ of [1, 2]) {
     fireEvent.focus(window)
     await screen.findByRole('link', { name: /#9/ })
     const tea = within(screen.getByRole('region', { name: 'me/tea' }))
-    tea.getByText('No access')
+    tea.getByText('as last seen')
     tea.getByRole('link', { name: /#7/ })
-    expect(screen.getByText(/Gone/).textContent).toBe('me/lid, me/bag: Gone') // the same reason only once
+    expect(screen.getByText(/Gone/).textContent).toBe('me/tea, me/lid, me/bag: Gone') // the same reason only once
   }
   answers.pulls = () => ({ body: { lists: [pullsIn('me/tea', [])] } })
   fireEvent.focus(window)
   await screen.findByText(/None is open in/)
-  expect(screen.queryByText('No access')).toBeNull()
+  expect(screen.queryByText(/Gone|as last seen/)).toBeNull()
 })
 
 test('a list of tickets that cannot be read keeps its tickets, but not what has changed around it', async () => {
@@ -1422,6 +1422,39 @@ test('a slow answer is waited for, and nothing is asked twice meanwhile', async 
   await screen.findByRole('link', { name: /#8/ })
   fireEvent.focus(window)
   await vi.waitFor(() => expect(started).toBe(2))
+})
+
+test('an answer that comes too late does not replace what was read since', async () => {
+  const real = fetch
+  let goOn = () => {}
+  const isSlow = new Promise<void>(resolve => {
+    goOn = resolve
+  })
+  const given: string[] = []
+  vi.stubGlobal('fetch', async (...asked: Parameters<typeof fetch>) => {
+    const isPulls = String(asked[0]).endsWith('/pulls')
+    const project = isPulls ? JSON.parse(String(asked[1]?.body)).project : ''
+    project === '/tea' && (await isSlow)
+    const answer = await real(...asked)
+    isPulls && given.push(project)
+    return answer
+  })
+  const cup = (open: Pull[], problem: string | null = null) => ({ body: { lists: [pullsIn('me/cup', open, problem)] } })
+  let answer = cup([pull(8)])
+  answers.pulls = () => (calls.at(-1)!.body.project === '/tea' ? cup([pull(7)]) : answer)
+  const user = await openProject({})
+  const repository = { ...{ name: 'cup', folder: '/tea/cup', root: '/tea', last: 0, problem: null }, sessions: [] }
+  await say({ type: 'hub', hub: { ...HUB, projects: [...HUB.projects!, repository] } })
+  await user.click(list().getByRole('button', { name: 'cup' }))
+  await screen.findByRole('link', { name: /#8/ })
+  goOn()
+  await vi.waitFor(() => expect(given).toEqual(['/tea/cup', '/tea'])) // the page of the project was left before
+  await act(async () => {})
+  answer = cup([], 'No network')
+  fireEvent.focus(window)
+  await screen.findByText(/No network/)
+  screen.getByRole('link', { name: /#8/ })
+  expect(screen.queryByRole('link', { name: /#7/ })).toBeNull()
 })
 
 test('a list of tickets that cannot be read can be changed, and also given up', async () => {

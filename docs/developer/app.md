@@ -215,7 +215,8 @@ installed and updated as [its page](https://cli.github.com) says, and the app on
 
 The app reads pull requests with your own sign-in to GitHub. Some computers have a script named `gh` that
 signs agents in as a bot and hands everything else on to the real command. The app looks past such a script,
-and the agents still use it.
+and the agents still use it. If the computer has no other `gh`, the app uses the script, too, and shows only
+what the bot can see.
 
 An agent cannot be updated while it is at work in the app or the task runner. Claude Code is compared
 with the stable version if you chose that in its settings.

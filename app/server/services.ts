@@ -5,9 +5,9 @@ import type { Service } from '../shared/types.ts'
 import { ask, which } from './computer.ts'
 
 /** Without a keychain on the computer, Notion keeps the sign-in in a file that only the owner can read. */
-const SERVICES: Record<Service, { name: string; command: string; before: string[] }> = {
-  github: { name: 'GitHub', command: 'gh', before: [] },
-  notion: { name: 'Notion', command: 'ntn', before: ['env', 'NOTION_KEYRING=0'] },
+const SERVICES: Record<Service, { name: string; find: () => string | null; before: string[] }> = {
+  github: { name: 'GitHub', find: () => findGitHub(), before: [] },
+  notion: { name: 'Notion', find: () => which('ntn'), before: ['env', 'NOTION_KEYRING=0'] },
 }
 
 /** A service cannot be asked before its command is installed and the owner has signed in. */
@@ -65,18 +65,15 @@ const isWrapper = (file: string) => {
 }
 
 /**
- * Where the command of a service is, or null. A script around it can sign agents in as somebody else, such as
- * a bot that sees less. The app shows the owner what they can see themselves, so it takes the command behind it.
+ * Where GitHub's command is, or null. A script around it can sign agents in as somebody else, such as a bot
+ * that sees less. The app shows the owner what they can see themselves, so it takes the command behind it.
  */
-export const commandOf = (service: Service) => {
-  const { command } = SERVICES[service]
-  return which(command, file => !isWrapper(file)) ?? which(command)
-}
+export const findGitHub = () => which('gh', file => !isWrapper(file)) ?? which('gh')
 
 /** Ask a service with its command, and return what that said. */
 export const askService = async (service: Service, ...args: string[]) => {
-  const { name, before } = SERVICES[service]
-  const file = commandOf(service)
+  const { name, find, before } = SERVICES[service]
+  const file = find()
   if (!file) {
     throw new NotReady(service)
   }

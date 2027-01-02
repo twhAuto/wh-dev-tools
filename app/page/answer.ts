@@ -52,10 +52,11 @@ export const useAnswer = <T extends object>(action: string, project: string) => 
       }
       const own = ++turn.current
       try {
-        const given = withKnown(action, await askOnce<T>(action, project, isNew))
+        const given = await askOnce<T>(action, project, isNew)
         if (own === turn.current) {
-          known.set(key, given)
-          setAnswer(given)
+          const whole = withKnown(action, given)
+          known.set(key, whole)
+          setAnswer(whole)
           setProblem(null)
         }
       } catch (error) {

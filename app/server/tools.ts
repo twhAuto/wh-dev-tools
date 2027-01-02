@@ -9,7 +9,7 @@ import { readModels } from '../../extension/lib/chat.js'
 import type { Tool } from '../shared/types.ts'
 import { readAntigravityModels, readGrokModels } from './acp.ts'
 import { ask, openTerminal, quoted, which } from './computer.ts'
-import { NotReady, askService, commandOf } from './services.ts'
+import { NotReady, askService, findGitHub } from './services.ts'
 import { readCodex } from './usage.ts'
 
 const LAST_WORDS = 1500
@@ -120,7 +120,7 @@ const KINDS: Kind[] = [
     // Linux installs and updates it with everything else.
     install: null,
     get signIn() {
-      const file = commandOf('github')
+      const file = findGitHub()
       return `${!file || file === which('gh') ? 'gh' : quoted(file)} auth login`
     },
     update: null,
@@ -141,8 +141,7 @@ const KINDS: Kind[] = [
   },
 ]
 
-/** Services are asked with the sign-in of the owner, so their command can be another one than that of the agents. */
-const fileOf = ({ id, command }: Kind) => (id === 'github' || id === 'notion' ? commandOf(id) : which(command))
+const fileOf = ({ id, command }: Kind) => (id === 'github' ? findGitHub() : which(command))
 
 const isOlder = (version: string, newest: string) => version.localeCompare(newest, 'en', { numeric: true }) < 0
 

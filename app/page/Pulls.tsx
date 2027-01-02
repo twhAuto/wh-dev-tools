@@ -36,12 +36,19 @@ const Repository = ({ name }: { name: string }) => (
   </a>
 )
 
+const Repositories = ({ lists }: { lists: PullList[] }) =>
+  lists.map(({ id }, place) => (
+    <Fragment key={id}>
+      {place > 0 && ', '}
+      <Repository name={id} />
+    </Fragment>
+  ))
+
 const List = ({ list: { id, open, isAll, problem } }: { list: PullList }) => (
   <section aria-label={id}>
     <h3>
-      <Repository name={id} />
+      <Repository name={id} /> {problem && <span className="hint">as last seen</span>}
     </h3>
-    {problem && <p className="note error">{problem}</p>}
     <ul className="tree">
       {open.map(pull => (
         <li key={pull.number}>
@@ -73,29 +80,28 @@ export const Pulls = ({ project, showTools }: { project: string; showTools: () =
   if (!problem && (!answer || lists?.length === 0)) {
     return null // nothing to show for a project that is not on GitHub
   }
-  const empty = Map.groupBy(lists?.filter(({ open }) => open.length === 0) ?? [], one => one.problem)
+  const failed = Map.groupBy(lists?.filter(one => one.problem) ?? [], one => one.problem)
+  const empty = lists?.filter(one => !one.problem && one.open.length === 0) ?? []
   return (
     <section aria-label="Pull requests">
       <h2>Pull requests</h2>
       {problem && <p className="note error">{problem}</p>}
       {answer && 'needs' in answer && <SetUp service={answer.needs} showTools={showTools} />}
+      {[...failed].map(([reason, ones]) => (
+        <p key={reason} className="note error">
+          <Repositories lists={ones} />: {reason}
+        </p>
+      ))}
       {lists
         ?.filter(({ open }) => open.length > 0)
         .map(one => (
           <List key={one.id} list={one} />
         ))}
-      {[...empty].map(([reason, ones]) => (
-        <p key={reason} className={reason ? 'note error' : 'hint'}>
-          {!reason && 'None is open in '}
-          {ones.map(({ id }, place) => (
-            <Fragment key={id}>
-              {place > 0 && ', '}
-              <Repository name={id} />
-            </Fragment>
-          ))}
-          {reason ? `: ${reason}` : '.'}
+      {empty.length > 0 && (
+        <p className="hint">
+          None is open in <Repositories lists={empty} />.
         </p>
-      ))}
+      )}
     </section>
   )
 }

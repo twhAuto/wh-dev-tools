@@ -7,7 +7,7 @@ import { afterEach, beforeEach, test } from 'node:test'
 
 import { repositoryOf } from '../server/github.ts'
 import { Hub } from '../server/hub.ts'
-import { commandOf, inTurn } from '../server/services.ts'
+import { findGitHub, inTurn } from '../server/services.ts'
 import type { Backlog, Pulls, Tickets } from '../shared/types.ts'
 import { makeHome, removeHome } from './world.ts'
 
@@ -136,7 +136,7 @@ test('the pull requests are those that the owner sees, also when agents sign in 
     assert.ok(asked().every(one => one.startsWith('gh ')))
     process.env.PATH = `${inHome('bin')}:${inHome('links')}`
     fs.mkdirSync(inHome('links'))
-    assert.equal(commandOf('github'), inHome('bin/gh')) // better than none
+    assert.equal(findGitHub(), inHome('bin/gh')) // better than none
   } finally {
     process.env.PATH = PATH
   }
