@@ -10,7 +10,6 @@ import type { Agent, Answer, Event, Files, Item, Mode } from '../shared/types.ts
 import { MODES, MODE_NAMES } from '../shared/modes.ts'
 import type { Chat } from './chat.ts'
 import { openFile, openInCode, userOf } from './computer.ts'
-import { readPlace } from './files.ts'
 import type { SubAgent } from './helpers.ts'
 import type { Hub } from './hub.ts'
 import { readPicture } from './pictures.ts'
@@ -271,10 +270,10 @@ export class Web {
       return { session: await this.#hub.choose(text(body, 'session'), agent as Agent, model) }
     },
     file: async body => {
-      body.project ? openInCode(await this.#place(body)) : openFile(...(await this.#named(body)))
+      body.project ? openInCode(await this.#hub.placeIn(...this.#place(body))) : openFile(...(await this.#named(body)))
       return undefined
     },
-    read: async body => readPlace(await this.#place(body), body.version),
+    read: body => this.#hub.readIn(...this.#place(body), body.version),
     picture: async body => readPicture(...(await this.#named(body))),
     tool: async body => {
       await this.#hub.pressTool(text(body, 'tool'))
@@ -293,9 +292,9 @@ export class Web {
     },
   }
 
-  /** Where the file or folder is that the page of a project names. The project itself has no name. */
-  #place(body: Body) {
-    return this.#hub.placeOf(text(body, 'project'), body.name === '' ? '' : text(body, 'name'))
+  /** A project, and the name of a file or folder in it. The project itself has no name. */
+  #place(body: Body): [project: string, name: string] {
+    return [text(body, 'project'), body.name === '' ? '' : text(body, 'name')]
   }
 
   /** The file that a chat or worker names, and the folders in which a short name is. */

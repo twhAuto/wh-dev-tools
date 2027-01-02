@@ -1325,15 +1325,16 @@ const places = (all: Record<string, Place>) => {
 }
 const folder = (version: string, ...names: string[]): Place => ({
   ...{ version, isAll: true },
-  entries: names.map(name => ({ name: name.replace('/', ''), isFolder: name.endsWith('/'), isLink: false })),
+  entries: names.map(name => ({ name: name.replace('/', ''), isFolder: name.endsWith('/') })),
 })
 const placesRead = () => calls.filter(({ action }) => action === 'read').map(({ body }) => body.name)
 
 test('a project shows its files, and reads a folder only when it is opened', async () => {
   const all: Record<string, Place> = {
     ...{
-      '': folder('1', 'src/', 'empty/', 'pot.png', 'notes.md'),
+      '': folder('1', 'src/', 'empty/', 'pot.png', 'notes.md', 'tea.bin'),
       src: folder('1', 'deep/', 'a.ts'),
+      'tea.bin': { version: '1', problem: 'This file is not text.' },
       empty: folder('1'),
     },
     ...{
@@ -1363,12 +1364,15 @@ test('a project shows its files, and reads a folder only when it is opened', asy
   expect((await screen.findByRole('img', { name: 'pot.png' })).getAttribute('src')).toBe('data:image/png;base64,x')
   await user.click(files.getByRole('button', { name: 'notes.md' }))
   await screen.findByText('There is no notes.md.')
+  await user.click(files.getByRole('button', { name: 'tea.bin' }))
+  await screen.findByText('This file is not text.')
   await user.click(files.getByRole('button', { name: 'empty' }))
   await files.findByText('This folder is empty.')
   await user.click(source)
   expect(files.queryByRole('button', { name: 'a.ts' })).toBeNull()
-  await moved(() => history.back())
-  await moved(() => history.back())
+  for (const _ of ['notes.md', 'pot.png', 'src/a.ts']) {
+    await moved(() => history.back())
+  }
   await screen.findByRole('region', { name: 'src/a.ts' })
   cleanup()
   await start() // the window is loaded again

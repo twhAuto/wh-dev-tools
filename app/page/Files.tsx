@@ -109,7 +109,7 @@ const Lines = ({ text }: { text: string }) => {
 
 const File = ({ project, name, openInCode }: { project: string; name: string; openInCode: () => void }) => {
   const { place, problem } = usePlace(project, name)
-  const { text, address, entries } = place ?? {}
+  const { text, address, entries, problem: why = problem } = place ?? {}
   return (
     <section aria-label={name}>
       <div className="line">
@@ -120,7 +120,7 @@ const File = ({ project, name, openInCode }: { project: string; name: string; op
           Open in VS Code
         </button>
       </div>
-      {problem && <p className="hint">{problem}</p>}
+      {why && <p className="hint">{why}</p>}
       {entries && <p className="hint">This is a folder now.</p>}
       {text === '' && <p className="hint">This file is empty.</p>}
       {text && <Lines text={text} />}

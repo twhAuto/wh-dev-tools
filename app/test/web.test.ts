@@ -511,6 +511,19 @@ test('the files of a project can be read and opened in VS Code, and those around
     assert.match((await read({ project, name })).error, /outside your projects/)
     assert.equal((await post('file', { project, name })).status, 409)
   }
+  // A repository in the project was found, and is a link to somewhere else now.
+  const repository = path.join(project, 'cup')
+  fs.mkdirSync(path.join(repository, '.git'), { recursive: true })
+  fs.writeFileSync(path.join(repository, '.git/HEAD'), 'ref: refs/heads/main')
+  fs.writeFileSync(path.join(repository, 'a.md'), 'pot')
+  await hub.addProject(project)
+  assert.equal((await read({ project: repository, name: 'a.md' })).text, 'pot')
+  fs.rmSync(repository, { recursive: true })
+  fs.symlinkSync(home, repository)
+  for (const name of ['', 'secret.html']) {
+    assert.match((await read({ project: repository, name })).error, /outside your projects/)
+  }
+  assert.equal((await post('file', { project: repository, name: 'secret.html' })).status, 409)
   const opened = path.join(home, 'opened')
   assert.equal(fs.existsSync(opened), false)
   assert.equal((await post('file', file)).status, 200)

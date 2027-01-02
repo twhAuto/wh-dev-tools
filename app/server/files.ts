@@ -1,103 +1,109 @@
 // The folders and files of a project, to look at. Nothing here changes a file.
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import fs from 'node:fs/promises'
+import fs, { type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
+import { buffer } from 'node:stream/consumers'
 
 import { isInside } from '../../extension/lib/hub.js'
 import type { Folder, Place } from '../shared/types.ts'
-import { pictureIn } from './pictures.ts'
+import { LARGEST_PICTURE, addressOf } from './pictures.ts'
 
 const MOST = 2000 // entries of one folder
 const LARGEST = 1024 * 1024 // of a text
 const MOMENT = 100 // milliseconds
 const PICTURE = /\.(png|jpe?g|gif|webp)$/i
-const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = constants
-
-type Entry = Folder['entries'][number]
+const { O_RDONLY, O_NONBLOCK } = constants
 
 /**
- * Where a name in a project leads. It has to be inside one of the projects: a link in one can lead to
- * anything on this computer, and who made it need not be the owner.
+ * Open a file or folder that has to be inside one of the roots, and use it. A link in a project can lead to
+ * anything on this computer, and who made it need not be the owner. What is open is looked at, and not its
+ * name, because that can lead somewhere else a moment later.
  */
-export const placeOf = async (project: string, name: string, projects: string[]) => {
-  const named = path.join(project, name)
-  const place = await fs.realpath(named).catch(() => null)
-  if (!place) {
-    throw new Error(`There is no ${named}.`)
-  }
-  const roots = await Promise.all(projects.map(one => fs.realpath(one).catch(() => one)))
-  if (!isInside(place, roots)) {
-    throw new Error(`${named} leads to ${place}, which is outside your projects.`)
-  }
-  return place
-}
-
-const isFolder = (place: string) =>
-  fs.stat(place).then(
-    found => found.isDirectory(),
-    () => false, // the link leads nowhere
-  )
-
-/** What is directly in a folder: first the folders, then the files. */
-export const readFolder = async (place: string): Promise<Folder> => {
-  const found = (await fs.readdir(place, { withFileTypes: true })).filter(({ name }) => name !== '.git')
-  const entries = await Promise.all(
-    found.slice(0, MOST).map(async (one): Promise<Entry> => {
-      const isLink = one.isSymbolicLink()
-      return {
-        name: one.name,
-        isLink,
-        isFolder: isLink ? await isFolder(path.join(place, one.name)) : one.isDirectory(),
-      }
-    }),
-  )
-  const order = (a: Entry, b: Entry) =>
-    Number(b.isFolder) - Number(a.isFolder) || a.name.localeCompare(b.name, 'en', { numeric: true })
-  return { entries: entries.sort(order), isAll: found.length <= MOST }
-}
-
-/** The text of a file, or an error that says why it cannot be shown. */
-export const readText = async (place: string) => {
+const withOpen = async <T>(name: string, roots: string[], use: (file: FileHandle, place: string) => Promise<T>) => {
   // A pipe would otherwise keep us waiting for somebody who writes into it.
-  const file = await fs.open(place, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+  const file = await fs.open(name, O_RDONLY | O_NONBLOCK).catch(error => {
+    throw error.code === 'ENOENT' ? new Error(`There is no ${name}.`) : error
+  })
   try {
-    if (!(await file.stat()).isFile()) {
-      throw new Error(`${place} is not a file.`)
+    const place = await fs.readlink(`/proc/self/fd/${file.fd}`)
+    if (!isInside(place, roots)) {
+      throw new Error(`${name} leads to ${place}, which is outside your projects.`)
     }
-    const data = Buffer.alloc(LARGEST + 1)
-    let length = 0
-    for (let read = 1; read > 0 && length < data.length; length += read) {
-      read = (await file.read(data, length, data.length - length)).bytesRead
-    }
-    if (length > LARGEST) {
-      throw new Error('This file is too large to be shown here.')
-    }
-    try {
-      const text = new TextDecoder('utf-8', { fatal: true }).decode(data.subarray(0, length))
-      if (!text.includes('\0')) {
-        return text
-      }
-    } catch {
-      // It is in another form.
-    }
-    throw new Error('This file is not text.')
+    return await use(file, place)
   } finally {
     await file.close()
   }
 }
 
-/** What is at a place now, or only its version when that is the one that is known. */
-export const readPlace = async (place: string, known?: unknown): Promise<Place> => {
-  const found = await fs.stat(place)
-  // Two changes in the same moment have the same time, so until that is over, the page has to read it again.
-  const isSettled = Date.now() - found.ctimeMs > MOMENT
-  const version = isSettled ? [found.ino, found.ctimeMs, found.size].join(' ') : randomUUID()
-  if (version === known) {
-    return { version }
+/** Where a name leads, when that is inside one of the roots. */
+export const placeOf = (name: string, roots: string[]) => withOpen(name, roots, async (_, place) => place)
+
+/** What is directly in an open folder: first the folders, then the files. */
+const readFolder = async (file: FileHandle, roots: string[]): Promise<Folder> => {
+  const open = `/proc/self/fd/${file.fd}`
+  const leadsToFolder = async (link: string) => {
+    const place = await fs.realpath(link)
+    return isInside(place, roots) && (await fs.stat(place)).isDirectory()
   }
-  if (found.isDirectory()) {
-    return { version, ...(await readFolder(place)) }
-  }
-  return { version, ...(found.isFile() && PICTURE.test(place) ? await pictureIn(place) : { text: await readText(place) }) }
+  const found = (await fs.readdir(open, { withFileTypes: true })).filter(({ name }) => name !== '.git')
+  const entries = await Promise.all(
+    found.slice(0, MOST).map(async one => ({
+      name: one.name,
+      isFolder: one.isSymbolicLink()
+        ? await leadsToFolder(path.join(open, one.name)).catch(() => false) // it leads nowhere
+        : one.isDirectory(),
+    })),
+  )
+  type Entry = (typeof entries)[number]
+  const order = (a: Entry, b: Entry) =>
+    Number(b.isFolder) - Number(a.isFolder) || a.name.localeCompare(b.name, 'en', { numeric: true })
+  return { entries: entries.sort(order), isAll: found.length <= MOST }
 }
+
+const textIn = (data: Buffer) => {
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(data)
+    if (!text.includes('\0')) {
+      return text
+    }
+  } catch {
+    // It is in another form.
+  }
+  throw new Error('This file is not text.')
+}
+
+/** What an open file holds, or an error that says why it cannot be shown. */
+const readFile = async (file: FileHandle, place: string, size: number) => {
+  const isPicture = PICTURE.test(place)
+  const most = isPicture ? LARGEST_PICTURE : LARGEST
+  // Never more than this, also when it grows meanwhile.
+  const data = size > most ? null : await buffer(file.createReadStream({ end: most, autoClose: false }))
+  if (!data || data.length > most) {
+    throw new Error('This file is too large to be shown here.')
+  }
+  return isPicture ? addressOf(data, place) : { text: textIn(data) }
+}
+
+/** What is at a place now, or only its version when that is the one that is known. */
+export const readPlace = (name: string, roots: string[], known?: unknown) =>
+  withOpen(name, roots, async (file, place): Promise<Place> => {
+    const found = await file.stat()
+    if (found.isDirectory()) {
+      const folder = await readFolder(file, roots)
+      // The time of a folder does not say that a link in it leads somewhere else now.
+      const version = createHash('sha256').update(JSON.stringify(folder)).digest('hex')
+      return version === known ? { version } : { version, ...folder }
+    }
+    // Two changes in the same moment have the same time, so until that is over, the page has to read it again.
+    const isSettled = Date.now() - found.ctimeMs > MOMENT
+    const version = isSettled ? [found.ino, found.ctimeMs, found.size].join(' ') : randomUUID()
+    if (version === known) {
+      return { version }
+    }
+    if (!found.isFile()) {
+      return { version, problem: 'This is not a file.' }
+    }
+    const read = readFile(file, place, found.size)
+    return { version, ...(await read.catch((error: Error) => ({ problem: error.message }))) }
+  })

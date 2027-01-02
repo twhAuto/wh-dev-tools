@@ -39,7 +39,7 @@ import { type Chat, type Options, type Session, copied } from './chat.ts'
 import { ClaudeChat } from './claude.ts'
 import { CodexChat, readCodexModels } from './codex.ts'
 import { ask, programsWithFile, which } from './computer.ts'
-import { placeOf } from './files.ts'
+import { placeOf, readPlace } from './files.ts'
 import { readPulls } from './github.ts'
 import { Helpers, SubAgent } from './helpers.ts'
 import { forgetPictures } from './pictures.ts'
@@ -476,13 +476,22 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     return [project, ...all.filter(({ root }) => root === name)]
   }
 
-  /** Where a file or folder of a project is. Its name starts from the folder of the project. */
-  placeOf(project: string, name: string) {
-    const folders = this.#folders().map(({ folder }) => folder)
-    if (!folders.includes(project)) {
+  /** The path of a file or folder in a project. Its name starts from the folder of the project. */
+  #pathIn(project: string, name: string) {
+    if (!this.#folders().some(({ folder }) => folder === project)) {
       throw new Error(NO_PROJECT)
     }
-    return placeOf(project, name, folders)
+    return path.join(project, name)
+  }
+
+  /** Where a file of a project is. It counts where the projects were when the owner added them. */
+  async placeIn(project: string, name: string) {
+    return placeOf(this.#pathIn(project, name), this.settings.roots)
+  }
+
+  /** What is in a file or folder of a project, unless it still is what the page knows. */
+  async readIn(project: string, name: string, known: unknown) {
+    return readPlace(this.#pathIn(project, name), this.settings.roots, known)
   }
 
   /** The open pull requests of a project and of the repositories in it. */

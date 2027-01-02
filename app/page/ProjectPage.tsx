@@ -47,12 +47,7 @@ export const ProjectPage = ({ hub, folder, file, show, open, start, showTools, a
         </button>
       </Head>
       <div className="views" role="tablist" aria-label="What is shown of the project">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={file === undefined}
-          onClick={() => show({ project: folder })}
-        >
+        <button type="button" role="tab" aria-selected={file === undefined} onClick={() => show({ project: folder })}>
           Sessions
         </button>
         <button
