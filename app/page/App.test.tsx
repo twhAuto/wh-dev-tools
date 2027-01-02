@@ -52,7 +52,9 @@ const HUB: HubState = {
 const CHAT: ChatState = {
   ...{
     kind: 'chat',
+    agent: 'claude',
     from: null,
+    goesOn: null,
     isUntouched: true,
     is: 'idle',
     name: 'Pot',
@@ -487,15 +489,65 @@ test('the sessions of Agent Hub, Claude Code and Codex are apart, and the open o
   expect(header?.textContent).toContain('Claude Code session')
 })
 
-test('before the first message to an earlier session, the page says where it goes on', async () => {
+test('before the first message, the page says what it goes on with', async () => {
   await openChat()
-  expect(screen.queryByText(/Your message/)).toBeNull()
+  const box = () => screen.getByLabelText('Message').closest('footer')!.textContent
+  expect(box()).not.toMatch(/goes on|starts with|reads the log/)
   await say({ type: 'state', state: { ...CHAT, from: 'claude' } })
-  expect(screen.getByText(/Your message goes on in this same Claude Code session/)).toBeTruthy()
-  await say({ type: 'state', state: { ...CHAT, from: 'codex' } })
-  expect(screen.getByText(/Your message starts a new session in Agent Hub/)).toBeTruthy()
-  await say({ type: 'state', state: { ...CHAT, from: 'claude', isUntouched: false } })
-  expect(screen.queryByText(/Your message/)).toBeNull()
+  expect(box()).toContain('Your message goes on in this same Claude Code session')
+  await say({ type: 'state', state: { ...CHAT, agent: 'codex', from: 'codex' } })
+  expect(box()).toContain('Your message goes on in this same Codex session')
+  await say({ type: 'state', state: { ...CHAT, goesOn: 'claude' } })
+  expect(box()).toContain('starts with all that was said in the Claude Code session, which stays as it is')
+  await say({ type: 'state', state: { ...CHAT, goesOn: 'codex' } })
+  expect(box()).toContain('reads the log of the Codex session first')
+  await say({ type: 'state', state: { ...CHAT, goesOn: 'codex', isUntouched: false } })
+  expect(box()).not.toContain('reads the log')
+})
+
+test('a session of another program can be continued as one of Agent Hub', async () => {
+  const user = await openChat()
+  const name = 'Continue as Agent Hub session'
+  expect(screen.queryByRole('button', { name })).toBeNull() // it is one already
+  await say({ type: 'state', state: { ...CHAT, agent: 'codex', from: 'codex' } })
+  answers.continue = () => ({ body: { session: 's2' } })
+  await user.click(screen.getByRole('button', { name }))
+  expect(last()).toEqual({ action: 'continue', body: { session: 's1' } })
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s2'))
+})
+
+test('a Codex session has the modes and models of Codex, and no notes', async () => {
+  const user = await openChat()
+  const models = [{ value: 'astra', name: 'Astra', about: 'Large' }]
+  const state: ChatState = { ...CHAT, agent: 'codex', from: 'codex', model: 'old', models }
+  await say({ type: 'all', items: [], state, files: null })
+  const choices = (name: string) => [...(screen.getByLabelText(name) as HTMLSelectElement).options].map(one => one.text)
+  expect(choices('When it asks for your approval')).toEqual(['Ask every time', 'Ask outside the project'])
+  expect(choices('Model')).toEqual(['old', 'Astra: Large']) // it goes on with the one that it had
+  await user.selectOptions(screen.getByLabelText('Model'), 'astra')
+  expect(last()).toEqual({ action: 'model', body: { session: 's1', model: 'astra' } })
+  await say({ type: 'state', state: { ...state, model: 'astra' } })
+  expect(choices('Model')).toEqual(['Astra: Large'])
+  expect(screen.queryByRole('heading', { name: 'Notes' })).toBeNull()
+})
+
+test('the changes of Codex are shown whole: new, deleted, moved and in part', async () => {
+  const changes = [
+    { path: 'new.txt', kind: { type: 'add' }, diff: 'tea\npot\n' },
+    { path: 'old.txt', kind: { type: 'delete' }, diff: 'cup\n' },
+    { path: 'a.txt', kind: { type: 'update', move_path: 'b.txt' }, diff: '@@ -1 +1 @@\n-one\n+two\n same\n' },
+  ]
+  const always = [{ type: 'these files' }]
+  await openChat([
+    asked({ tool: 'Edit', about: '', input: { changes, 'May then change everything in': '/tea' }, always }),
+  ])
+  const card = screen.getByText('May I use Edit?').closest('section')!
+  expect(card.textContent).toContain('new.txt+ tea+ potold.txt (deleted)- cupa.txt → b.txt@@ -1 +1 @@-one+two same')
+  expect(card.textContent).toContain('"May then change everything in": "/tea"')
+  expect([...card.querySelectorAll('.added, .removed')].map(one => one.textContent)).toEqual([
+    ...['+ tea', '+ pot', '- cup', '-one', '+two'],
+  ])
+  expect(screen.getByRole('button', { name: 'Allow for this chat: these files' })).toBeTruthy()
 })
 
 test('a repository is shown inside the folder that holds it, and the latest comes first', async () => {

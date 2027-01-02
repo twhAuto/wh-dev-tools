@@ -225,6 +225,13 @@ test('an approval for the whole chat is passed on, and only when it was given', 
   assert.deepEqual(await given({ allow: true, always: true }), { allow: true, always: true, message: '' })
 })
 
+test('only a session of another program can be continued as one of Agent Hub', async () => {
+  const { session } = JSON.parse((await post('new', { project })).text)
+  const reply = await post('continue', { session })
+  assert.equal(reply.status, 409)
+  assert.match(reply.text, /Only a session of Claude Code or Codex/)
+})
+
 test('the assistant stays the same one until a new one is asked for', async () => {
   const open = async (body: object) => JSON.parse((await post('assistant', body)).text).session
   const first = await open({})

@@ -1,22 +1,147 @@
 #!/usr/bin/env node
-// Stands for the codex command: says its version, that the owner is signed in, and what was used.
+// Stands for the codex command: says its version, that the owner is signed in, and what was used. As an
+// app server, it answers each message by what it says, as the real one did when it was tried.
+import fs from 'node:fs'
+import path from 'node:path'
 import readline from 'node:readline'
+
+const say = value => console.log(JSON.stringify(value))
+const inHome = name => path.join(process.env.HOME, name)
+let thread = 'pot' // the one that was opened
+const got = [] // the requests so far, without the messages
+let turn = null
+let count = 0
+let asks = 0 // like the real one, each program counts from zero
+const waiting = new Map() // what follows the answer to a question
+
+const serve = ({ id, method, params = {}, result, error }) => {
+  const reply = value => say({ id, result: value })
+  const fail = message => say({ id, error: { code: -32600, message } })
+  const { threadId } = params
+  if (!method) {
+    say({ method: 'serverRequest/resolved', params: { threadId: thread, requestId: id } })
+    waiting.get(id)?.(result ?? error)
+    return
+  }
+  const tell = (name, more, of = thread) => say({ method: name, params: { threadId: of, turnId: turn, ...more } })
+  const step = (item, isDone = true) => tell(isDone ? 'item/completed' : 'item/started', { item })
+  const speak = text => {
+    const name = `msg-${process.pid}-${++count}`
+    step({ type: 'agentMessage', id: name, text: '' }, false)
+    for (const delta of [text.slice(0, 3), text.slice(3)]) {
+      tell('item/agentMessage/delta', { itemId: name, delta })
+    }
+    step({ type: 'agentMessage', id: name, text })
+  }
+  const end = (status = 'completed', why = null) => {
+    const ended = turn
+    turn = null
+    say({ method: 'turn/completed', params: { threadId: thread, turn: { id: ended, items: [], status, error: why && { message: why } } } })
+  }
+  const ask = (name, more, then, of = thread) => {
+    waiting.set(asks, then)
+    say({ id: asks++, method: name, params: { threadId: of, turnId: turn, ...more } })
+  }
+  const answered = value => (speak(JSON.stringify(value)), end())
+  const shell = (command, more) => ({ type: 'commandExecution', id: `call-${command}`, command: `/bin/bash -lc '${command}'`, ...more })
+  const scenes = {
+    hello: () => (speak('Hello'), end()),
+    parameters: () => (speak(JSON.stringify(got)), end()),
+    write: () => {
+      const change = { type: 'fileChange', id: 'call-2', changes: [{ path: `${process.cwd()}/a.txt`, kind: { type: 'add' }, diff: 'hi\n' }] }
+      step({ ...change, status: 'inProgress' }, false)
+      ask('item/fileChange/requestApproval', { itemId: 'call-2', reason: null, grantRoot: null }, value => {
+        step({ ...change, status: value.decision === 'decline' ? 'declined' : 'completed' })
+        value.decision === 'decline' ? setTimeout(() => (speak('Then not'), end()), 100) : answered(value)
+      })
+    },
+    command: () =>
+      ask('item/commandExecution/requestApproval', {
+        ...{ itemId: 'call-3', kind: 'command', command: "/bin/bash -lc 'curl x'", cwd: '/', reason: 'To get x' },
+        networkApprovalContext: { host: 'x', protocol: 'https' },
+      }, answered),
+    question: () =>
+      ask('item/tool/requestUserInput', {
+        itemId: 'call-4',
+        questions: [{ id: 'q1', header: 'Tea', question: 'Tea?', options: [{ label: 'Green', description: '' }] }, { id: 'q2', question: 'Why?', options: null }],
+      }, answered),
+    access: () => ask('item/permissions/requestApproval', { itemId: 'call-5', reason: 'To look', permissions: { network: null, fileSystem: { read: ['/x'] } } }, answered),
+    confirm: () =>
+      ask('mcpServer/elicitation/request', { serverName: 'milk', mode: 'form', message: 'Buy milk?', _meta: { tool_params: { litres: 2 } }, requestedSchema: { type: 'object', properties: {} } }, answered),
+    form: () =>
+      ask('mcpServer/elicitation/request', { serverName: 'milk', mode: 'form', message: 'How much?', _meta: null, requestedSchema: { type: 'object', properties: { litres: { type: 'number' } } } }, answered),
+    helper: () => {
+      tell('turn/started', { turn: { id: 'of-helper' } }, 'helper')
+      tell('item/completed', { item: { type: 'agentMessage', id: 'secret', text: 'secret of the helper' } }, 'helper')
+      tell('turn/completed', { turn: { id: 'of-helper', status: 'completed' } }, 'helper')
+      ask('item/commandExecution/requestApproval', { itemId: 'call-6', kind: 'command', command: 'ls', cwd: process.cwd() }, answered, 'helper')
+    },
+    edits: () => {
+      const change = { type: 'fileChange', id: 'call-7', changes: [{ path: 'b.txt', kind: { type: 'add' }, diff: 'of the helper' }] }
+      tell('item/started', { item: change }, 'helper')
+      ask('item/fileChange/requestApproval', { itemId: 'call-7' }, () => ask('item/fileChange/requestApproval', { itemId: 'call-8', grantRoot: '/x' }, answered, 'helper'), 'helper')
+    },
+    long: () => step(shell('sleep 99', { status: 'inProgress' }), false),
+    background: () => {
+      step(shell('sleep 1', { status: 'inProgress' }), false)
+      end()
+      setTimeout(() => step(shell('sleep 1', { status: 'completed', exitCode: 0, aggregatedOutput: 'awake' })), 200)
+    },
+    server: () => (step(shell('serve', { status: 'inProgress' }), false), end()),
+    broken: () => end('failed', 'No more tokens'),
+    crash: () => (process.stderr.write('out of memory'), process.exit(3)),
+  }
+  switch (method) {
+    case 'initialize':
+      return reply({})
+    case 'account/rateLimits/read': {
+      say({ method: 'something/else' })
+      const resetsAt = Math.round(Date.now() / 1000) + 3 * 24 * 60 * 60
+      return reply({ rateLimits: { primary: { usedPercent: 7, windowDurationMins: 10080, resetsAt }, secondary: null } })
+    }
+    case 'model/list': {
+      const model = (name, effort, more) => ({ model: name, displayName: name.toUpperCase(), description: `About ${name}`, defaultReasoningEffort: effort, hidden: false, ...more })
+      return reply({ data: [model('astra', 'high'), model('small', 'low'), model('secret', 'low', { hidden: true })] })
+    }
+    case 'thread/read':
+      return reply({ thread: { id: threadId, model: 'astra' } })
+    case 'thread/turns/list':
+      fs.appendFileSync(inHome('codex-reads'), 'x')
+      return fs.existsSync(inHome('codex-turns.json'))
+        ? reply({ data: JSON.parse(fs.readFileSync(inHome('codex-turns.json'), 'utf8')) })
+        : fail(`no rollout found for thread id ${threadId}`)
+    case 'thread/resume':
+      thread = threadId
+      got.push(params)
+      return fs.existsSync(inHome('codex-lost')) ? fail('no rollout found') : reply({ thread: { id: threadId }, model: 'astra' })
+    case 'turn/interrupt':
+      reply({})
+      return end('interrupted')
+    case 'turn/start': {
+      const { input, ...more } = params
+      got.push(more)
+      if (fs.existsSync(inHome('codex-lost'))) {
+        return fail('thread not found')
+      }
+      const words = input.find(({ type }) => type === 'text')?.text
+      const isMore = turn !== null // a message during the work joins it
+      turn ??= `turn-${process.pid}-${++count}`
+      reply({ turn: { id: turn } })
+      if (!isMore) {
+        tell('turn/started', { turn: { id: turn } })
+      }
+      const content = { type: 'userMessage', id: `you-${++count}`, content: input }
+      step(content, false)
+      step(content)
+      return isMore ? speak(`Also ${words}`) : (scenes[words] ?? scenes.hello)()
+    }
+  }
+}
 
 const [what] = process.argv.slice(2)
 if (what === '--version') {
   console.log('codex-cli 0.100.0')
 }
 if (what === 'app-server') {
-  const say = value => console.log(JSON.stringify(value))
-  readline.createInterface({ input: process.stdin }).on('line', line => {
-    const { id, method } = JSON.parse(line)
-    if (method === 'initialize') {
-      say({ id, result: {} })
-    }
-    if (method === 'account/rateLimits/read') {
-      say({ method: 'something/else' })
-      const resetsAt = Math.round(Date.now() / 1000) + 3 * 24 * 60 * 60
-      say({ id, result: { rateLimits: { primary: { usedPercent: 7, windowDurationMins: 10080, resetsAt }, secondary: null } } })
-    }
-  })
+  readline.createInterface({ input: process.stdin }).on('line', line => serve(JSON.parse(line)))
 }

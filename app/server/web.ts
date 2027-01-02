@@ -205,6 +205,7 @@ export class Web {
   #actions: Record<string, (body: Body) => Promise<object | undefined | null> | object | undefined> = {
     new: body => ({ session: this.#hub.newSession(text(body, 'project')) }),
     open: body => ({ session: this.#hub.openLog(text(body, 'project'), text(body, 'log')) }),
+    continue: body => ({ session: this.#hub.continueHere(text(body, 'session')) }),
     assistant: body => ({ session: this.#hub.openAssistant(body.isNew === true) }),
     send: body => {
       const pictures = (body.pictures ?? []) as string[]
@@ -311,7 +312,8 @@ export class Web {
       hub.seen(session, 1)
       stops.push(() => hub.seen(session, -1))
       stops.push(
-        this.#show(chat, say, () => hub.files(session)),
+        // Codex remembers everything by itself, and keeps nothing in the folder of the session.
+        this.#show(chat, say, chat.session.agent === 'codex' ? undefined : () => hub.files(session)),
         this.#repeat(LOOK, () => chat.follow().catch(() => {})),
       )
     } else if (worker) {

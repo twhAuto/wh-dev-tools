@@ -271,27 +271,103 @@ test('what Claude Code said while Agent Hub was away is kept', async () => {
   assert.equal(read().claude, claude)
 })
 
-test('a Codex session goes on in a chat that is told where its log is', async () => {
-  listed([{ id: 'codex-1', agent: 'codex', name: 'Pot', log: '/logs/codex-1' }])
+test('a session of another program goes on here as a new one, and stays as it is', async () => {
+  const earlier = '22222222-2222-4333-8444-555555555555'
+  listed([{ id: earlier, name: 'Lid' }])
   const hub = await open()
   await hub.readProjects()
-  const id = hub.openLog(project, 'codex-1')
-  const kinds = () => rows(hub).map(row => [row.id, row.from])
-  assert.deepEqual(kinds(), [[id, 'codex']])
+  const old = hub.openLog(project, earlier)
+  const id = hub.continueHere(old)
+  assert.notEqual(id, old)
+  assert.equal(hub.continueHere(old), id) // nothing was sent in it yet
+  assert.deepEqual(
+    rows(hub)
+      .map(row => [row.id, row.from, row.name])
+      .sort(),
+    [
+      ...[
+        [old, 'claude', 'Lid'],
+        [id, null, 'Lid'],
+      ].sort(),
+    ],
+  )
   await hub.send(id, 'arguments', { trusts: project })
   const chat = await hub.chat(id)
   await until(() => chat.state().is === 'idle' && chat.items.length === 2)
-  assert.match(texts(chat.items)[1], /log is \\"\/logs\/codex-1/)
-  assert.match(texts(chat.items)[1], /notes\.md/)
-  assert.ok(!texts(chat.items)[1].includes('--resume'))
-  assert.equal(hub.openLog(project, 'codex-1'), id)
+  assert.match(texts(chat.items)[1], new RegExp(`--resume.*${earlier}.*--fork-session`))
+  assert.notEqual(hub.continueHere(old), id)
+  assert.throws(() => hub.continueHere(id), /Only a session of/)
+  assert.throws(() => hub.continueHere('unknown'), /Only a session of/)
+})
+
+test('a Codex session stays one of Codex, and can also go on as a new one of Agent Hub', async () => {
+  const log = path.join(home, 'pot.jsonl')
+  fs.writeFileSync(log, '')
+  fs.writeFileSync(path.join(home, 'codex-turns.json'), '[]')
+  listed([{ id: 'pot', agent: 'codex', name: 'Pot', log }])
+  const first = await open()
+  await first.readProjects()
   assert.deepEqual(
-    kinds().sort(),
+    rows(first).map(row => [row.id, row.log, row.from, row.agent]),
+    [[null, 'pot', 'codex', 'codex']],
+  )
+  const id = first.openLog(project, 'pot')
+  assert.equal(first.openLog(project, 'pot'), id)
+  assert.equal(await first.send(id, 'hello', { trusts: project }), null)
+  const chat = await first.chat(id)
+  await until(() => chat.state().is === 'idle' && chat.items.length === 2)
+  assert.deepEqual(
+    rows(first).map(row => [row.id, row.from, row.agent]),
+    [[id, 'codex', 'codex']],
+  )
+  first.end()
+  const hub = await open()
+  await hub.readProjects()
+  assert.deepEqual(
+    rows(hub).map(row => [row.id, row.from, row.agent]),
+    [[id, 'codex', 'codex']],
+  )
+  const other = spawn('sleep', ['60'], { stdio: ['ignore', fs.openSync(log, 'r'), 'ignore'] })
+  await until(() => other.pid && fs.readFileSync(`/proc/${other.pid}/comm`, 'utf8').startsWith('sleep'))
+  assert.deepEqual(await hub.send(id, 'hello', {}), { ask: 'elsewhere' })
+  other.kill()
+  // What is new is one of Agent Hub, with Claude. It is told where the log is.
+  const next = hub.continueHere(id)
+  await hub.send(next, 'arguments', {})
+  const claude = await hub.chat(next)
+  await until(() => claude.state().is === 'idle' && claude.items.length === 2)
+  assert.match(texts(claude.items)[1], /log is \\"[^"]*pot\.jsonl/)
+  assert.match(texts(claude.items)[1], /notes\.md/)
+  assert.ok(!texts(claude.items)[1].includes('--resume'))
+  assert.deepEqual(
+    rows(hub)
+      .map(row => [row.id, row.from, row.agent])
+      .sort(),
     [
-      [id, null],
-      [null, 'codex'],
-    ].sort(),
-  ) // two sessions from here on
+      ...[
+        [id, 'codex', 'codex'],
+        [next, null, 'claude'],
+      ].sort(),
+    ],
+  )
+})
+
+test('only the agent that is at work cannot be updated', async () => {
+  fs.writeFileSync(path.join(home, 'codex-turns.json'), '[]')
+  listed([{ id: 'pot', agent: 'codex', name: 'Pot', log: '/logs/pot' }])
+  const hub = await open()
+  await hub.readProjects()
+  const id = hub.openLog(project, 'pot')
+  await hub.send(id, 'long', { trusts: project })
+  const chat = await hub.chat(id)
+  await until(() => chat.items.length === 2)
+  await assert.rejects(hub.pressTool('codex'), /at work/)
+  await hub.pressTool('claude')
+  assert.equal(chat.state().is, 'working')
+  chat.stop()
+  await until(() => chat.state().is === 'idle')
+  await hub.pressTool('codex')
+  await until(() => !chat.isRunning) // the next message starts the new version
 })
 
 test('there is one assistant, and a new one only when the old one is done', async () => {

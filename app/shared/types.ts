@@ -49,8 +49,12 @@ export type Item =
 /** What is shown in the middle: a chat, or a worker or sub-agent, which takes no messages. */
 export type ChatState = {
   kind: 'chat'
+  /** Who answers in it. */
+  agent: Agent
   /** Where the session was started, like in the list. */
   from: Agent | null
+  /** The program of an earlier session that this one of Agent Hub goes on with, or null. */
+  goesOn: Agent | null
   /** Whether nothing was sent to it from here yet. */
   isUntouched: boolean
   is: Is
@@ -77,7 +81,7 @@ export type Agent = 'claude' | 'codex'
 export type Row = {
   id: string | null
   log: string | null
-  /** Where the session was started, or null for Agent Hub. It stays the same when the session goes on here. */
+  /** Where the session was started, or null for Agent Hub. It stays the same when the session is used here. */
   from: Agent | null
   /** Who answers in it. */
   agent: Agent

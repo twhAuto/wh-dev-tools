@@ -5,7 +5,8 @@ import { afterEach, beforeEach, test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 
 import { ours } from '../../extension/lib/chat.js'
-import { Chat, type Session } from '../server/chat.ts'
+import type { Chat, Session } from '../server/chat.ts'
+import { ClaudeChat } from '../server/claude.ts'
 import type { ChatState, Is, Item } from '../shared/types.ts'
 import { CLAUDE, FAKE, makeHome, removeHome, until } from './world.ts'
 
@@ -36,11 +37,11 @@ afterEach(() => {
 
 const make = ({ rest, patience, claude = [process.execPath, FAKE], number = chats.length, ...more }: More = {}) => {
   const session: Session = {
-    ...{ id: `chat-${number}`, claude: null, name: null, folder: project, project, mode: 'manual', model: null },
-    ...{ from: null, codex: null, isAssistant: false, last: 0, ...more },
+    ...{ id: `chat-${number}`, agent: 'claude', claude: null, thread: null, name: null, folder: project, project },
+    ...{ mode: 'manual', model: null, from: null, fork: null, codex: null, isAssistant: false, last: 0, ...more },
   }
-  const chat = new Chat({
-    ...{ session, home: path.join(home, `chat-${number}`), rules: () => 'Be kind', claude: async () => claude },
+  const chat = new ClaudeChat({
+    ...{ session, home: path.join(home, `chat-${number}`), rules: () => 'Be kind', command: async () => claude },
     ...{ limits: null, rest, patience },
   })
   chats.push(chat)
@@ -96,7 +97,7 @@ test('an answer streams in and is shown once', async () => {
   assert.deepEqual(chat.state(), {
     ...{
       kind: 'chat',
-      ...{ from: null, isUntouched: false },
+      ...{ agent: 'claude', from: null, goesOn: null, isUntouched: false },
       is: 'idle',
       name: 'hello',
       folder: project,
@@ -141,17 +142,46 @@ test('"default" is no model of its own, and earlier models are shown until the p
   assert.deepEqual(chat.state().models, MODELS)
 })
 
+const EARLIER = '22222222-2222-4333-8444-555555555555'
+/** An earlier session in the logs of Claude Code, in which one thing was said. */
+const earlier = (text: string) => {
+  const folder = path.join(home, '.claude/projects/tea')
+  fs.mkdirSync(folder, { recursive: true })
+  const file = path.join(folder, `${EARLIER}.jsonl`)
+  fs.writeFileSync(file, `${JSON.stringify({ type: 'user', timestamp: '2027-01-01', message: { content: text } })}\n`)
+  return file
+}
+
 test('a chat goes on with its session after the program has ended', async () => {
-  const chat = make({ claude: [process.execPath, FAKE], name: 'Earlier' })
-  chat.session.claude = 'earlier'
-  chat.begin([{ id: 'old', kind: 'you', text: 'before' }], { file: '/gone', end: 0 })
-  assert.equal(after(await options(chat), '--resume'), 'earlier')
+  earlier('before')
+  const chat = make({ name: 'Earlier' })
+  chat.session.claude = EARLIER
+  await chat.load()
+  const first = await options(chat)
+  assert.equal(after(first, '--resume'), EARLIER)
+  assert.ok(!first.includes('--fork-session'))
   chat.close()
-  assert.equal(after(await options(chat), '--resume'), 'earlier') // sent while the old program was still ending
-  assert.equal(chat.items[0].id, 'old')
+  assert.equal(after(await options(chat), '--resume'), EARLIER) // sent while the old program was still ending
+  assert.equal((chat.items[0] as { text: string }).text, 'before')
   assert.equal(chat.items.length, 5)
   assert.ok(!chat.items.some(item => 'isError' in item))
   assert.equal(chat.session.name, 'Earlier')
+})
+
+test('a copy of a session knows what was said, and leaves the session alone', async () => {
+  const log = earlier('before')
+  const chat = make({ fork: EARLIER })
+  await chat.load()
+  assert.equal(chat.state().goesOn, 'claude')
+  fs.appendFileSync(log, fs.readFileSync(log)) // the owner goes on with the first one somewhere else
+  await chat.follow()
+  assert.equal(chat.items.length, 1)
+  const first = await options(chat)
+  assert.deepEqual([after(first, '--resume'), first.includes('--fork-session')], [EARLIER, true])
+  chat.session.claude = CLAUDE // the real one names the copy; this stand-in keeps the name that it was given
+  chat.close()
+  const second = await options(chat)
+  assert.deepEqual([after(second, '--resume'), second.includes('--fork-session')], [CLAUDE, false])
 })
 
 test('what another program does in the session is shown, and what our own did only once', async () => {
@@ -199,6 +229,7 @@ test('what another program does in the session is shown, and what our own did on
   fs.appendFileSync(log, line('user', 'after', Date.now() + 5))
   await chat.follow()
   assert.deepEqual(shown(chat), [...own, 'after'])
+  await until(() => !chat.isRunning) // it does not know of that, and the next one reads the whole session
 })
 
 test('a message of pictures alone has no empty words, and the session gets a name', async () => {

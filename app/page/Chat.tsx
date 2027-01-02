@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 
 import type { Answer, Ask, ChatState, Item, Mode, ShownState, WorkerState } from '../shared/types.ts'
 import { type Shown, call } from './api.ts'
-import { ItemView, MODES } from './Items.tsx'
+import { CODEX_MODES, ItemView, MODES } from './Items.tsx'
 import { KINDS } from './List.tsx'
 import { Mark } from './Mark.tsx'
 import { copied, readPicture } from './pictures.ts'
@@ -18,7 +18,12 @@ const STATES = {
 const FROM = {
   claude:
     'Your message goes on in this same Claude Code session, which knows all that was said. For something new, start a session with + instead.',
-  codex: 'Your message starts a new session in Agent Hub, which reads the log of this Codex session first.',
+  codex:
+    'Your message goes on in this same Codex session, which knows all that was said. Codex answers, and it counts towards your Codex limits.',
+}
+const GOES_ON = {
+  claude: 'This new session starts with all that was said in the Claude Code session, which stays as it is.',
+  codex: 'This is a new session with Claude, which reads the log of the Codex session first. That one stays as it is.',
 }
 const LAYERS = { worker: 'Worker', helper: 'Sub-agent' }
 const pictureDrafts = new Map<string, string[]>() // by session; too large for sessionStorage
@@ -30,6 +35,8 @@ type Props = {
   state: ShownState
   tree: Node | null
   open: (node: Node) => void
+  /** Go on with this session in a new one of Agent Hub. */
+  continueHere: () => void
   act: (doing: Promise<unknown>) => void
 }
 
@@ -43,7 +50,7 @@ const Question = ({ ask, answer }: { ask: Ask; answer: (yes: boolean) => void })
       </h4>
       <p>
         {isTrust
-          ? 'A chat in a folder uses its Claude Code settings. They can run programs without asking you.'
+          ? 'A chat uses the settings that are in its folder. They can run programs without asking you.'
           : 'If two chats go on with the same session, their work can get mixed up.'}
       </p>
       <div className="buttons">
@@ -135,14 +142,18 @@ const Composer = ({ session, state, act }: { session: string; state: ChatState; 
       submit({ ...said, ...(ask.ask === 'trust' ? { trusts: ask.folder } : { goesOn: true }) })
     }
   }
-  const { models, model } = state
-  const names = models.some(({ value }) => value === 'default')
+  const { models, model, agent, from, goesOn } = state
+  const isCodex = agent === 'codex'
+  // A Codex session goes on with the model that it had, also when that one is no longer offered.
+  const first = isCodex ? (model ?? '') : 'default'
+  const names = models.some(({ value }) => value === first)
     ? models
-    : [{ value: '', name: 'Default model', about: '' }, ...models]
+    : [{ value: isCodex ? first : '', name: (isCodex && first) || 'Default model', about: '' }, ...models]
   return (
     <footer>
       {asked && <Question ask={asked.ask} answer={answer} />}
-      {state.from && state.isUntouched && <p className="hint">{FROM[state.from]}</p>}
+      {state.isUntouched && from && <p className="hint">{FROM[from]}</p>}
+      {state.isUntouched && goesOn && <p className="hint">{GOES_ON[goesOn]}</p>}
       {pictures.length > 0 && (
         <ul className="pictures" aria-label="Pictures for this message">
           {pictures.map((picture, number) => (
@@ -211,10 +222,11 @@ const Composer = ({ session, state, act }: { session: string; state: ChatState; 
         <span className="space" />
         <select
           aria-label="When it asks for your approval"
+          title={isCodex ? 'For your next message' : undefined}
           value={state.mode}
           onChange={event => act(call('mode', { session, mode: event.target.value as Mode }))}
         >
-          {Object.entries(MODES).map(([value, name]) => (
+          {Object.entries(isCodex ? CODEX_MODES : MODES).map(([value, name]) => (
             <option key={value} value={value}>
               {name}
             </option>
@@ -222,6 +234,7 @@ const Composer = ({ session, state, act }: { session: string; state: ChatState; 
         </select>
         <select
           aria-label="Model"
+          title={isCodex ? 'For your next message' : undefined}
           value={model ?? names[0].value}
           onChange={event => act(call('model', { session, model: event.target.value || null }))}
         >
@@ -236,7 +249,7 @@ const Composer = ({ session, state, act }: { session: string; state: ChatState; 
   )
 }
 
-export const Chat = ({ shown, items, state, tree, open, act }: Props) => {
+export const Chat = ({ shown, items, state, tree, open, continueHere, act }: Props) => {
   const log = useRef<HTMLDivElement>(null)
   const isAtEnd = useRef(true)
   const reply = useRef((item: string, answer: Answer) => act(call('answer', { ...shown, item, answer }))).current
@@ -276,6 +289,18 @@ export const Chat = ({ shown, items, state, tree, open, act }: Props) => {
         {from && <Mark of={from} name={`${KINDS[from]} session`} />}
         {!isChat && <Mark of={state.agent} />}
         <span className="hint">{isChat ? state.folder : `${LAYERS[state.kind]} · ${state.about}`}</span>
+        {isChat && state.from && (
+          <>
+            <span className="space" />
+            <button
+              type="button"
+              title={`Start a new session with Claude that knows what was said here. This ${KINDS[state.from]} session stays as it is.`}
+              onClick={continueHere}
+            >
+              Continue as Agent Hub session
+            </button>
+          </>
+        )}
       </header>
       <div
         ref={log}

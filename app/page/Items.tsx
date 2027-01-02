@@ -10,6 +10,8 @@ export const MODES: Record<Mode, string> = {
   plan: 'Plan first',
   auto: 'Ask when risky',
 }
+/** Codex only knows these two. */
+export const CODEX_MODES: Partial<Record<Mode, string>> = { manual: MODES.manual, auto: 'Ask outside the project' }
 
 /** The sub-agents that are known, by the step that started each, and how to open them. */
 export const Started = createContext(new Map<string, () => void>())
@@ -43,9 +45,48 @@ const Change = ({ old_string: before = '', new_string: after = '', replace_all: 
   </pre>
 )
 
+type FileChange = { path: string; kind?: { type?: string; move_path?: string | null }; diff?: string }
+/** A file that Codex changes. A new or deleted one comes as its text, and another one with a sign on each line. */
+const Changed = ({ path, kind, diff = '' }: FileChange) => {
+  const text = diff.replace(/\n$/, '')
+  const sign = ({ add: '+', delete: '-' } as const)[kind?.type ?? '']
+  return (
+    <>
+      <p className="file">
+        {path}
+        {kind?.type === 'delete' && ' (deleted)'}
+        {kind?.move_path && ` → ${kind.move_path}`}
+      </p>
+      <pre>
+        {sign ? (
+          <Lines sign={sign} text={text} />
+        ) : (
+          text.split('\n').map((line, number) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: lines have no other name, and never move
+            <div key={number} className={{ '+': 'added', '-': 'removed' }[line[0]]}>
+              {line || ' '}
+            </div>
+          ))
+        )}
+      </pre>
+    </>
+  )
+}
+
 /** What a tool is about to do, in full, so that nobody approves something unseen. */
 const Detail = ({ input }: { input: Input }) => {
   const { command, file_path: file, content, edits, description: _, ...rest } = input
+  if (Array.isArray(input.changes)) {
+    const { changes, ...more } = input
+    return (
+      <>
+        {(changes as FileChange[]).map(change => (
+          <Changed key={change.path} {...change} />
+        ))}
+        {Object.keys(more).length > 0 && <pre>{JSON.stringify(more, null, 2)}</pre>}
+      </>
+    )
+  }
   if (command !== undefined) {
     return <pre>{String(command) + (Object.keys(rest).length ? `\n${JSON.stringify(rest, null, 2)}` : '')}</pre>
   }
@@ -105,7 +146,7 @@ const Approval = ({ item, reply }: { item: Asked; reply: Reply }) => {
   return (
     <section className={item.isOpen ? 'card open' : 'card'}>
       <h4>{isPlan ? 'The plan' : `May I use ${item.tool}?`}</h4>
-      {!isPlan && item.about !== item.input.file_path && <p>{item.about}</p>}
+      {!isPlan && item.about && item.about !== item.input.file_path && <p>{item.about}</p>}
       {item.reason && <p className="hint">{item.reason}</p>}
       {isPlan ? <Markdown text={String(item.input.plan ?? '')} /> : <Detail input={item.input} />}
       {item.isOpen ? (

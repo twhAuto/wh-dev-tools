@@ -6,7 +6,6 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { readModels } from '../../extension/lib/chat.js'
-import { openHistory } from '../../extension/lib/history.js'
 import {
   assistantRules,
   findLog,
@@ -18,8 +17,10 @@ import {
   readProjects,
 } from '../../extension/lib/hub.js'
 import type { Agent, Ask, Files, HubState, Model, Project, Row } from '../shared/types.ts'
-import { Chat, fromOf, type Session } from './chat.ts'
-import { ask, which } from './computer.ts'
+import type { Chat, Session } from './chat.ts'
+import { ClaudeChat } from './claude.ts'
+import { CodexChat } from './codex.ts'
+import { ask, programsWithFile, which } from './computer.ts'
 import { Helpers, SubAgent } from './helpers.ts'
 import { type Limits, SLICE } from './program.ts'
 import { type Settings, keep, readSettings, root, writeJson } from './settings.ts'
@@ -108,7 +109,8 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     for (const id of fs.readdirSync(folder)) {
       try {
         const session = JSON.parse(fs.readFileSync(path.join(folder, id, 'session.json'), 'utf8'))
-        this.#sessions.set(id, { from: await this.#origin(session), ...session })
+        const more = { agent: 'claude', thread: null, fork: null, from: await this.#origin(session) }
+        this.#sessions.set(id, { ...more, ...session })
       } catch {
         continue // nothing was sent in it
       }
@@ -166,9 +168,13 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     }, SOON)
   }
 
-  /** How many sessions are at work or wait for the owner. */
+  /** The sessions that are at work or wait for the owner. */
+  get #busy() {
+    return [...this.chats.values()].map(chat => chat.state()).filter(({ is }) => is !== 'idle')
+  }
+
   get busy() {
-    return [...this.chats.values()].filter(chat => chat.state().is !== 'idle').length
+    return this.#busy.length
   }
 
   get isAtWork() {
@@ -196,12 +202,11 @@ export class Hub extends EventEmitter<{ changed: [] }> {
   }
 
   #row(session: Session): Row {
-    const { id, name, folder, last } = session
+    const { id, agent, from, name, folder, last } = session
     const is = this.chats.get(id)?.state().is ?? null
-    const from = fromOf(session, !fs.existsSync(this.#folder(id)))
     const helpers = this.#helpers.get(id)?.list ?? []
     const hasNews = this.#news.has(id)
-    return { id, log: null, from, agent: 'claude', name, folder, last, isInUse: false, is, hasNews, helpers }
+    return { id, log: null, from, agent, name, folder, last, isInUse: false, is, hasNews, helpers }
   }
 
   /** The session that goes on with one of Claude Code. */
@@ -226,15 +231,10 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     const all = [...this.#sessions.values()]
     const own = all
       .filter(one => one.project === folder && !one.isAssistant)
-      .map(one => ({ ...this.#row(one), last: Math.max(one.last, logs.get(one.claude ?? '') ?? 0) }))
+      .map(one => ({ ...this.#row(one), last: Math.max(one.last, logs.get(one.claude ?? one.thread?.id ?? '') ?? 0) }))
       .filter(one => one.last > now() - SHOWN)
-    // A Codex session is listed beside the one that goes on with it, from that one's first message on.
-    const isOwn = (log: Log) =>
-      log.agent === 'claude'
-        ? all.some(one => one.claude === log.id)
-        : own.some(({ id, from }) => from === 'codex' && this.#sessions.get(id ?? '')?.codex?.log === log.log)
     const others = sessions
-      .filter(log => !isOwn(log))
+      .filter(({ id }) => !all.some(one => id === (one.claude ?? one.thread?.id)))
       .map(({ agent, id, in_use: isInUse, ...log }): Row => {
         const { name: title, folder: place, last: used } = log
         const row = { id: null, log: id, from: agent, agent, name: title, folder: place, last: used, isInUse }
@@ -281,7 +281,7 @@ export class Hub extends EventEmitter<{ changed: [] }> {
   async readModels() {
     const [claude] = await this.#claude()
     this.#models = await readModels({ claude, folder: os.homedir(), limits: { memory: 2, cores: 2 } })
-    this.chats.forEach(chat => chat.offer(this.#models))
+    this.chats.forEach(chat => chat.session.agent === 'claude' && chat.offer(this.#models))
   }
 
   checkTools() {
@@ -291,18 +291,24 @@ export class Hub extends EventEmitter<{ changed: [] }> {
   /** Do what the button of an agent says, unless the agent is at work. */
   async pressTool(id: string) {
     const isWorking = this.#runs.some(run => run.isRunning && run.parts.some(part => part.agent === id))
-    if (isWorking || (id === 'claude' && this.busy > 0)) {
+    if (isWorking || this.#busy.some(({ agent }) => agent === id)) {
       throw new Error('It is at work. Try again when it is done.')
     }
-    if (id === 'claude') {
-      this.chats.forEach(chat => chat.close()) // the next message starts the new version
-    }
+    this.chats.forEach(chat => chat.session.agent === id && chat.close()) // the next message starts the new version
     await this.#tools.press(id)
   }
 
   /** The command that starts Claude Code. It can change at any time, when one of them is updated. */
   async #claude(): Promise<string[]> {
     return [this.settings.claude || (await newestClaude(claudeOfCode(), which('claude') ?? 'claude'))]
+  }
+
+  async #codex(): Promise<string[]> {
+    const codex = which('codex')
+    if (!codex) {
+      throw new Error('Codex is not installed.')
+    }
+    return [codex]
   }
 
   #folder(id: string) {
@@ -327,19 +333,20 @@ export class Hub extends EventEmitter<{ changed: [] }> {
       const lead = isAssistant ? assistantRules(home) : codex ? goOnRules(codex) : ''
       return [lead, ownRules(path.join(this.#folder(id), 'files'))].filter(Boolean).join('\n\n')
     }
-    const claude = () => this.#claude()
-    const chat = new Chat({ session, home: this.#folder(id), rules, claude, limits: this.#limits })
-    const log = await findLog(session.claude)
+    const options = { session, home: this.#folder(id), rules, limits: this.#limits }
+    const isCodex = session.agent === 'codex'
+    const chat: Chat = isCodex
+      ? new CodexChat({ ...options, command: () => this.#codex() })
+      : new ClaudeChat({ ...options, command: () => this.#claude() })
     const started = fs.statSync(path.join(this.#folder(id), 'program/process.json'), { throwIfNoEntry: false })
-    // What came after its program started is in the log of the program.
-    if (log) {
-      const { items, end } = await openHistory(log, started?.mtimeMs).catch(() => ({ items: [], end: 0 }))
-      chat.begin(items, { file: log, end })
-    }
-    if (chat.resume()) {
+    const isResumed = chat.resume()
+    await chat.load(started?.mtimeMs)
+    if (isResumed) {
       this.#save(session) // it may have learned what the last Agent Hub did not hear any more
     }
-    chat.offer(this.#models)
+    if (!isCodex) {
+      chat.offer(this.#models)
+    }
     let before = chat.state().is
     chat.on('state', () => {
       const { is } = chat.state()
@@ -377,8 +384,8 @@ export class Hub extends EventEmitter<{ changed: [] }> {
       throw new Error(`There is no folder ${fields.folder}.`)
     }
     const session: Session = {
-      ...{ id: randomUUID(), claude: null, name: null, mode: this.settings.mode, model: null },
-      ...{ from: null, codex: null, isAssistant: false, last: now() },
+      ...{ id: randomUUID(), agent: 'claude', claude: null, thread: null, name: null, mode: this.settings.mode },
+      ...{ model: null, from: null, fork: null, codex: null, isAssistant: false, last: now() },
       ...fields,
     }
     this.#sessions.set(session.id, session)
@@ -392,23 +399,34 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     return this.#make({ folder, project: folder })
   }
 
-  /** Go on with a session from the logs. Claude Code opens its own, and reads the log of a Codex session. */
+  /** Open a session from the logs. It stays one of the program in which it was started. */
   openLog(project: string, log: string) {
     const found = this.#found?.find(one => one.folder === project)?.sessions.find(one => one.id === log)
     if (!found) {
       throw new Error('This session is no longer in the list.')
     }
     const { agent, id, name, folder, last } = found
-    if (agent === 'codex') {
-      const old = [...this.#sessions.values()].find(one => one.codex?.log === found.log)
-      return old?.id ?? this.#make({ folder: project, project, name, last, codex: { name, folder, log: found.log } })
+    const old = [...this.#sessions.values()].find(one => id === (one.claude ?? one.thread?.id))
+    if (old) {
+      return old.id
     }
-    const old = [...this.#sessions.values()].find(one => one.claude === id)
     // The worktree of a finished task may be gone. The session can go on in the project itself.
-    const place = isFolder(folder) ? folder : project
-    return (
-      old?.id ?? this.#make({ folder: place, project, name, last, from: 'claude', claude: isSessionId(id) ? id : null })
-    )
+    const all = { agent, from: agent, folder: isFolder(folder) ? folder : project, project, name, last }
+    return agent === 'codex'
+      ? this.#make({ ...all, thread: { id, log: found.log }, mode: this.settings.mode === 'auto' ? 'auto' : 'manual' })
+      : this.#make({ ...all, claude: isSessionId(id) ? id : null })
+  }
+
+  /** A new session of Agent Hub that knows what was said in one of another program. That one stays as it is. */
+  continueHere(id: string) {
+    const { from, folder, project, name, claude, thread } = this.#sessions.get(id) ?? {}
+    if (!from || !folder || !project) {
+      throw new Error('Only a session of Claude Code or Codex can be continued as one of Agent Hub.')
+    }
+    const isIt = (one: Session) => (thread ? one.codex?.log === thread.log : claude !== null && one.fork === claude)
+    const unused = [...this.#sessions.values()].find(one => isIt(one) && !fs.existsSync(this.#folder(one.id)))
+    const before = thread ? { codex: { name: name ?? null, folder, log: thread.log } } : { fork: claude }
+    return unused?.id ?? this.#make({ folder, project, name, ...before })
   }
 
   openAssistant(isNew: boolean) {
@@ -461,7 +479,9 @@ export class Hub extends EventEmitter<{ changed: [] }> {
       }
       session.folder = folder // not the name it was opened by, which can lead somewhere else since the question
     }
-    const others: string[] = session.claude ? await programsWith(session.claude) : []
+    const { claude, thread } = session
+    const own = path.join(this.#folder(id), 'program')
+    const others: string[] = thread ? programsWithFile(thread.log, own) : claude ? await programsWith(claude) : []
     if (!goesOn && others.some(one => !this.#known.get(id)?.includes(one))) {
       return { ask: 'elsewhere' }
     }

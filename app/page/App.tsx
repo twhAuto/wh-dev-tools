@@ -107,7 +107,7 @@ export const App = () => {
   if (!hub) {
     return <div className="alone">{lost ? 'Agent Hub does not answer. Trying again…' : 'One moment…'}</div>
   }
-  const start = (action: 'new' | 'open' | 'assistant', body: object = {}) =>
+  const start = (action: 'new' | 'open' | 'assistant' | 'continue', body: object = {}) =>
     act(call<{ session: string }>(action, body).then(({ session }) => show({ session })))
   const openFile = (href: string) => act(call('file', { ...shown, href }))
   const tree = shown && treeOf(hub, shown)
@@ -130,7 +130,15 @@ export const App = () => {
           <ProjectPage hub={hub} folder={project} open={open} start={start} />
         ) : middle ? (
           <Started value={started}>
-            <Chat key={JSON.stringify(shown)} shown={shown} {...middle} tree={tree} open={open} act={act} />
+            <Chat
+              key={JSON.stringify(shown)}
+              shown={shown}
+              {...middle}
+              tree={tree}
+              open={open}
+              continueHere={() => start('continue', { session })}
+              act={act}
+            />
           </Started>
         ) : (
           <main>

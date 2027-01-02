@@ -289,6 +289,12 @@ main header > * {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+main header > .hint {
+  flex-shrink: 1000; /* before the name gets shorter */
+}
+main header > button {
+  flex: none;
+}
 h1 {
   margin: 0;
   font-size: 15px;
@@ -703,6 +709,7 @@ fieldset input[type="text"] {
   width: 100%;
 }
 select {
+  flex: 1 1 7em;
   max-width: 16em;
   text-overflow: ellipsis;
 }

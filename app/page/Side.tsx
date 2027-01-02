@@ -21,7 +21,13 @@ export const Side = ({ files, tree, shown, open, openFile }: Props) => (
       <section aria-label="Agents">
         <h2>Agents</h2>
         <Tree key={tree.key} nodes={[tree]} shown={shown} open={open} />
-        {tree.inside.length === 0 && <p className="hint">The agents that this session starts are shown here.</p>}
+        {tree.inside.length === 0 && (
+          <p className="hint">
+            {tree.agent === 'codex'
+              ? 'What Codex starts by itself is only shown as a step in the chat.'
+              : 'The agents that this session starts are shown here.'}
+          </p>
+        )}
       </section>
     )}
     {files && (

@@ -98,6 +98,35 @@ export const userOf = ({ remoteAddress = '', remotePort = 0, localAddress = '', 
   return null
 }
 
+/** The programs that have a file open, without those that know the folder of our own program. */
+export const programsWithFile = (name: string, own: string) => {
+  const file = fs.existsSync(name) ? fs.realpathSync(name) : name
+  return fs
+    .readdirSync('/proc')
+    .filter(name => /^\d+$/.test(name))
+    .flatMap(pid => {
+      const read = (what: string) => fs.readFileSync(`/proc/${pid}/${what}`, 'utf8')
+      const isIt = (descriptor: string) => {
+        try {
+          return fs.readlinkSync(`/proc/${pid}/fd/${descriptor}`) === file
+        } catch {
+          return false // it was closed since
+        }
+      }
+      try {
+        if (
+          fs.readdirSync(`/proc/${pid}/fd`).some(isIt) &&
+          !read('environ').split('\0').includes(`AGENT_HUB_PROGRAM=${own}`)
+        ) {
+          return [`${pid} ${read('stat').split(') ').at(-1)!.split(' ')[19]}`] // a number can be used again
+        }
+      } catch {
+        // It has ended, or belongs to somebody else.
+      }
+      return []
+    })
+}
+
 const start = (file: string, args: string[]) => {
   const child = spawn(file, args, {
     cwd: os.homedir(),

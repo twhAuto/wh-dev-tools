@@ -131,4 +131,4 @@ class Items {
   }
 }
 
-module.exports = { Items, describe, nameOf, sentIn, textOf, whyFailed }
+module.exports = { Items, cut, describe, nameOf, sentIn, textOf, whyFailed, withoutShell }

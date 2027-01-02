@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import type { Usage } from '../shared/types.ts'
+import { HELLO } from './codex.ts'
 import { ask, talk } from './computer.ts'
 import { root, writeWhole } from './settings.ts'
 
@@ -47,8 +48,7 @@ export const readClaude = async (command: string[]): Promise<Reading[]> => {
 }
 
 export const readCodex = async (command: string): Promise<Reading[]> => {
-  const first = { id: 1, method: 'initialize', params: { clientInfo: { name: 'agent-hub', version: '1' } } }
-  const limits = await talk([command, 'app-server'], first, (line, say) => {
+  const limits = await talk([command, 'app-server'], { id: 1, ...HELLO }, (line, say) => {
     const message = JSON.parse(line)
     if (message.id === 1) {
       say({ method: 'initialized' })
