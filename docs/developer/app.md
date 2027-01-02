@@ -71,6 +71,8 @@ session has that name next to its title. It stays the same when you go on with a
 Hub** instead, in which any agent can answer. The old one stays as it is.
 
 **In the middle** is the chat. Below the message you choose who answers, and how often that one asks.
+You can write while the agent is at work: the message joins the work, or is answered right after it.
+**Stop** ends only what the agent is doing. A message that Claude has not taken up yet is next.
 
 ### Choose who answers
 
@@ -203,8 +205,13 @@ for sessions that you started or went on with in the app.
 
 Whoever can talk to the app can run commands as you. So it listens only on this computer, and every
 request needs a key. The key is new at each start, and is in no file and no address: a window gets it
-for a code that works once, and not for another user of this computer. The app refuses requests from
-other web pages, and from other names for this computer.
+for a code that works once. The app refuses requests from other web pages, and from other names for
+this computer.
+
+On Linux, the code does not work for another user of the computer. Under WSL, the app cannot tell one
+Windows account from another. Somebody who is signed in to the same Windows with an account of their own,
+and learns the code before your window has used it, gets in. So do not use the app under WSL on a computer
+that you share with people you do not trust.
 
 This does not protect you from a program that already runs as you. It could ask for a code, as the
 command `agent-hub` does, but it could also start an agent without the app.

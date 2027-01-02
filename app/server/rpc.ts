@@ -40,6 +40,11 @@ export abstract class RpcChat extends Chat {
     return this.running.size > 0
   }
 
+  /** Whether the program still has to answer such a request. */
+  protected isAsking(method: string) {
+    return [...this.#calls.values()].some(call => call.method === method)
+  }
+
   /** A request to the program. */
   protected call(method: string, params: object) {
     return { jsonrpc: '2.0', id: `hub-${this.#requests}`, method, params }

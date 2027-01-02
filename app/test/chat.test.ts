@@ -243,7 +243,7 @@ test('a message of pictures alone has no empty words, and the session gets a nam
     .map(line => JSON.parse(line))
   const source = (media_type: string, data: string) => ({ type: 'image', source: { type: 'base64', media_type, data } })
   const message = { role: 'user', content: [source('image/png', 'AAAA'), source('image/jpeg', 'BBBB')] }
-  assert.deepEqual(sent.at(-1).message, { type: 'user', message })
+  assert.deepEqual(sent.at(-1).message, { type: 'user', message, uuid: sent.at(-1).message.uuid })
   assert.equal(chat.session.name, 'Picture')
   await until(() => chat.state().is === 'idle')
 })
@@ -519,6 +519,79 @@ test('what idled ends with Agent Hub, and what is at work goes on', async () => 
   assert.equal(second.state().is, 'working')
 })
 
+// Like the real one, this takes up one message after the other, and says so a moment after the last result.
+const ONE_BY_ONE = `
+  const say = message => console.log(JSON.stringify(message))
+  const waiting = []
+  let timer = null
+  const end = fields => {
+    say({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, result: '', ...fields })
+    timer = null
+    next()
+  }
+  const next = () => {
+    if (timer || waiting.length === 0) return
+    timer = setTimeout(() => {
+      const message = waiting.shift()
+      const text = message.message.content
+      if (text === 'refused') return end({ num_turns: 0 })
+      say({ ...message, isReplay: true })
+      timer = setTimeout(() => {
+        say({ type: 'stream_event', event: { type: 'message_start', message: { id: text } } })
+        say({ type: 'assistant', message: { id: text, content: [{ type: 'text', text: 'Re: ' + text }] } })
+        end()
+      }, text === 'long' ? 9000 : 100)
+    }, 200)
+  }
+  require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+    const message = JSON.parse(line)
+    if (message.type === 'user') waiting.push(message), next()
+    if (message.request?.subtype === 'interrupt') clearTimeout(timer), end({ subtype: 'error_during_execution', is_error: true })
+  })`
+const oneByOne = (number = chats.length) => make({ number, claude: [process.execPath, '-e', ONE_BY_ONE, '--'] })
+const isSaid = (chat: Chat, text: string) =>
+  until(() => fs.readFileSync(path.join(chat.home, 'program/log'), 'utf8').includes(text))
+
+test('the chat stays at work until every message has its answer', async () => {
+  const chat = oneByOne()
+  const states = statesOf(chat)
+  await chat.send('one')
+  await chat.send('refused') // by a hook of the owner; Claude Code does not say that it took it up
+  await chat.send('two')
+  await until(() => texts(chat).length === 2)
+  await now(chat, 'idle')
+  assert.deepEqual(states, ['working', 'idle'])
+  assert.deepEqual(texts(chat), ['Re: one', 'Re: two'])
+})
+
+test('a message that waits for its turn is not lost when Agent Hub ends', async () => {
+  const first = oneByOne(0)
+  await first.send('one')
+  await first.send('two')
+  await until(() => texts(first).length === 1)
+  await isSaid(first, '"result"')
+  first.leave()
+  const second = oneByOne(0)
+  assert.equal(second.resume(), true)
+  assert.equal(second.state().is, 'working')
+  await now(second, 'idle')
+  assert.deepEqual(texts(second), ['Re: one', 'Re: two'])
+})
+
+test('stop ends the answer, and a message that waits is next', async () => {
+  const chat = oneByOne()
+  const states = statesOf(chat)
+  await chat.send('long')
+  await chat.send('two')
+  await isSaid(chat, 'isReplay')
+  chat.stop()
+  await until(() => texts(chat).length === 1)
+  await now(chat, 'idle')
+  const words = chat.items.map(item => 'text' in item && item.text)
+  assert.deepEqual(words, ['long', 'two', 'Stopped.', 'Re: two'])
+  assert.deepEqual(states, ['working', 'idle'])
+})
+
 test('a program that has not taken the whole next message yet is not ended', async () => {
   const script = `
     let text = ''
@@ -536,7 +609,7 @@ test('a program that has not taken the whole next message yet is not ended', asy
   const chat = make({ claude: [process.execPath, '-e', script, '--'] })
   await chat.send('hello')
   await chat.send(`${'x'.repeat(1024 * 1024)} the end`)
-  await now(chat, 'idle')
+  await isSaid(chat, '"result"')
   chat.leave()
   await until(() => fs.existsSync(path.join(project, 'got')))
 })

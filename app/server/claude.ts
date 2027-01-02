@@ -1,4 +1,5 @@
 // A chat with Claude Code, which reads and writes one JSON message per line, as its Agent SDK does.
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -36,6 +37,9 @@ export class ClaudeChat extends Chat {
   #choices = new Map<string, Any>() // new modes and models that the program did not accept yet
   #others = new Set<string>() // what it asked that Agent Hub does not know
   #message = '' // the one that streams in
+  #echoes: boolean | null = null // whether the program says which message it takes up; one of an older Agent Hub does not
+  #unheard: string[] = [] // the messages that it did not take up yet
+  #hasTaken = false // whether it took one up since its last result
   #log: { file: string; end: number } | null = null // of Claude Code, and up to where its entries are shown
 
   isOver(task: string) {
@@ -91,7 +95,7 @@ export class ClaudeChat extends Chat {
     })
     const words = text ? [{ type: 'text', text }] : []
     const content = blocks.length > 0 ? [...blocks, ...words] : text
-    return this.write(() => ({ type: 'user', message: { role: 'user', content } }))
+    return this.write(() => ({ type: 'user', message: { role: 'user', content }, uuid: randomUUID() }))
   }
 
   async answer(id: string, { allow, always = false, message = '', answers }: Answer) {
@@ -162,7 +166,8 @@ export class ClaudeChat extends Chat {
     this.start([
       ...(await this.options.command()),
       ...['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'],
-      ...['--include-partial-messages', '--permission-prompt-tool', 'stdio', '--permission-mode', mode],
+      ...['--include-partial-messages', '--replay-user-messages'],
+      ...['--permission-prompt-tool', 'stdio', '--permission-mode', mode],
       ...['--add-dir', own, '--allowedTools', `Edit(/${own}/**)`],
       ...(model && model !== 'default' ? ['--model', model] : []),
       ...(claude ? ['--resume', claude] : fork ? ['--resume', fork, '--fork-session'] : []),
@@ -175,8 +180,12 @@ export class ClaudeChat extends Chat {
     this.tell({ type: 'control_request', request_id: `hub-${this.#requests}`, request })
   }
 
-  protected sent({ type, message, response, request, request_id: id }: Any) {
+  protected sent({ type, message, uuid, response, request, request_id: id }: Any) {
     if (type === 'user') {
+      this.#echoes ??= Boolean(uuid)
+      if (this.#echoes) {
+        this.#unheard.push(uuid)
+      }
       this.said(sentIn(message.content))
     }
     if (type === 'control_request') {
@@ -217,6 +226,9 @@ export class ClaudeChat extends Chat {
   protected forget() {
     this.#requests = 0
     this.#current = null
+    this.#echoes = null
+    this.#unheard = []
+    this.#hasTaken = false
     this.#choices.clear()
     this.#others.clear()
     this.#background.clear()
@@ -231,6 +243,9 @@ export class ClaudeChat extends Chat {
       case 'assistant': // what a helper writes is for the agent that started it
         return message.parent_tool_use_id ? undefined : this.all.assistant(message.message)
       case 'user':
+        if (message.isReplay) {
+          return this.#taken(message.uuid)
+        }
         return message.parent_tool_use_id ? undefined : this.all.results(message.message)
       case 'result':
         return this.#result(message)
@@ -286,7 +301,17 @@ export class ClaudeChat extends Chat {
     }
   }
 
+  #taken(uuid: string) {
+    this.#hasTaken = true
+    this.#unheard = this.#unheard.filter(one => one !== uuid)
+  }
+
+  /** A turn is over. A message that came during its last answer waits for a turn of its own. */
   #result(message: Any) {
+    if (message.num_turns === 0 && !this.#hasTaken) {
+      this.#unheard.shift() // a hook of the owner refused it, and then Claude does not say that it took it up
+    }
+    this.#hasTaken = false
     const why = whyFailed(message)
     if (this.isStopping) {
       this.all.add('note', { text: 'Stopped.' })
@@ -294,7 +319,7 @@ export class ClaudeChat extends Chat {
       this.all.add('note', { isError: true, text: why })
     }
     this.isStopping = false
-    this.work(false)
+    this.work(this.#unheard.length > 0)
   }
 
   #question({ request_id: request, request: asked }: Any) {

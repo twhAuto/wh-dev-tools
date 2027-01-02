@@ -81,6 +81,9 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   const message = JSON.parse(line)
   if (message.type === 'user') {
     say({ type: 'system', subtype: 'init', permissionMode: mode, session_id: session })
+    if (process.argv.includes('--replay-user-messages')) {
+      say({ ...message, isReplay: true })
+    }
     const { content } = message.message
     scenes[typeof content === 'string' ? content : (content.find(({ type }) => type === 'text')?.text ?? 'hello')]()
   } else if (message.type === 'control_request') {

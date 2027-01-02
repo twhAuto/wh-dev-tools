@@ -103,6 +103,7 @@ export class CodexChat extends RpcChat {
   protected readonly agent = 'Codex'
   #changes = new Map<string, Any[]>() // what each step wants to change in files, also those of sub-agents
   #turn: string | null = null // the one at work
+  #turns = new Map<string, boolean>() // those of the program, and whether each is done
   #own = new Set<string>() // the turns of our own programs, which are shown from what those said
   #seen = new Set<string>() // the items of the other turns
   #used: string | null = null // the model of the last message
@@ -111,6 +112,11 @@ export class CodexChat extends RpcChat {
   /** The session with what was said before: this one, or until its first message the one that it copies. */
   get #thread() {
     return this.session.thread ?? copied(this.session)
+  }
+
+  /** Whether there is a turn that is not done, or a message that has none yet. */
+  get #isAtWork() {
+    return this.isAsking('turn/start') || [...this.#turns.values()].includes(false)
   }
 
   protected get model() {
@@ -263,6 +269,7 @@ export class CodexChat extends RpcChat {
   protected forget(why: string) {
     super.forget(why)
     this.#turn = null
+    this.#turns.clear()
     this.#changes.clear()
   }
 
@@ -279,6 +286,7 @@ export class CodexChat extends RpcChat {
     switch (method) {
       case 'turn/started':
         this.#turn = params.turn.id
+        this.#turns.set(params.turn.id, false)
         this.#own.add(params.turn.id)
         return this.work(true)
       case 'turn/completed':
@@ -310,8 +318,9 @@ export class CodexChat extends RpcChat {
     }
   }
 
-  #completed({ status, error }: Any) {
+  #completed({ id, status, error }: Any) {
     this.#turn = null
+    this.#turns.set(id, true)
     if (status !== 'completed') {
       this.running.clear()
       this.all.stop()
@@ -320,7 +329,7 @@ export class CodexChat extends RpcChat {
       this.all.add('note', { text, ...(isFailed && { isError: true }) })
     }
     this.isStopping = false
-    this.work(false)
+    this.work(this.#isAtWork)
   }
 
   protected replied(method: string, _params: Any, result: Any, error: Any) {
@@ -328,6 +337,11 @@ export class CodexChat extends RpcChat {
       this.session.thread = { id: result.thread.id, log: result.thread.path }
       this.#used = result.model
       this.emit('state')
+    }
+    if (method === 'turn/start' && result) {
+      const { id } = result.turn // a message during a turn can join it
+      this.#turns.set(id, this.#turns.get(id) ?? false)
+      this.work(this.#isAtWork)
     }
     if (method === 'thread/resume') {
       this.isLost = Boolean(error)
@@ -343,7 +357,7 @@ export class CodexChat extends RpcChat {
       if (method !== 'turn/start' || !this.isLost) {
         this.all.add('note', { isError: true, text: error.message })
       }
-      this.work(this.#turn !== null)
+      this.work(this.#isAtWork)
     }
   }
 

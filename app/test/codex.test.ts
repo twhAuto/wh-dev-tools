@@ -274,6 +274,29 @@ test('work can be stopped, also before it has begun', async () => {
   assert.equal(await ask(chat, 'hello'), 'Hello')
 })
 
+test('a message that comes when the turn ends is not lost, also when Agent Hub ends', async () => {
+  const first = make()
+  await first.send('pause') // the turn ends at once, and the next message is heard later
+  await first.send('hello')
+  await until(() => fs.readFileSync(path.join(home, 'chat/program/log'), 'utf8').includes('turn/completed'))
+  first.leave()
+  const second = make(first.session)
+  assert.equal(second.resume(), true)
+  assert.equal(second.state().is, 'working')
+  await now(second, 'idle')
+  assert.deepEqual(shown(second), ['pause', 'hello', 'Hello'])
+})
+
+test('a message that joined the work ends with it', async () => {
+  const chat = make()
+  await chat.send('long')
+  await chat.send('more')
+  await until(() => shown(chat).includes('Also more'))
+  chat.stop()
+  await now(chat, 'idle')
+  assert.deepEqual(shown(chat), ['long', 'more', 'Bash stopped', 'Also more', 'Stopped.'])
+})
+
 test('a command can go on after the answer, and keeps the program until it is done', async () => {
   const chat = make({ rest: 60 })
   await chat.send('background')
