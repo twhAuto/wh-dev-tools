@@ -44,9 +44,10 @@ as one tree. Each agent stands below the one that started it, and a click opens 
 | **Sub-agent** | a helper inside Claude Code, which works in the folder of its session | a session, or another sub-agent |
 
 The page of a **project** shows the same tree for its own sessions, with those that were never opened
-in the app and the repositories inside it. Click a name in the list on the left to open it, and the
-rest of its line to fold its sessions. **←**, beside the title of each page, goes back to what you had
-open before, as do the back button of your mouse and Alt+←.
+in the app and the repositories inside it. Beside it is what is
+[open in the project](#see-what-is-open-in-a-project). Click a name in the list on the left to open its
+page, and the rest of its line to fold its sessions. **←**, beside the title of each page, goes back to
+what you had open before, as do the back button of your mouse and Alt+←.
 
 Each row says how its agent is doing and for how long. What is at work is always shown. Of those that
 are done, the older ones are folded away. Claude, Codex, Antigravity and Grok each have a colour, which
@@ -71,6 +72,11 @@ Hub** instead, in which any agent can answer. The old one stays as it is.
 **In the middle** is the chat. Below the message you choose who answers, and how often that one asks.
 You can write while the agent is at work: the message joins the work, or is answered right after it.
 **Stop** ends only what the agent is doing. A message that Claude has not taken up yet is next.
+
+Pictures are shown where they belong: those that you sent, those that an agent looked at or got from a tool,
+and those that it shows you in an answer. A click makes one larger. They can be PNG, JPEG, GIF or WebP files of
+up to 20 MB on this computer. A picture on the internet stays a link. You can ask an agent to show you one: it
+knows how, except in a session that was started in Codex.
 
 ### Projects
 
@@ -143,6 +149,24 @@ together. The agent sees a picture at once; large ones are made smaller first. A
 the folder of the session, and the agent reads it there. Click its name in the chat to open it. Claude also
 gets pictures as files, so it can use one in the project.
 
+### See what is open in a project
+
+The page of a project lists its open pull requests and tickets, each with a link to the page where you
+work on it. The app changes neither of them.
+
+- **Pull requests** are those of the GitHub repository that the folder has as its `origin`. Those that are
+  ready come first, then the drafts, each with its checks and whether it has conflicts. A project that is
+  not on GitHub has no such list.
+- **Tickets** come from a Notion database. **Choose where they are** shows the databases that you can see,
+  and the app remembers your choice for this project. A ticket is open unless its status says that it is
+  done. Work under way comes first, and a status such as Backlog or On Hold is folded. The app finds out
+  by itself which columns hold the status, the ID and the priority: the status is a column of that type or a
+  select named Status, and the priority a select named Priority.
+
+The lists follow within a minute, and at once when you come back to the window. Nothing is asked while the
+window is hidden or shows something else, and no model is used. The lists need GitHub's command `gh` and
+Notion's command `ntn`, which [Agents and limits](#agents-and-limits) shows below the agents.
+
 ### Look at the work
 
 **On the right** are the open session with the agents it started, its notes and its files. You can also
@@ -154,7 +178,8 @@ You can stop a worker on its own, and a sub-agent only with its session.
   place of their own in the overview.
 - Only Claude Code tells the app about its sub-agents. What the other agents start by themselves is a step
   in the chat. What such a helper wants to do is still asked there.
-- In the list on the left, **+2** beside a session means that two more agents are at work for it.
+- In the list on the left, a dot beside a session means that it is at work, needs your answer or has something
+  new for you. The words beside it say which. **+2** means that two more agents are at work for it.
 - Before the first message in a folder, the app asks whether you trust it: the settings in a folder can
   run programs without asking. A yes counts for everything inside it. Folders that you trusted in Claude
   Code count as well, except your whole home folder.
@@ -178,6 +203,11 @@ signed in, its version and the newest one. A button does the next step that is m
 | --- | --- |
 | **Install**, **Update** | runs the command that its maker gives for this, and then checks that the agent still answers |
 | **Sign in** | opens a terminal window in which you sign in, and then says whether it worked; the app never sees the login |
+
+The same buttons are there for Notion's `ntn`. Without a keychain on the computer, which is usual under WSL,
+`ntn` can keep your sign-in only in a file that nobody else can read, `~/.config/notion/auth.json`, so the
+app always uses that. The sign-in lets a program do in Notion what you can do. GitHub's `gh` is
+installed and updated as [its page](https://cli.github.com) says, and the app only offers to sign in.
 
 An agent cannot be updated while it is at work in the app or the task runner. Claude Code is compared
 with the stable version if you chose that in its settings.
@@ -216,16 +246,19 @@ Everything stays on this computer, in `~/agent-hub`, which only you can read:
 | --- | --- |
 | `sessions/<id>/session.json` | its name, folder, model and mode, and which session of its agent it is |
 | `sessions/<id>/files` | its notes and scratch files, and in `attached` the files from you |
+| `pictures` | the pictures that tools gave to the agents in the chats that are open; the app deletes them when it starts and ends |
 | `sessions/<id>/chat.md` | what was said with Antigravity or Grok, once another agent goes on with it |
 | `sessions/<id>/program` | all that a running program reads and writes; the app deletes it when the program has ended |
-| `app.json` | your settings, your projects, which sessions you moved, and the folders you trust |
+| `app.json` | your settings, your projects, where the tickets of each are, which sessions you moved, and the folders you trust |
 | `usage.jsonl` | what was used of each limit, for 60 days |
 
 Apart from that, the chats of programs that have ended are only in the logs of the agents. Besides the
-agents, the app asks the network for one thing: the newest version of each agent, every six hours and
-when you press **Look again**. The sessions of folders that the
+agents, the app asks the network for two things: what is open in the project whose page you look at, and
+the newest version of each command, every six hours and when you press **Look again**. It then also asks
+GitHub and Notion whether you are still signed in. The sessions of folders that the
 [task records](task-records.md#privacy) leave out are not in the list, except for those that you started or
-went on with in the app. A repository among them is listed with its name and folder if it is in a project that you added.
+went on with in the app. A repository among them is listed with its name and folder if it is in a project
+that you added.
 
 ## Who can use it
 
@@ -254,15 +287,17 @@ plain text, runs no script but its own, and loads nothing from other addresses.
 | `app/server/hub.ts` | the sessions and the projects they are in, trust and limits |
 | `app/server/projects.ts` | the search for repositories, and which project a session belongs to |
 | `app/server/chat.ts` | one chat: when its program starts and ends, and what the page sees of it |
+| `app/server/pictures.ts` | the pictures from tools and files; the chat only names them, and the page asks for each when it is in sight |
 | `app/server/claude.ts`, `codex.ts`, `acp.ts` | what a chat sends to its agent, and what follows from each answer; Antigravity and Grok both speak the Agent Client Protocol |
 | `app/server/rpc.ts` | what Codex, Antigravity and Grok have in common: requests that get an answer |
 | `app/shared/modes.ts` | the modes that each agent knows |
 | `app/server/program.ts` | the program of a session, which goes on without the app |
 | `app/server/workers.ts` | what the task runner wrote down |
 | `app/server/helpers.ts` | the sub-agents, from what Claude Code writes down about each |
-| `app/server/tools.ts`, `usage.ts` | the agents with their buttons, and their limits |
+| `app/server/tools.ts`, `usage.ts` | the agents and services with their buttons, and the limits of the agents |
+| `app/server/services.ts`, `github.ts`, `tickets.ts` | what GitHub and Notion say about a project; another ticket system gets an entry in `SYSTEMS` in `tickets.ts` |
 | `app/page` | the page, in React; `tree.ts` says who started whom, and `places.ts` what is open |
-| `app/test`, `app/page/*.test.tsx` | the tests, with stand-ins for the agents |
+| `app/test`, `app/page/*.test.tsx` | the tests, with stand-ins for the agents and services |
 | `extension/lib`, `extension/media/markdown.js` | what the app shares with the [extension](assistant.md): items, history, and how text is shown |
 
 The program of a session reads from a named pipe and writes to a log. The app writes down what it

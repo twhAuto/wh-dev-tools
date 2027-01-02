@@ -484,6 +484,7 @@ for (const scene of [
   'helper',
   'other',
   'foreground',
+  'picture',
 ]) {
   test(`after a restart, the chat looks the same: ${scene}`, async () => {
     const chat = make({ number: 0 })

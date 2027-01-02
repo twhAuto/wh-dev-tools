@@ -32,7 +32,7 @@ type Asked = {
   answer?: Answer
 }
 export type Item =
-  /** The pictures are addresses that hold the whole picture. */
+  /** Each picture is an address that holds all of it, or the name of a file, for which the page asks. */
   | { id: string; kind: 'you'; text: string; pictures?: string[] }
   | { id: string; kind: 'text'; text: string; isLive?: boolean; message?: string }
   | { id: string; kind: 'note'; text: string; isError?: boolean }
@@ -44,6 +44,8 @@ export type Item =
       input: Input
       state: 'running' | 'done' | 'failed' | 'stopped'
       result?: string
+      /** The names of the files. */
+      pictures?: string[]
     }
   | ({ kind: 'ask' | 'plan' | 'question' } & Asked)
 
@@ -80,6 +82,8 @@ export type ShownState = ChatState | WorkerState
 export type Files = { folder: string; notes: string; files: { name: string; size: number }[] }
 
 export type Agent = 'claude' | 'codex' | 'antigravity' | 'grok'
+/** What the app asks beside the agents, each with a command of its own. */
+export type Service = 'github' | 'notion'
 /** The programs whose own sessions are in the list. */
 export type From = 'claude' | 'codex'
 /** A session in the list. Agent Hub knows one that was opened here by `id`, and the others by `log`. */
@@ -134,7 +138,7 @@ export type Run = {
 }
 
 export type Tool = {
-  id: Agent
+  id: Agent | Service
   name: string
   version: string | null
   newest: string | null
@@ -168,6 +172,37 @@ export type HubState = {
   /** The models that each agent offers, once it has named them. */
   models: Partial<Record<Agent, Model[]>>
 }
+
+/** What a project cannot show before the owner has set up a service. */
+export type Needs = { needs: Service }
+/** An open pull request. */
+export type Pull = {
+  number: number
+  title: string
+  address: string
+  author: string
+  from: string
+  into: string
+  last: number
+  isDraft: boolean
+  hasConflicts: boolean
+  checks: 'passed' | 'failed' | 'running' | null
+}
+/** The repository is owner/name, or null when the project has none on GitHub. */
+export type Pulls = { repository: string | null; pulls: Pull[]; isAll: boolean }
+
+/** Where a ticket system keeps the tickets of a project. */
+export type Backlog = { system: 'notion'; id: string; name: string }
+export type Ticket = {
+  id: string | null
+  name: string
+  address: string
+  status: string | null
+  priority: string | null
+}
+/** `isLater` is for a status such as Backlog, which nobody works on yet. */
+export type TicketGroup = { status: string | null; isLater: boolean; tickets: Ticket[] }
+export type Tickets = { backlog: Backlog | null; groups: TicketGroup[]; isAll: boolean }
 
 /** The lines of the event stream. */
 export type Event =

@@ -18,17 +18,35 @@ import {
 } from '../../extension/lib/hub.js'
 import { withFiles } from '../shared/attached.ts'
 import { modeFor } from '../shared/modes.ts'
-import type { Agent, Ask, Files, From, HubState, Item, Model, Project, Row } from '../shared/types.ts'
+import type {
+  Agent,
+  Ask,
+  Backlog,
+  Files,
+  From,
+  HubState,
+  Item,
+  Model,
+  Needs,
+  Project,
+  Pulls,
+  Row,
+  Tickets,
+} from '../shared/types.ts'
 import { AcpChat, readAntigravityModels, readGrokModels } from './acp.ts'
 import { Attached } from './attached.ts'
 import { type Chat, type Options, type Session, copied } from './chat.ts'
 import { ClaudeChat } from './claude.ts'
 import { CodexChat, readCodexModels } from './codex.ts'
 import { ask, programsWithFile, which } from './computer.ts'
+import { readPulls } from './github.ts'
 import { Helpers, SubAgent } from './helpers.ts'
+import { forgetPictures } from './pictures.ts'
 import { type Limits, SLICE } from './program.ts'
-import { type Search, outermost, projectOf, repositoryOf, search } from './projects.ts'
+import { type Search, mainFolderOf, outermost, projectOf, search } from './projects.ts'
+import { NotReady } from './services.ts'
 import { type Settings, keep, readSettings, root, writeJson, writeWhole } from './settings.ts'
+import { readBacklogs, readTickets } from './tickets.ts'
 import { Tools } from './tools.ts'
 import { keepReadings, readAntigravity, readClaude, readCodex, readings, usageOf } from './usage.ts'
 import { Worker, listRuns } from './workers.ts'
@@ -98,7 +116,8 @@ const claudeOfCode = () => {
 
 const ownRules = (folder: string) => `This session has a folder of its own: ${folder}
 - Keep notes.md in it short and current: what was decided, what is done and what comes next. Read it first when you go on with the session, and when your context was shortened.
-- Put your own scratch files there. What the owner asks for belongs in the project, unless they say otherwise. They see this folder beside the chat.`
+- Put your own scratch files there. What the owner asks for belongs in the project, unless they say otherwise. They see this folder beside the chat.
+- To show the owner a picture in the chat, write ![what it shows](/full/path/to/the/file.png). It can be a PNG, JPEG, GIF or WebP file on this computer.`
 
 /** Event: `changed` when something in the list is different. */
 export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, made: string] }> {
@@ -120,8 +139,9 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
   #helpers = new Map<string, Helpers>() // by session
   #tools = new Tools(
     () => this.change(),
-    agent => this.readModels([agent]),
+    id => Object.hasOwn(NAMES, id) && this.readModels([id as Agent]),
   )
+  #backlogs: Backlog[] = []
   #readings = readings()
   #models: HubState['models'] = {}
   #timers: (NodeJS.Timeout | undefined)[] = []
@@ -147,7 +167,7 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
 
   /** A session that was saved with only its worktree is told the repository, as long as that can be found out. */
   #keepRepository(session: Session) {
-    const project = repositoryOf(session.project)
+    const project = mainFolderOf(session.project)
     if (project !== session.project) {
       session.project = project
       this.#save(session)
@@ -156,6 +176,7 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
 
   /** Find the sessions, and go on with those that are at work. */
   async start() {
+    forgetPictures() // of one that ended without a word
     const folder = path.join(root(), 'sessions')
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 })
     for (const id of fs.readdirSync(folder)) {
@@ -240,6 +261,7 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     this.#timers.forEach(clearTimeout)
     clearTimeout(this.#telling)
     this.chats.forEach(chat => chat.leave())
+    forgetPictures()
   }
 
   state(): HubState {
@@ -424,6 +446,66 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     done.forEach(one => one.status === 'rejected' && console.error(one.reason))
   }
 
+  /** What a service says, or that the owner has to set it up first. */
+  async #ask<T>(question: Promise<T>): Promise<T | Needs> {
+    try {
+      return await question
+    } catch (error) {
+      if (!(error instanceof NotReady)) {
+        throw error
+      }
+      const { service } = error
+      const tool = this.#tools.list.find(({ id }) => id === service)
+      if (tool?.version && tool.isSignedIn !== false) {
+        this.#tools.check(service) // it was there the last time, and the button has to follow
+      }
+      return { needs: service }
+    }
+  }
+
+  /** The folder of a project in the list. Programs run in it, so it cannot be just any folder. */
+  #listed(name: string) {
+    const project = this.state().projects?.find(({ folder }) => folder === name)
+    if (!project) {
+      throw new Error('This project is no longer in the list.')
+    }
+    return project.folder
+  }
+
+  /** The open pull requests of a project. */
+  pulls(project: string): Promise<Pulls | Needs> {
+    return this.#ask(readPulls(this.#listed(project)))
+  }
+
+  /** The open tickets of a project, from where the owner said that they are. */
+  async tickets(project: string): Promise<Tickets | Needs> {
+    const backlog = this.settings.backlogs[this.#listed(project)] ?? null
+    return backlog
+      ? this.#ask(readTickets(backlog).then(read => ({ backlog, ...read })))
+      : { backlog, groups: [], isAll: true }
+  }
+
+  /** Every backlog that the owner can pick for a project. */
+  backlogs(): Promise<{ backlogs: Backlog[] } | Needs> {
+    return this.#ask(
+      readBacklogs().then(backlogs => {
+        this.#backlogs = backlogs
+        return { backlogs }
+      }),
+    )
+  }
+
+  /** Remember where the tickets of a project are, or that it has none. */
+  setBacklog(project: string, id: string | null) {
+    const folder = this.#listed(project)
+    const { [folder]: _, ...others } = this.settings.backlogs
+    const backlog = this.#backlogs.find(one => one.id === id)
+    if (id && !backlog) {
+      throw new Error('This list of tickets is gone.')
+    }
+    this.#keep({ backlogs: backlog ? { ...others, [folder]: backlog } : others })
+  }
+
   checkTools() {
     return this.#tools.check()
   }
@@ -550,7 +632,7 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
 
   /** A new session in the folder of a project. */
   newSession(folder: string) {
-    return this.#make({ folder, project: repositoryOf(folder) })
+    return this.#make({ folder, project: mainFolderOf(folder) })
   }
 
   /** Open a session from the logs. It stays one of the program in which it was started. */
@@ -660,7 +742,7 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     if (assistant && (this.chats.get(assistant)?.state().is ?? 'idle') !== 'idle') {
       throw new Error('The assistant is still at work. Stop it first.')
     }
-    const folder = assistantFolder || path.dirname(repositoryOf(home)) // also when Agent Hub runs from a worktree
+    const folder = assistantFolder || path.dirname(mainFolderOf(home)) // also when Agent Hub runs from a worktree
     const id = this.#make({ folder, project: folder, name: 'Assistant', isAssistant: true })
     this.#keep({ assistant: id })
     return id

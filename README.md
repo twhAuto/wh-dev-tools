@@ -17,7 +17,8 @@ review of one agent's change by the other, are in
 It also holds the tools of Agent Hub:
 
 - the [app](docs/developer/app.md) is a window of its own, in which you run any number of sessions
-  in each project, and see which agents are installed and what is left of their limits
+  in each project, and see what is open in it, which agents are installed and what is left of their
+  limits
 - the [assistant](docs/developer/assistant.md) is a smaller version of it inside VS Code
 - the [task runner](docs/developer/task-runner.md) gives the parts of one task to different
   agents and joins what they hand back

@@ -446,6 +446,31 @@ test('what another program does is shown, and our own program reads the session 
   other.kill()
 })
 
+test('the pictures of a step and of a message are named', () => {
+  const show = (step: object) => {
+    const { pictures, result, text } = itemOf({ id: 'x', ...step }, '/tea') as Record<string, unknown>
+    return [pictures, result ?? text]
+  }
+  assert.deepEqual(show({ type: 'imageView', path: '/tea/a.png' }), [['/tea/a.png'], undefined])
+  assert.deepEqual(show({ type: 'imageGeneration', savedPath: '/tea/b.png' }), [['/tea/b.png'], undefined])
+  assert.deepEqual(show({ type: 'imageGeneration', status: 'inProgress' }), [undefined, undefined])
+  const content = [
+    { type: 'text', text: 'Look' },
+    { type: 'image', mimeType: 'image/png', data: 'dGVh' },
+  ]
+  const call = { type: 'mcpToolCall', server: 'milk', tool: 'buy', arguments: {}, result: { content } }
+  const [pictures, result] = show(call) as [string[], string]
+  assert.deepEqual([fs.readFileSync(pictures[0], 'utf8'), result], ['tea', 'Look'])
+  const [, why] = show({ ...call, error: { message: 'x'.repeat(50_000) } }) as string[]
+  assert.match(why, /x\n… 30000 more characters$/)
+  const sent = [
+    { type: 'text', text: 'And' },
+    { type: 'localImage', path: '/tmp/c.png' },
+    { type: 'mention', path: 'd.ts' },
+  ]
+  assert.deepEqual(show({ type: 'userMessage', content: sent }), [['/tmp/c.png'], 'And\n[d.ts]'])
+})
+
 test('each kind of step says what it does', () => {
   const show = (step: object) => {
     const item = itemOf({ id: 'x', ...step }, '/tea')

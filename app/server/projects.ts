@@ -23,8 +23,8 @@ const gitIn = async (folder: string) => {
   return found?.isDirectory() && (await fs.stat(path.join(git, 'HEAD')).catch(() => null)) ? 'repository' : null
 }
 
-/** The repository of the worktree that a folder is in, or else the folder itself. */
-export const repositoryOf = (folder: string) => {
+/** The main folder of the repository whose worktree a folder is in, or else the folder itself. */
+export const mainFolderOf = (folder: string) => {
   let place = folder
   while (!existsSync(path.join(place, '.git')) && path.dirname(place) !== place) {
     place = path.dirname(place)

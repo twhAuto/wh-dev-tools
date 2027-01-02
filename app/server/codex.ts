@@ -3,10 +3,11 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
-import { cut, describe, textOf, withoutShell } from '../../extension/lib/items.js'
+import { answerIn, cut, describe, withoutShell } from '../../extension/lib/items.js'
 import type { Answer, Input, Item, Mode, Model } from '../shared/types.ts'
 import { type Any, copied, unread } from './chat.ts'
 import { programsWithFile, talk } from './computer.ts'
+import { keepPicture } from './pictures.ts'
 import { type Asked, RpcChat, given } from './rpc.ts'
 
 /** How every talk with Codex starts. */
@@ -47,8 +48,9 @@ export const readCodexModels = async (command: string[]): Promise<Model[]> => {
 
 /** What the owner sent: the words, and the pictures that the page can show. */
 const sentTo = (content: Any[]) => {
-  const words = content.map(({ text, path }) => text ?? (path ? `[${path}]` : '')).filter(Boolean)
-  const pictures = content.flatMap(({ url }) => (/^data:image\//.test(url) ? [url] : []))
+  const isFile = ({ type }: Any) => type === 'localImage'
+  const words = content.map(one => one.text ?? (one.path && !isFile(one) ? `[${one.path}]` : '')).filter(Boolean)
+  const pictures = content.flatMap(one => (isFile(one) ? [one.path] : /^data:image\//.test(one.url) ? [one.url] : []))
   return { text: words.join('\n').split(REQUEST).at(-1)!.trim(), ...(pictures.length > 0 && { pictures }) }
 }
 
@@ -56,10 +58,16 @@ const sentTo = (content: Any[]) => {
 export const itemOf = (step: Any, folder: string, isRunning = false): Item | null => {
   const { id, type, status, exitCode, error, success } = step
   const hasFailed = Boolean(exitCode || error || success === false || ['failed', 'declined'].includes(status))
-  const use = (tool: string, input: Input, about: string = describe(tool, input), result = ''): Item => ({
+  type Answered = { result?: string; pictures?: string[] }
+  const use = (
+    tool: string,
+    input: Input,
+    about = describe(tool, input),
+    { result, pictures }: Answered = {},
+  ): Item => ({
     ...{ id, kind: 'tool', tool, about: about.replaceAll(`${folder}/`, ''), input },
     state: isRunning ? 'running' : hasFailed ? 'failed' : 'done',
-    ...(result && { result: cut(result) }),
+    ...given({ result: result || null, pictures }),
   })
   switch (type) {
     case 'userMessage':
@@ -69,7 +77,8 @@ export const itemOf = (step: Any, folder: string, isRunning = false): Item | nul
       return step.text.trim() ? { id, kind: 'text', text: step.text } : null
     case 'commandExecution': {
       const { command, aggregatedOutput } = step
-      return use('Bash', { command }, describe('Bash', { command: withoutShell(command) }), aggregatedOutput ?? '')
+      const about = describe('Bash', { command: withoutShell(command) })
+      return use('Bash', { command }, about, { result: cut(aggregatedOutput ?? '') })
     }
     case 'fileChange':
       return use('Edit', { changes: step.changes }, step.changes.map(({ path }: Any) => path).join(', '))
@@ -78,7 +87,7 @@ export const itemOf = (step: Any, folder: string, isRunning = false): Item | nul
         `${step.server}: ${step.tool}`,
         step.arguments ?? {},
         undefined,
-        error?.message ?? textOf(step.result?.content),
+        error ? { result: cut(error.message ?? '') } : answerIn(step.result?.content, keepPicture),
       )
     case 'dynamicToolCall':
       return use(step.tool, step.arguments ?? {})
@@ -89,9 +98,11 @@ export const itemOf = (step: Any, folder: string, isRunning = false): Item | nul
     case 'webSearch':
       return use('Web search', given({ query: step.query }))
     case 'imageView':
-      return use('Look at a picture', { path: step.path })
+      return use('Look at a picture', { path: step.path }, undefined, { pictures: [step.path] })
     case 'imageGeneration':
-      return use('Make a picture', given({ path: step.savedPath, prompt: step.revisedPrompt }))
+      return use('Make a picture', given({ path: step.savedPath, prompt: step.revisedPrompt }), undefined, {
+        ...(step.savedPath && { pictures: [step.savedPath] }),
+      })
     case 'contextCompaction':
       return { id, kind: 'note', text: 'Codex shortened what it remembers of this session.' }
     default:

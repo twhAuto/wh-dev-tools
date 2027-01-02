@@ -7,6 +7,7 @@ import path from 'node:path'
 import { Items, whyFailed } from '../../extension/lib/items.js'
 import { partFolder, readRun, readRuns, runsFolder, stopWorker } from '../../extension/lib/runs.js'
 import type { Item, Part, Run, WorkerState } from '../shared/types.ts'
+import { keepPicture } from './pictures.ts'
 
 const LAST_WORDS = 2000
 const NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex' }
@@ -39,6 +40,19 @@ const titleOf = ({ ticket, branch }: Any) => {
   return words ? `${ticket}: ${words}` : ticket
 }
 
+/** A part of a split task, or null when there is no such one. */
+const findPart = async (run: string, name: string): Promise<Any> => {
+  const found: Any = /^[\w.-]+$/.test(run) && !run.startsWith('.') ? await readRun(run) : null
+  return found?.parts.find((part: Any) => part.name === name) ?? null
+}
+
+const foldersOf = (run: string, part: string) =>
+  [part, 'joined'].map(name => path.join(runsFolder(), run, 'trees', name))
+
+/** The worktree of a worker, and the one that holds its files once the parts are joined. Null without such a worker. */
+export const workerFolders = async (run: string, part: string) =>
+  (await findPart(run, part)) ? foldersOf(run, part) : null
+
 /** The latest split tasks, newest first. Each names the Claude Code session that started it. */
 export const listRuns = async (): Promise<Run[]> =>
   (await readRuns()).map((run: Any) => {
@@ -59,13 +73,12 @@ export class Worker extends EventEmitter<{ item: [Item]; state: [] }> {
     super()
     this.run = run
     this.#part = part
-    this.#items = new (Items as Any)((item: Item) => this.emit('item', item), this.folders[0])
+    this.#items = new (Items as Any)((item: Item) => this.emit('item', item), foldersOf(run, part.name)[0], keepPicture)
   }
 
   /** The worker, or null when there is no such task or part. */
   static async find(run: string, name: string) {
-    const found: Any = /^[\w.-]+$/.test(run) && !run.startsWith('.') ? await readRun(run) : null
-    const part = found?.parts.find((one: Any) => one.name === name)
+    const part = await findPart(run, name)
     if (!part) {
       return null
     }
@@ -76,11 +89,6 @@ export class Worker extends EventEmitter<{ item: [Item]; state: [] }> {
 
   get items(): Item[] {
     return this.#items.list
-  }
-
-  /** Its own worktree, and the one that holds its files once the parts are joined. */
-  get folders() {
-    return [this.#part.name, 'joined'].map(name => path.join(runsFolder(), this.run, 'trees', name))
   }
 
   state(): WorkerState {

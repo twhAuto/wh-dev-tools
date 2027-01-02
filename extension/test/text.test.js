@@ -5,7 +5,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { after, before, test } = require('node:test')
 
-const { readHistory } = require('../lib/history')
+const { openHistory, readHistory } = require('../lib/history')
 const { ours } = require('../lib/chat')
 const { findHome, findLog, goOnRules, assistantRules, isInside, isOpenElsewhere, newestClaude } = require('../lib/hub')
 const { Items } = require('../lib/items')
@@ -22,6 +22,7 @@ test('markdown becomes a tree', () => {
   for (const [text, expected] of [
     ['a **b** `c *d*` *e*', '<p>a <strong>b</> <code>c *d*</> <em>e</></>'],
     ['[x](src/a.ts#L1) https://a.b/c.', '<p><a src/a.ts#L1>x</> <a https://a.b/c>https://a.b/c</>.</>'],
+    ['![a *b*](x.png) done![](y)', '<p><a x.png>a *b*</> done![](y)</>'],
     ['# H\ntext\nmore\n\nnext', '<h1>H</><p>text\nmore</><p>next</>'],
     ['1. one\n   - in\n2. two\n\nafter', '<ol><li>one<ul><li>in</></></><li>two</></><p>after</>'],
     ['- a\n\n- b\n\n  more\n\nx', '<ul><li>a</><li>b<p>more</></></><p>x</>'],
@@ -36,9 +37,14 @@ test('markdown becomes a tree', () => {
   }
 })
 
+test('a picture in an answer can be told from a link', () => {
+  const [{ children }] = parse('![tea](a.png) [tea](a.png)')
+  assert.deepEqual(children.filter(one => one.tag).map(one => Boolean(one.isPicture)), [true, false])
+})
+
 test('no text takes long or stops the page', () => {
   const begin = Date.now()
-  for (const piece of ['**a ', '`', '[a](', '*a', '| a ', '- ', '> ', '```\n', '[[[[', '\n\n- ', '  ', '-|']) {
+  for (const piece of ['**a ', '`', '[a](', '![a](', '*a', '| a ', '- ', '> ', '```\n', '[[[[', '\n\n- ', '  ', '-|']) {
     parse(piece.repeat(3000))
   }
   assert.ok(Date.now() - begin < 3000, `${Date.now() - begin} ms`)
@@ -129,6 +135,38 @@ test('only the end of a long session is read and shown', async () => {
   chat.list.push(...await readHistory(await write('c.jsonl', Array.from({ length: 90 }, () => you('old')))))
   chat.add('you', { text: 'new' })
   assert.equal(chat.list.length, 81) // it takes the place of nothing that was cut off by number
+})
+
+test('a session with large pictures shows as much as another one', async () => {
+  const picture = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(3_000_000) } }
+  const look = id => [
+    claude({ type: 'tool_use', id, name: 'Read', input: {} }),
+    you([{ type: 'tool_result', tool_use_id: id, content: [picture] }], { toolUseResult: {} }),
+  ]
+  const log = await write('d.jsonl', [you('first'), ...['a', 'b', 'c'].flatMap(look), you('last')])
+  const { items } = await openHistory(log, undefined, one => `${one.length} letters`)
+  assert.deepEqual(items.map(({ text, pictures }) => text ?? pictures[0]), ['first', ...Array(3).fill('3000022 letters'), 'last'])
+  const many = await write('e.jsonl', [you('first'), ...Array.from({ length: 12 }, (_, id) => look(`${id}`)).flat(), you('last')])
+  const some = await readHistory(many)
+  assert.ok(some.length > 8 && some.length < 14, `${some.length} items`) // but not without end
+})
+
+test('a tool can answer with pictures, whichever program it belongs to', () => {
+  const own = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }
+  const other = { type: 'image', mimeType: 'image/png', data: 'AAAA' }
+  const kept = []
+  const keep = picture => `file ${kept.push(picture)}`
+  const text = { type: 'text', text: 'Tea' }
+  const show = keep => {
+    const items = new Items(undefined, null, keep)
+    items.assistant({ id: 'm', content: [{ type: 'tool_use', id: 't', name: 'Read', input: {} }] })
+    items.results({ content: [{ type: 'tool_result', tool_use_id: 't', content: [text, own] }] })
+    items.codex({ type: 'item.completed', item: { id: 'c', type: 'mcp_tool_call', server: 's', tool: 'look', arguments: {}, result: { content: [other, text, other] } } })
+    return items.list.map(({ result, pictures }) => [result, pictures])
+  }
+  assert.deepEqual(show(keep), [['Tea', ['file 1']], ['Tea', ['file 2', 'file 3']]])
+  assert.deepEqual(new Set(kept), new Set(['data:image/png;base64,AAAA']))
+  assert.deepEqual(show(), [['Tea\n[image]', undefined], ['[image]\nTea\n[image]', undefined]])
 })
 
 test('a long result is cut for the page', () => {
