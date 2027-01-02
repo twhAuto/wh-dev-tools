@@ -79,9 +79,10 @@ tickets nor Git. The app finds the repositories in it, up to five levels below, 
 project. You can start a session in the project itself and in each repository.
 
 - What is inside a repository belongs to it. So a project that is a repository itself holds no others.
-- The search follows no links to other folders, and leaves out hidden folders and those that hold no work of
-  yours, such as `node_modules`. It runs every two minutes while a window is open, and when you press
-  **Look again**. It stops after 5,000 folders, and the main page then says so.
+- The search does not go into folders that are links, hidden, or hold no work of yours, such as
+  `node_modules`. A repository whose `.git` is a link is found like any other. The search runs every two
+  minutes while a window is open, and when you press **Look again**. It stops after 5,000 folders, and the
+  main page then says so.
 - If you also add a repository or folder inside a project, it has a place of its own beside that project.
 - **Remove** only takes a project out of the list. Its folder and its sessions stay, and come back when you
   add it again.
@@ -224,7 +225,7 @@ Apart from that, the chats of programs that have ended are only in the logs of t
 agents, the app asks the network for one thing: the newest version of each agent, every six hours and
 when you press **Look again**. The sessions of folders that the
 [task records](task-records.md#privacy) leave out are not in the list, except for those that you started or
-went on with in the app. A repository among them is listed by its name if it is in a project that you added.
+went on with in the app. A repository among them is listed with its name and folder if it is in a project that you added.
 
 ## Who can use it
 

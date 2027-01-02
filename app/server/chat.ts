@@ -27,7 +27,7 @@ export type Session = {
   thread: { id: string; log: string | null } | null
   name: string | null
   folder: string
-  /** The project that it is listed under. */
+  /** The repository in which it was started, also from a worktree, or else the folder. */
   project: string
   mode: Mode
   model: string | null

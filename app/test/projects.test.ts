@@ -110,6 +110,7 @@ test('a session belongs to the smallest project around its folder, and a worktre
   assert.equal(projectOf('/trees/cup-2', '/home/cup', all), '/trees') // its repository is in no project
   assert.equal(projectOf('/src/tea/lid', '/src/tea', all), '/src/tea/lid') // a project inside a repository
   assert.equal(projectOf('/home', '/home', all), null)
+  assert.equal(projectOf('/trees/tea-2', '/src/tea', [...all, '/trees/tea-2']), '/trees/tea-2') // added itself
 })
 
 test('the owner adds and removes projects, and the sessions of every program are sorted into them', async () => {
@@ -172,19 +173,30 @@ test('a repository that the owner also added itself is there once, and equal nam
   ])
 })
 
-test('a session that was started here in a worktree belongs to its repository, too', async () => {
+test('a session that was started here in a worktree stays with its repository', async () => {
   const [milk, beside] = [repository('shop/milk'), folder('trees')]
   const tree = worktree(milk, 'trees/milk-2')
-  const hub = await open()
-  await hub.addProject(milk)
-  await hub.addProject(beside)
-  const id = hub.newSession(tree)
-  assert.equal(await hub.send(id, 'hello', { trusts: tree }), null)
-  const chat = await hub.chat(id)
+  const first = await open()
+  await first.addProject(milk)
+  await first.addProject(beside)
+  const id = first.newSession(path.join(folder('trees/milk-2/app')))
+  assert.equal(await first.send(id, 'hello', { trusts: path.join(tree, 'app') }), null)
+  const chat = await first.chat(id)
   await until(() => chat.state().is === 'idle' && chat.session.claude)
-  logged({ id: CLAUDE, folder: tree, of: milk })
-  await hub.readProjects()
-  assert.deepEqual(sorted(hub), [{ milk: ['hello'], trees: [] }, []])
+  await first.readProjects() // its log is not among the latest
+  const all = [{ milk: ['hello'], trees: [] }, []]
+  assert.deepEqual(sorted(first), all)
+  first.end()
+  // An earlier Agent Hub saved only the folder.
+  const file = at('agent-hub/sessions', id, 'session.json')
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), project: tree }))
+  const second = await open()
+  second.end()
+  fs.rmSync(tree, { recursive: true })
+  const third = await open()
+  logged({ id: CLAUDE, folder: tree, of: beside }) // all that the log tells now
+  await third.readProjects()
+  assert.deepEqual(sorted(third), all)
 })
 
 test('a project is searched again only when that is due or asked for, and once at a time', async () => {

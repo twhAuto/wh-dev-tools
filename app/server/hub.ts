@@ -27,7 +27,7 @@ import { CodexChat, readCodexModels } from './codex.ts'
 import { ask, programsWithFile, which } from './computer.ts'
 import { Helpers, SubAgent } from './helpers.ts'
 import { type Limits, SLICE } from './program.ts'
-import { type Search, outermost, projectOf, search } from './projects.ts'
+import { type Search, outermost, projectOf, repositoryOf, search } from './projects.ts'
 import { type Settings, keep, readSettings, root, writeJson, writeWhole } from './settings.ts'
 import { Tools } from './tools.ts'
 import { keepReadings, readAntigravity, readClaude, readCodex, readings, usageOf } from './usage.ts'
@@ -145,6 +145,15 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     return log && made(log) < made(this.#folder(id)) ? 'claude' : null
   }
 
+  /** A session that was saved with only its worktree is told the repository, as long as that can be found out. */
+  #keepRepository(session: Session) {
+    const project = repositoryOf(session.project)
+    if (project !== session.project) {
+      session.project = project
+      this.#save(session)
+    }
+  }
+
   /** Find the sessions, and go on with those that are at work. */
   async start() {
     const folder = path.join(root(), 'sessions')
@@ -154,6 +163,7 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
         const session = JSON.parse(fs.readFileSync(path.join(folder, id, 'session.json'), 'utf8'))
         const more = { agent: 'claude', thread: null, before: null, from: await this.#origin(session) }
         this.#sessions.set(id, { ...more, ...session })
+        this.#keepRepository(this.#sessions.get(id)!)
       } catch {
         continue // nothing was sent in it
       }
@@ -272,16 +282,13 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
   /** Every session but those of the assistant, latest first, with the repository in which it was started. */
   #rows(found: Found[]): { row: Row; repository: string; name: string }[] {
     const all = [...this.#sessions.values()]
-    // A session can have gone on in a terminal, and its log also tells the repository of a worktree.
-    const logs = new Map(
-      found.flatMap(({ folder, sessions }) => sessions.map(({ id, last }) => [id, { folder, last }])),
-    )
+    // A session can have gone on in a terminal.
+    const logs = new Map(found.flatMap(({ sessions }) => sessions.map(({ id, last }) => [id, last])))
     const own = all
       .filter(one => !one.isAssistant)
       .map(one => {
-        const log = logs.get(one.claude ?? one.thread?.id ?? '')
-        const last = Math.max(one.last, log?.last ?? 0)
-        return { row: { ...this.#row(one), last }, repository: log?.folder ?? one.project, name: nameOf(one) }
+        const last = Math.max(one.last, logs.get(one.claude ?? one.thread?.id ?? '') ?? 0)
+        return { row: { ...this.#row(one), last }, repository: one.project, name: nameOf(one) }
       })
       .filter(({ row }) => row.last > now() - SHOWN)
     const known = new Set(all.map(one => one.claude ?? one.thread?.id))
@@ -543,7 +550,7 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
 
   /** A new session in the folder of a project. */
   newSession(folder: string) {
-    return this.#make({ folder, project: folder })
+    return this.#make({ folder, project: repositoryOf(folder) })
   }
 
   /** Open a session from the logs. It stays one of the program in which it was started. */
@@ -653,18 +660,10 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     if (assistant && (this.chats.get(assistant)?.state().is ?? 'idle') !== 'idle') {
       throw new Error('The assistant is still at work. Stop it first.')
     }
-    const folder = assistantFolder || path.dirname(this.#mainClone())
+    const folder = assistantFolder || path.dirname(repositoryOf(home)) // also when Agent Hub runs from a worktree
     const id = this.#make({ folder, project: folder, name: 'Assistant', isAssistant: true })
     this.#keep({ assistant: id })
     return id
-  }
-
-  /** The clone itself, also when Agent Hub runs from one of its worktrees. */
-  #mainClone() {
-    const link = path.join(home, '.git')
-    const worktree =
-      fs.statSync(link).isFile() && /gitdir: (.+)\/\.git\/worktrees\//.exec(fs.readFileSync(link, 'utf8'))
-    return worktree ? worktree[1] : home
   }
 
   #keep(change: Partial<Settings>) {

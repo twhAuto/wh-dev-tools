@@ -1,4 +1,5 @@
 // The projects: the folders that the owner added, and the repositories in each.
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
@@ -7,7 +8,7 @@ import { isInside } from '../../extension/lib/hub.js'
 const DEPTH = 5
 const MOST = 5000 // folders to look at for one project, so that a whole disk does not keep the computer busy
 const WITHOUT = new Set(['node_modules', 'venv', '__pycache__', 'target', 'dist', 'build']) // never the owner's own
-const WORKTREE = /^gitdir: .+\/\.git\/worktrees\//
+const WORKTREE = /^gitdir: (.+)\/\.git\/worktrees\//
 
 /** What is in the folder of a project, and why that may not be all. */
 export type Search = { repositories: string[]; problem: string | null }
@@ -20,6 +21,18 @@ const gitIn = async (folder: string) => {
     return WORKTREE.test(await fs.readFile(git, 'utf8').catch(() => '')) ? 'worktree' : 'repository' // with data elsewhere
   }
   return found?.isDirectory() && (await fs.stat(path.join(git, 'HEAD')).catch(() => null)) ? 'repository' : null
+}
+
+/** The repository of the worktree that a folder is in, or else the folder itself. */
+export const repositoryOf = (folder: string) => {
+  let place = folder
+  while (!existsSync(path.join(place, '.git')) && path.dirname(place) !== place) {
+    place = path.dirname(place)
+  }
+  const git = path.join(place, '.git')
+  const isFile = statSync(git, { throwIfNoEntry: false })?.isFile()
+  const repository = isFile ? WORKTREE.exec(readFileSync(git, 'utf8'))?.[1] : null
+  return repository && existsSync(repository) ? repository : folder
 }
 
 /** Find the repositories in a folder, unless it is one itself. What is inside a repository belongs to it. */
@@ -61,10 +74,13 @@ const innermost = (folder: string, projects: string[]) =>
     .filter(one => isInside(folder, [one]))
     .reduce<string | null>((a, b) => (a && a.length > b.length ? a : b), null)
 
-/** The project that a session belongs to, or null. That of a worktree belongs to its repository. */
+/**
+ * The project that a session belongs to, or null. That of a worktree belongs to its repository, unless the
+ * owner added the worktree itself.
+ */
 export const projectOf = (folder: string, repository: string, projects: string[]) => {
   const own = innermost(folder, projects)
-  return own && isInside(own, [repository]) ? own : (innermost(repository, projects) ?? own)
+  return own && (own === folder || isInside(own, [repository])) ? own : (innermost(repository, projects) ?? own)
 }
 
 /** The folders that are in none of the others. */
