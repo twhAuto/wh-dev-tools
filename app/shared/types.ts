@@ -32,7 +32,7 @@ type Asked = {
   answer?: Answer
 }
 export type Item =
-  /** The pictures are addresses that hold the whole picture. */
+  /** Each picture is an address that holds all of it, or the name of a file, for which the page asks. */
   | { id: string; kind: 'you'; text: string; pictures?: string[] }
   | { id: string; kind: 'text'; text: string; isLive?: boolean; message?: string }
   | { id: string; kind: 'note'; text: string; isError?: boolean }
@@ -44,6 +44,8 @@ export type Item =
       input: Input
       state: 'running' | 'done' | 'failed' | 'stopped'
       result?: string
+      /** The names of the files. */
+      pictures?: string[]
     }
   | ({ kind: 'ask' | 'plan' | 'question' } & Asked)
 

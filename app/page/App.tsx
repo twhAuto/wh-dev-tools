@@ -7,7 +7,7 @@ import { Chat } from './Chat.tsx'
 import { Back, Head } from './Head.tsx'
 import { Started } from './Items.tsx'
 import { List } from './List.tsx'
-import { OpenFile } from './Markdown.tsx'
+import { WithFiles } from './Markdown.tsx'
 import { Overview } from './Overview.tsx'
 import { ProjectPage } from './ProjectPage.tsx'
 import { usePlaces } from './places.ts'
@@ -67,6 +67,11 @@ export const App = () => {
     setProblem(null)
     doing.catch(error => (error instanceof NoKey ? setLost(error) : setProblem(error.message)))
   }, [])
+
+  const loadPicture = useCallback(
+    (href: string) => call<{ address: string }>('picture', { ...shown, href }).then(({ address }) => address),
+    [shown],
+  )
 
   const project = shown && 'project' in shown ? shown.project : null
   const followed = project === null ? shown : null // the list has all that the page of a project shows
@@ -128,7 +133,7 @@ export const App = () => {
   const tree = shown && treeOf(hub, shown)
   const open = ({ shown: to, log }: Node) => (to ? show(to) : log && start('open', log))
   return (
-    <OpenFile value={openFile}>
+    <WithFiles open={openFile} load={loadPicture}>
       <div className={shown && project === null ? 'app' : 'app wide'}>
         <List
           hub={hub}
@@ -207,6 +212,6 @@ export const App = () => {
           />
         )}
       </div>
-    </OpenFile>
+    </WithFiles>
   )
 }

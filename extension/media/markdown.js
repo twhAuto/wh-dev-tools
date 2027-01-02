@@ -1,15 +1,16 @@
 'use strict'
 // Turns the Markdown of an answer into a tree of plain objects, { tag, children, href }. The page builds
 // its elements from that tree and never from HTML, so nothing in an answer can become part of the page.
+// A picture is a link with `isPicture`.
 ;(root => {
   const INLINE =
-    /(`+)([\s\S]*?[^`])\1(?!`)|\*\*(?=\S)([\s\S]*?\S)\*\*|\[([^\]\n]+)\]\(([^()\s]*(?:\([^()\s]*\)[^()\s]*)*)\)|(https?:\/\/[^\s<>()\]]*[^\s<>()\].,:;!?'"])|(?<![\w*])\*(?=[^\s*])([^*\n]*[^\s*])\*(?![\w*])/g
+    /(`+)([\s\S]*?[^`])\1(?!`)|\*\*(?=\S)([\s\S]*?\S)\*\*|(!?)\[([^\]\n]+)\]\(([^()\s]*(?:\([^()\s]*\)[^()\s]*)*)\)|(https?:\/\/[^\s<>()\]]*[^\s<>()\].,:;!?'"])|(?<![\w*])\*(?=[^\s*])([^*\n]*[^\s*])\*(?![\w*])/g
 
   const inline = text => {
     const parts = []
     let end = 0
     for (const match of text.matchAll(INLINE)) {
-      const [all, , code, bold, label, href, url, italic] = match
+      const [all, , code, bold, sign, label, href, url, italic] = match
       if (match.index > end) {
         parts.push(text.slice(end, match.index))
       }
@@ -19,7 +20,7 @@
       } else if (bold !== undefined) {
         parts.push({ tag: 'strong', children: inline(bold) })
       } else if (label !== undefined) {
-        parts.push({ tag: 'a', href, children: inline(label) })
+        parts.push(sign ? { tag: 'a', href, isPicture: true, children: [label] } : { tag: 'a', href, children: inline(label) })
       } else if (url !== undefined) {
         parts.push({ tag: 'a', href: url, children: [url] })
       } else {

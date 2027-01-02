@@ -41,6 +41,7 @@ import { CodexChat, readCodexModels } from './codex.ts'
 import { ask, programsWithFile, which } from './computer.ts'
 import { readPulls } from './github.ts'
 import { Helpers, SubAgent } from './helpers.ts'
+import { forgetPictures } from './pictures.ts'
 import { type Limits, SLICE } from './program.ts'
 import { NotReady } from './services.ts'
 import { type Settings, keep, readSettings, root, writeJson, writeWhole } from './settings.ts'
@@ -111,7 +112,8 @@ const claudeOfCode = () => {
 
 const ownRules = (folder: string) => `This session has a folder of its own: ${folder}
 - Keep notes.md in it short and current: what was decided, what is done and what comes next. Read it first when you go on with the session, and when your context was shortened.
-- Put your own scratch files there. What the owner asks for belongs in the project, unless they say otherwise. They see this folder beside the chat.`
+- Put your own scratch files there. What the owner asks for belongs in the project, unless they say otherwise. They see this folder beside the chat.
+- To show the owner a picture in the chat, write ![what it shows](/full/path/to/the/file.png). It can be a PNG, JPEG, GIF or WebP file on this computer.`
 
 /** Event: `changed` when something in the list is different. */
 export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, made: string] }> {
@@ -157,6 +159,7 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
 
   /** Find the sessions, and go on with those that are at work. */
   async start() {
+    forgetPictures() // of one that ended without a word
     const folder = path.join(root(), 'sessions')
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 })
     for (const id of fs.readdirSync(folder)) {
@@ -240,6 +243,7 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     this.#timers.forEach(clearTimeout)
     clearTimeout(this.#telling)
     this.chats.forEach(chat => chat.leave())
+    forgetPictures()
   }
 
   state(): HubState {

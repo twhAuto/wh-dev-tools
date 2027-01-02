@@ -14,14 +14,25 @@ const textOf = content =>
     ? content
     : (content ?? []).map(block => (block.type === 'text' ? block.text : `[${block.type}]`)).join('\n')
 
-/** What a person sent: the words, and the pictures as addresses that a page can show. */
+/** A picture as an address that a page can show. Claude Code names its parts in another way than the other programs. */
+const pictureIn = ({ type, source, mimeType = source?.media_type, data = source?.data }) =>
+  type === 'image' && data ? [`data:${mimeType};base64,${data}`] : []
+
+/** What a message or a tool result holds: the words, and the pictures as addresses. */
 const sentIn = content => {
   const blocks = typeof content === 'string' ? [] : (content ?? [])
-  const pictures = blocks
-    .filter(({ type, source }) => type === 'image' && source?.type === 'base64')
-    .map(({ source }) => `data:${source.media_type};base64,${source.data}`)
+  const pictures = blocks.flatMap(pictureIn)
   const text = textOf(typeof content === 'string' ? content : blocks.filter(({ type }) => type !== 'image'))
   return { text, ...(pictures.length > 0 && { pictures }) }
+}
+
+/**
+ * What a tool answered. `keep` puts a picture away and returns the name under which the page finds it. Without
+ * it, a word stands for each picture.
+ */
+const answerIn = (content, keep) => {
+  const { text, pictures } = keep ? sentIn(content) : { text: textOf(content) }
+  return { result: cut(text), ...(pictures && { pictures: pictures.map(keep) }) }
 }
 
 /** One line that says what a tool call does. */
@@ -44,12 +55,13 @@ const whyFailed = ({ is_error: isError, subtype, result, errors = [] }) =>
 
 /**
  * The items of a chat in order. `changed` is called with each item that is new or different. In the line
- * that says what a tool does, files in `folder` have short names.
+ * that says what a tool does, files in `folder` have short names. `keep` is for the pictures in results.
  */
 class Items {
-  constructor(changed = () => {}, folder = null) {
+  constructor(changed = () => {}, folder = null, keep = null) {
     this.list = []
     this.changed = changed
+    this.keep = keep
     this.short = text => (folder ? text.replaceAll(`${folder}/`, '') : text)
   }
 
@@ -91,7 +103,7 @@ class Items {
     for (const block of Array.isArray(message.content) ? message.content : []) {
       const item = block.type === 'tool_result' && this.get(block.tool_use_id)
       if (item) {
-        this.put({ ...item, state: block.is_error ? 'failed' : 'done', result: cut(textOf(block.content)) })
+        this.put({ ...item, state: block.is_error ? 'failed' : 'done', ...answerIn(block.content, this.keep) })
       }
     }
   }
@@ -104,7 +116,7 @@ class Items {
     if (!item) {
       return
     }
-    const { id, type: kind, text, tool, status, aggregated_output: output, ...input } = item
+    const { id, type: kind, text, tool, status, aggregated_output: output, result: answer, ...input } = item
     if (kind === 'agent_message') {
       this.put({ id, kind: 'text', text })
     } else if (kind === 'error') {
@@ -118,7 +130,7 @@ class Items {
           ?? describe(tool, command === undefined ? rest : { command: withoutShell(command) })),
         input: command === undefined ? { ...rest, ...(changes && { changes }) } : { command },
         state: type !== 'item.completed' ? 'running' : hasFailed ? 'failed' : 'done',
-        ...(output && { result: cut(output) }),
+        ...(output ? { result: cut(output) } : answer?.content && answerIn(answer.content, this.keep)),
       })
     }
   }
@@ -131,4 +143,4 @@ class Items {
   }
 }
 
-module.exports = { Items, cut, describe, nameOf, sentIn, textOf, whyFailed, withoutShell }
+module.exports = { Items, answerIn, cut, describe, nameOf, pictureIn, sentIn, textOf, whyFailed, withoutShell }

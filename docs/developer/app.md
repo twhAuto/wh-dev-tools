@@ -75,6 +75,11 @@ Hub** instead, in which any agent can answer. The old one stays as it is.
 You can write while the agent is at work: the message joins the work, or is answered right after it.
 **Stop** ends only what the agent is doing. A message that Claude has not taken up yet is next.
 
+Pictures are shown where they belong: those that you sent, those that an agent looked at or got from a tool,
+and those that it shows you in an answer. A click makes one larger. They can be PNG, JPEG, GIF or WebP files of
+up to 20 MB on this computer. A picture on the internet stays a link. You can ask an agent to show you one: it
+knows how, except in a session that was started in Codex.
+
 ### Choose who answers
 
 The first button below the message names the agent and its model. In a session of Agent Hub, its menu has
@@ -148,7 +153,8 @@ You can stop a worker on its own, and a sub-agent only with its session.
   place of their own in the overview.
 - Only Claude Code tells the app about its sub-agents. What the other agents start by themselves is a step
   in the chat. What such a helper wants to do is still asked there.
-- In the list on the left, **+2** beside a session means that two more agents are at work for it.
+- In the list on the left, a dot beside a session means that it is at work, needs your answer or has something
+  new for you. The words beside it say which. **+2** means that two more agents are at work for it.
 - Before the first message in a folder, the app asks whether you trust it: the settings in a folder can
   run programs without asking. A yes counts for everything inside it. Folders that you trusted in Claude
   Code count as well, except your whole home folder.
@@ -215,6 +221,7 @@ Everything stays on this computer, in `~/agent-hub`, which only you can read:
 | --- | --- |
 | `sessions/<id>/session.json` | its name, folder, model and mode, and which session of its agent it is |
 | `sessions/<id>/files` | its notes and scratch files, and in `attached` the files from you |
+| `pictures` | the pictures that tools gave to the agents in the chats that are open; the app deletes them when it starts and ends |
 | `sessions/<id>/chat.md` | what was said with Antigravity or Grok, once another agent goes on with it |
 | `sessions/<id>/program` | all that a running program reads and writes; the app deletes it when the program has ended |
 | `app.json` | your settings, the folders you trust, and where the tickets of each project are |
@@ -253,6 +260,7 @@ plain text, runs no script but its own, and loads nothing from other addresses.
 | `app/server/web.ts` | who may ask, and everything the page can ask for |
 | `app/server/hub.ts` | the sessions, the projects, trust and limits |
 | `app/server/chat.ts` | one chat: when its program starts and ends, and what the page sees of it |
+| `app/server/pictures.ts` | the pictures from tools and files; the chat only names them, and the page asks for each when it is in sight |
 | `app/server/claude.ts`, `codex.ts`, `acp.ts` | what a chat sends to its agent, and what follows from each answer; Antigravity and Grok both speak the Agent Client Protocol |
 | `app/server/rpc.ts` | what Codex, Antigravity and Grok have in common: requests that get an answer |
 | `app/shared/modes.ts` | the modes that each agent knows |

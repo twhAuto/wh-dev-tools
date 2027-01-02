@@ -4,11 +4,12 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 
-import { Items, cut, describe, textOf } from '../../extension/lib/items.js'
+import { Items, answerIn, describe, pictureIn, textOf } from '../../extension/lib/items.js'
 import { modeFor } from '../shared/modes.ts'
 import type { Agent, Answer, Input, Item, Mode, Model } from '../shared/types.ts'
 import { type Any, type Options, unread } from './chat.ts'
 import { ask, talk } from './computer.ts'
+import { keepPicture } from './pictures.ts'
 import { type Asked, RpcChat, given } from './rpc.ts'
 
 type Kind = {
@@ -110,12 +111,12 @@ const itemOf = (step: Any, folder: string): Item => {
   const input = inputOf(step)
   const isOver = status === 'completed' || status === 'failed'
   const said = (content ?? []).filter(({ type }: Any) => type === 'content').map((one: Any) => one.content)
-  const result = isOver ? cut(textOf(said)) : ''
+  const { result, pictures } = isOver ? answerIn(said, keepPicture) : {}
   return {
     ...{ id, kind: 'tool', tool: TOOLS[kind] ?? name ?? title?.split(' ')[0] ?? 'Step', input },
     about: aboutOf(step, input, folder),
     state: !isOver ? 'running' : status === 'failed' || rawOutput?.exit_code ? 'failed' : 'done',
-    ...(result && { result }),
+    ...given({ result: result || null, pictures }),
   }
 }
 
@@ -169,8 +170,6 @@ class Steps {
     before.id ? this.#items.put({ ...before, ...item }) : this.#items.add('you', item)
   }
 }
-
-const pictureIn = ({ type, mimeType, data }: Any) => (type === 'image' ? [`data:${mimeType};base64,${data}`] : [])
 
 /** What was said before the program that runs now. The agent also says again what that one heard. */
 const beforeThat = (all: Item[], now: Item[]) => {

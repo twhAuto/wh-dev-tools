@@ -478,6 +478,46 @@ test('a link opens a web page in the browser and a file in VS Code, and runs not
   expect(screen.queryByRole('link', { name: 'bad' })).toBeNull()
 })
 
+test('the page asks for a picture when it is in sight, and says what is wrong with one', async () => {
+  const seen: (() => Promise<void>)[] = []
+  class Observer {
+    constructor(tell: (all: { isIntersecting: boolean }[]) => void) {
+      tell([{ isIntersecting: false }])
+      seen.push(() => act(async () => tell([{ isIntersecting: true }])))
+    }
+    observe() {}
+    disconnect() {}
+  }
+  vi.stubGlobal('IntersectionObserver', Observer)
+  const address = 'data:image/png;base64,AAAA'
+  const step = { kind: 'tool' as const, tool: 'Read', about: 'a.png', input: {}, state: 'done' as const }
+  const text = 'So: ![the pot](out/b.png) ![far](https://example.com/c.png)'
+  answers.picture = () => ({ body: { address } })
+  const user = await openChat([
+    { id: 'a', ...step, pictures: ['/home/my pot/1'] },
+    { id: 't', kind: 'text', text },
+  ])
+  const asked = () => calls.filter(({ action }) => action === 'picture').map(({ body }) => body)
+  const log = within(screen.getByRole('log'))
+  expect([seen.length, asked(), log.queryAllByRole('img')]).toEqual([2, [], []])
+  await seen[0]()
+  expect(asked()).toEqual([{ session: 's1', href: '/home/my%20pot/1' }])
+  const first = await log.findByRole('img', { name: 'Read a.png' })
+  expect(first.getAttribute('src')).toBe(address)
+  await user.click(first)
+  expect(first.className).toBe('large')
+  answers.picture = () => ({ status: 409, body: { error: 'There is no file /tea/out/b.png.' } })
+  await seen[1]()
+  await screen.findByText('the pot: There is no file /tea/out/b.png.')
+  expect(screen.getByRole('link', { name: 'far' }).getAttribute('href')).toBe('https://example.com/c.png')
+  expect(log.getAllByRole('img')).toHaveLength(1)
+  answers.picture = () => ({ body: { address } })
+  await say({ type: 'files', files: { ...FILES, notes: '![my note](note.png)' } })
+  await seen.at(-1)!()
+  expect(asked().at(-1)).toEqual({ session: 's1', href: 'note.png' })
+  await within(screen.getByRole('complementary')).findByRole('img', { name: 'my note' })
+})
+
 test('an approval shows everything that will happen', async () => {
   const always = [{ type: 'addRules', rules: [{ toolName: 'Write', ruleContent: 'a.txt' }] }]
   const user = await openChat([asked({ input: { file_path: 'a.txt', content: 'one\ntwo' }, always })])

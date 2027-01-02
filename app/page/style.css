@@ -240,25 +240,21 @@ summary .hint,
   flex: none;
   width: 8px;
   height: 8px;
-  border: 1px solid var(--quiet);
-  border-radius: 50%;
+  border-radius: 50%; /* without a colour, it only keeps the names of a list in line */
 }
-.dot.idle {
-  background: var(--quiet);
+:is(.lead, .agent) .dot:not(.working, .background, .waiting, .news) {
+  display: none;
 }
 .dot.working,
 .dot.background {
   background: var(--accent);
-  border-color: var(--accent);
   animation: pulse 1.6s infinite;
 }
 .dot.news {
   background: var(--good);
-  border-color: var(--good);
 }
 .dot.waiting {
   background: var(--warn);
-  border-color: var(--warn);
 }
 @keyframes pulse {
   50% {
@@ -382,6 +378,15 @@ footer {
 }
 .picture img.large {
   max-height: none;
+}
+.picture.coming {
+  width: 240px;
+  height: 160px;
+  background: var(--raised);
+  border-radius: 6px;
+}
+.pictures {
+  margin: -4px 0 0 16px;
 }
 .files {
   display: flex;

@@ -148,6 +148,28 @@ test('what a sub-agent does is shown as it works, and to its end', async () => {
   assert.equal(tool.state, 'stopped') // it never answered
 })
 
+test('a sub-agent shows the pictures that it looked at', async () => {
+  const source = { type: 'base64', media_type: 'image/png', data: 'dGVh' }
+  const content = [{ type: 'tool_result', tool_use_id: 't', content: [{ type: 'image', source }] }]
+  write('a', {}, call('t') + line({ type: 'user', message: { content } }))
+  const [step] = (await SubAgent.find(await look(), 'a'))!.items as Extract<Item, { kind: 'tool' }>[]
+  assert.deepEqual(
+    step.pictures?.map(file => fs.readFileSync(file, 'utf8')),
+    ['tea'],
+  )
+})
+
+test('a picture that fills the end of its log is shown, too', async () => {
+  const source = { type: 'base64', media_type: 'image/png', data: 'dGVh'.repeat(1_500_000) } // 6 MB
+  const content = [{ type: 'tool_result', tool_use_id: 't', content: [{ type: 'image', source }] }]
+  write('a', {}, asked('Look') + call('t') + line({ type: 'user', message: { content } }) + say('Done'))
+  const { items } = (await SubAgent.find(await look(), 'a'))!
+  assert.deepEqual(
+    items.map(item => ('text' in item ? item.text : 'pictures' in item && item.pictures?.length)),
+    ['Look', 1, 'Done'],
+  )
+})
+
 test('only the sub-agents of the session can be shown', async () => {
   write('a', {})
   const helpers = await look()
