@@ -12,7 +12,7 @@ import { ours } from '../../extension/lib/chat.js'
 export const SLICE = 'agenthubapp.slice' // all agents together share its limits
 const LOOK = 1000 // milliseconds between two looks whether the program still runs
 const AGAIN = 20 // milliseconds until the next try when the pipe to the program is full
-const PATIENCE = 3000 // how long an Agent Hub that ends waits for a program to take a message
+const PATIENCE = 3000 // how long an Agent Hub that ends waits for a program to take a long message
 const LAST_WORDS = 2000
 
 export type Limits = { memory: number; cores: number }
@@ -83,15 +83,18 @@ export class Program extends EventEmitter<{ line: [string]; sent: [Message]; end
           ...[`--property=CPUQuota=${limits.cores * 100}%`, '--'],
         ]
       : []
-    // The program holds the pipe open itself. Otherwise it would end together with Agent Hub.
-    const open = `exec "$@" 0<>"$AGENT_HUB_PROGRAM/in" >>"$AGENT_HUB_PROGRAM/log" 2>>"$AGENT_HUB_PROGRAM/errors"`
+    const open = `exec "$@" >>"$AGENT_HUB_PROGRAM/log" 2>>"$AGENT_HUB_PROGRAM/errors"`
     const [file, ...args] = ['sh', '-c', open, 'sh', ...scope, ...command]
+    // The program holds the pipe open itself, for both. Otherwise it would end together with Agent Hub, and
+    // what is in the pipe would be lost when Agent Hub ends while the program is still starting.
+    const pipe = fs.openSync(path.join(folder, 'in'), fs.constants.O_RDWR)
     const child = spawn(file, args, {
       cwd,
       env: { ...env, AGENT_HUB_PROGRAM: folder },
       detached: true,
-      stdio: 'ignore',
+      stdio: [pipe, 'ignore', 'ignore'],
     })
+    fs.closeSync(pipe)
     child.on('error', () => {}) // it has no number then
     child.unref()
     if (!child.pid) {
@@ -164,15 +167,6 @@ export class Program extends EventEmitter<{ line: [string]; sent: [Message]; end
     return !this.isSending
   }
 
-  /** Whether the program has opened the pipe. What is in it is lost when nobody has it open. */
-  #hasPipe() {
-    try {
-      return fs.readlinkSync(`/proc/${this.#process.pid}/fd/0`) === fs.realpathSync(path.join(this.folder, 'in'))
-    } catch {
-      return false
-    }
-  }
-
   /** True while the program has not taken all that was sent. */
   get isSending() {
     return this.#unsent.length > 0
@@ -202,8 +196,7 @@ export class Program extends EventEmitter<{ line: [string]; sent: [Message]; end
     clearTimeout(this.#sending)
     this.#watcher?.close()
     const end = Date.now() + PATIENCE
-    const isTaken = () => this.#write() && this.#hasPipe()
-    while (startOf(this.#process.pid) === this.#process.start && !isTaken() && Date.now() < end) {
+    while (startOf(this.#process.pid) === this.#process.start && !this.#write() && Date.now() < end) {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, AGAIN) // nothing else may happen in between
     }
     if (this.isSending) {

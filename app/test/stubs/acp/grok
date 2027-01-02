@@ -99,7 +99,7 @@ const serve = ({ id, method, params = {}, result, error }) => {
       }
       const updates = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)
       updates.forEach(update => say({ method: 'session/update', params: { sessionId: session, update: JSON.parse(update) } }))
-      return reply({ models: { currentModelId: model } })
+      return fs.existsSync(inHome('acp-half')) ? fail('The connection broke') : reply({ models: { currentModelId: model } })
     }
     case 'session/set_mode':
       got.push([method, params.modeId])

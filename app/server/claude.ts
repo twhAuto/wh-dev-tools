@@ -44,7 +44,7 @@ export class ClaudeChat extends Chat {
   #unheard: string[] = [] // the messages that it did not take up yet
   #hasTaken = false // whether it took one up since its last result
   #log: { file: string; end: number } | null = null // of Claude Code, and up to where its entries are shown
-  #loaded = Date.now() // what the log says of the time before is shown, or belongs to the session that this one copies
+  #loaded = Date.now() // what the log says up to then is shown, or belongs to the session that this one copies
 
   isOver(task: string) {
     return this.#over.has(task)
@@ -60,13 +60,15 @@ export class ClaudeChat extends Chat {
 
   async load(started?: number) {
     const { claude } = this.session
-    this.#loaded = Date.now()
+    this.#loaded = started ?? Date.now()
     const file = await findLog(claude ?? copied(this.session)?.id)
     if (file) {
       // What came after the program started is in the log of the program.
       const { items, end } = await openHistory(file, started).catch(() => ({ items: [], end: 0 }))
       this.all.list.unshift(...items)
-      this.#log = claude ? { file, end } : null // what comes next in the other session does not belong here
+      // What comes next in a session that was copied does not belong here. After a restart, VS Code can have
+      // written beside the program that still runs, so then the log is read once more.
+      this.#log = claude && !started ? { file, end } : null
     }
   }
 

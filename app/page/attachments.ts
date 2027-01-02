@@ -49,6 +49,25 @@ export const copied = (data: DataTransfer) => (data.getData('text/plain') ? [] :
 const TEXT = 'agent-hub-draft-'
 const drafts = new Map<string, Attachment[]>() // by session; too large for sessionStorage
 
+const reading = new Map<string, Promise<unknown>>() // by session, until its files are attached
+
+/** Files are being read for the draft of a session. */
+export const keepReading = (session: string, files: Promise<unknown>) => {
+  const all = Promise.allSettled([reading.get(session), files]).then(() => {
+    if (reading.get(session) === all) {
+      reading.delete(session)
+    }
+  })
+  reading.set(session, all)
+}
+export const isReading = (session: string) => reading.has(session)
+/** Wait until the draft of a session has all its files. */
+export const whenRead = async (session: string) => {
+  while (reading.has(session)) {
+    await reading.get(session)
+  }
+}
+
 /** What was written and attached in a session, and not sent yet. */
 export const draftOf = (session: string) => ({
   text: sessionStorage.getItem(TEXT + session) ?? '',
@@ -57,7 +76,8 @@ export const draftOf = (session: string) => ({
 export const keepText = (session: string, text: string) => sessionStorage.setItem(TEXT + session, text)
 export const keepFiles = (session: string, files: Attachment[]) => drafts.set(session, files)
 /** Take it along to another session, where something can be written already. */
-export const moveDraft = (from: string, to: string) => {
+export const moveDraft = async (from: string, to: string) => {
+  await whenRead(from)
   const { text, files } = draftOf(from)
   if (text || files.length > 0) {
     const there = draftOf(to)

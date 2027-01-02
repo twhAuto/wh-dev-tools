@@ -213,6 +213,7 @@ export class AcpChat extends RpcChat {
     const items: Any = new (Items as Any)()
     const steps = new Steps(items, cwd)
     const open = { sessionId: thread.id, cwd, mcpServers: [] }
+    let why: string | null = null
     try {
       await talk([...(await this.options.command()), ...this.#kind.start('manual')], HELLO, (line, say) => {
         const { id, method, params, result, error } = JSON.parse(line)
@@ -224,16 +225,17 @@ export class AcpChat extends RpcChat {
           update.sessionUpdate === 'user_message_chunk' ? steps.sent(update) : steps.take(update)
         }
         if (id === 'load' && error) {
-          items.put(unread(error.message))
+          why = error.message
         }
         this.#used = result?.models?.currentModelId ?? this.#used
         return id === 'load' || undefined
       })
       items.stop() // what was not done then is not going on now
     } catch (error) {
-      items.put(unread((error as Error).message))
+      why = (error as Error).message
     }
-    this.all.list.unshift(...beforeThat(items.list, this.items).slice(-SHOWN))
+    const before = beforeThat(items.list, this.items).slice(-SHOWN)
+    this.all.list.unshift(...before, ...(why === null ? [] : [unread(why)]))
   }
 
   /** Nobody else goes on with these sessions. */

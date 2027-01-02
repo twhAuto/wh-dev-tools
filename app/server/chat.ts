@@ -82,6 +82,7 @@ export abstract class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
   #rest: NodeJS.Timeout | undefined
   #isUntouched: boolean
   #isOpening = false // the program runs, and does not take messages yet
+  #hasMessage = false // the program got one
   #following: Promise<void> | null = null
 
   constructor(options: Options) {
@@ -178,6 +179,9 @@ export abstract class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
     const program = Program.find(this.folder)
     if (program) {
       this.#follow(program)
+      if (!this.#hasMessage) {
+        this.close() // that Agent Hub ended while it opened the session, and the owner still has the message
+      }
     }
     return program !== null
   }
@@ -228,6 +232,7 @@ export abstract class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
 
   #follow(program: Program) {
     this.program = program
+    this.#hasMessage = false
     this.#isUntouched = false
     program.on('line', line => this.#line(line))
     program.on('sent', message => this.sent(message))
@@ -271,6 +276,7 @@ export abstract class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
 
   /** The owner sent a message, now or before a restart. Its first words name a session without a name. */
   protected said(message: { text: string; pictures?: string[] }) {
+    this.#hasMessage = true
     const { text, files } = apart(message.text)
     const [first] = text.trim().split('\n')
     this.session.name ??= first.slice(0, TITLE) || (files[0] ? path.basename(files[0]) : 'Picture')

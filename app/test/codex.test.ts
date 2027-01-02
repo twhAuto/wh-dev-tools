@@ -337,6 +337,22 @@ test('what went wrong is said, and the next message can go better', async () => 
   assert.equal((await told(chat)).at(-1).model, 'small')
 })
 
+test('a program whose session was still being opened when Agent Hub ended is not used', async () => {
+  const slow = path.join(home, 'codex-slow')
+  fs.writeFileSync(slow, '')
+  const first = make()
+  first.send('hello').catch(() => {}) // the page gets no answer, and keeps the message
+  await until(() => first.isRunning)
+  assert.match(fs.readFileSync(path.join(home, 'chat/program/sent'), 'utf8'), /thread\/resume/)
+  first.leave()
+  const second = make(first.session)
+  assert.equal(second.resume(), true)
+  await until(() => !second.isRunning)
+  fs.rmSync(slow)
+  assert.equal(await ask(second, 'hello'), 'Hello')
+  assert.deepEqual(shown(second), ['hello', 'Hello'])
+})
+
 test('after a restart of Agent Hub, the chat shows the same and waits for the same answer', async () => {
   const first = make({ name: null })
   await first.load()

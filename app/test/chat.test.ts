@@ -233,27 +233,39 @@ test('what another program does in the session is shown, and what our own did on
   await until(() => !chat.isRunning) // it does not know of that, and the next one reads the whole session
 })
 
-test('what VS Code says while our own program is at work is shown afterwards, and not lost', async () => {
-  const folder = path.join(home, '.claude/projects/tea')
-  fs.mkdirSync(folder, { recursive: true })
-  const log = path.join(folder, `${CLAUDE}.jsonl`)
-  const say = (content: string, entrypoint: string, time = Date.now()) => {
-    const entry = { type: 'user', entrypoint, timestamp: new Date(time).toISOString(), message: { content } }
-    fs.appendFileSync(log, `${JSON.stringify(entry)}\n`)
-  }
-  const chat = make()
-  say('of the session that this one copies', 'claude-vscode', Date.now() - 1000)
-  await chat.send('write')
-  await now(chat, 'waiting')
-  say('write', 'sdk-cli')
-  say('from VS Code', 'claude-vscode')
-  await chat.answer(open(chat).id, { allow: true })
-  await now(chat, 'idle')
-  await chat.follow()
-  const said = chat.items.flatMap(item => (item.kind === 'you' ? [item.text] : []))
-  assert.deepEqual(said, ['write', 'from VS Code'])
-  await until(() => !chat.isRunning) // the next program reads the whole session
-})
+for (const isRestarted of [false, true]) {
+  const when = isRestarted ? ', also when Agent Hub is started again' : ''
+  test(`what VS Code says while our own program is at work is shown afterwards${when}`, async () => {
+    const folder = path.join(home, '.claude/projects/tea')
+    fs.mkdirSync(folder, { recursive: true })
+    const log = path.join(folder, `${CLAUDE}.jsonl`)
+    const say = (content: string, entrypoint: string, time = Date.now()) => {
+      const entry = { type: 'user', entrypoint, timestamp: new Date(time).toISOString(), message: { content } }
+      fs.appendFileSync(log, `${JSON.stringify(entry)}\n`)
+    }
+    const first = make({ number: 0 })
+    say('of the session that this one copies', 'claude-vscode', Date.now() - 1000)
+    await first.send('write')
+    await now(first, 'waiting')
+    say('write', 'sdk-cli')
+    say('from VS Code', 'claude-vscode')
+    let chat = first
+    if (isRestarted) {
+      first.leave()
+      chat = make({ number: 0, ...{ claude: undefined } })
+      chat.session.claude = CLAUDE
+      chat.resume()
+      await chat.load(fs.statSync(path.join(chat.home, 'program/process.json')).mtimeMs)
+    }
+    await chat.answer(open(chat).id, { allow: true })
+    await now(chat, 'idle')
+    await chat.follow()
+    const said = chat.items.flatMap(item => (item.kind === 'you' ? [item.text] : []))
+    const before = isRestarted ? ['of the session that this one copies'] : []
+    assert.deepEqual(said, [...before, 'write', 'from VS Code'])
+    await until(() => !chat.isRunning) // the next program reads the whole session
+  })
+}
 
 test('a message of pictures alone has no empty words, and the session gets a name', async () => {
   const chat = make()

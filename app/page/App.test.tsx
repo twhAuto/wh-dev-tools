@@ -325,18 +325,56 @@ test('files of any kind are pasted, dropped or picked, can be removed, and go ou
   expect(shown.className).toBe('large')
 })
 
-test('a message waits until the files that belong to it are read', async () => {
+/** Reading a picture takes until the returned function is called. */
+const readSlowly = () => {
   canDraw(800, 600)
-  const user = await openChat()
   let goOn = () => {}
-  const large = { width: 800, height: 600, close: () => {} }
-  vi.stubGlobal(
-    'createImageBitmap',
-    () =>
-      new Promise(resolve => {
-        goOn = () => resolve(large)
-      }),
-  )
+  const picture = new Promise(resolve => {
+    goOn = () => resolve({ width: 800, height: 600 })
+  })
+  vi.stubGlobal('createImageBitmap', () => picture)
+  return () => goOn()
+}
+
+test('a picture that is still being read goes along to another agent', async () => {
+  const goOn = readSlowly()
+  const user = await openChat()
+  const field = screen.getByLabelText('Message') as HTMLTextAreaElement
+  await user.type(field, 'look')
+  fireEvent.paste(field, { clipboardData: { files: [PNG], getData: () => '' } })
+  answers.model = () => ({ body: { session: 's2' } })
+  const inside = await menu(user, 'Model')
+  await user.click(inside.getByRole('tab', { name: /Codex/ }))
+  await user.click(inside.getByRole('button', { name: 'Default model' }))
+  expect(last()?.action).not.toBe('model')
+  goOn()
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s2'))
+  await say({ type: 'hub', hub: HUB }, { type: 'all', items: [], state: CHAT, files: FILES })
+  expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('look')
+  expect(added()).toEqual([ADDRESS])
+})
+
+test('a picture that is still being read is there when the session is opened again', async () => {
+  const goOn = readSlowly()
+  const user = await openChat()
+  fireEvent.paste(screen.getByLabelText('Message'), { clipboardData: { files: [PNG], getData: () => '' } })
+  answers.open = () => ({ body: { session: 's2' } })
+  const all: Event = { type: 'all', items: [], state: CHAT, files: FILES }
+  await user.click(list().getByRole('button', { name: /Cup/ }))
+  await waitFor(() => expect(streams).toHaveLength(3))
+  await say(all)
+  await user.click(list().getByRole('button', { name: /Pot/ }))
+  await waitFor(() => expect(streams).toHaveLength(4))
+  await say(all)
+  expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true)
+  goOn()
+  await waitFor(() => expect(added()).toEqual([ADDRESS]))
+  await user.click(screen.getByRole('button', { name: 'Remove tea.png' }))
+})
+
+test('a message waits until the files that belong to it are read', async () => {
+  const goOn = readSlowly()
+  const user = await openChat()
   const field = screen.getByLabelText('Message') as HTMLTextAreaElement
   fireEvent.paste(field, { clipboardData: { files: [PNG], getData: () => '' } })
   const sent = calls.length

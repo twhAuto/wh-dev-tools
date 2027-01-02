@@ -4,7 +4,18 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { MODES, MODE_NAMES } from '../shared/modes.ts'
 import type { Ask, ChatState, HubState, Mode } from '../shared/types.ts'
 import { call } from './api.ts'
-import { type Attachment, copied, draftOf, keepFiles, keepText, moveDraft, read } from './attachments.ts'
+import {
+  type Attachment,
+  copied,
+  draftOf,
+  isReading,
+  keepFiles,
+  keepReading,
+  keepText,
+  moveDraft,
+  read,
+  whenRead,
+} from './attachments.ts'
 import { NAMES } from './Mark.tsx'
 import { Choice, Menu } from './Menu.tsx'
 import { ModelMenu } from './ModelMenu.tsx'
@@ -72,7 +83,7 @@ type Props = {
 export const Composer = ({ session, state, hub, act, move, showTools }: Props) => {
   const [text, setText] = useState(() => draftOf(session).text)
   const [files, setFiles] = useState(() => draftOf(session).files)
-  const [reading, setReading] = useState(0) // files that are not attached yet
+  const [isWaiting, setWaiting] = useState(() => isReading(session)) // for files that are not attached yet
   const [asked, setAsked] = useState<{ ask: Ask; said: object } | null>(null)
   const picker = useRef<HTMLInputElement>(null)
   const write = (value: string) => {
@@ -97,11 +108,21 @@ export const Composer = ({ session, state, hub, act, move, showTools }: Props) =
           throw failed.reason
         }
       }
-      setReading(count => count + 1)
-      act(reading().finally(() => setReading(count => count - 1)))
+      const doing = reading()
+      keepReading(session, doing)
+      setWaiting(true)
+      act(doing)
     },
-    [act, keep],
+    [act, keep, session],
   )
+  useEffect(() => {
+    if (isWaiting) {
+      whenRead(session).then(() => {
+        setFiles(draftOf(session).files) // some can have been read for this session before it was opened again
+        setWaiting(false)
+      })
+    }
+  }, [isWaiting, session])
   useEffect(() => {
     // In the whole window, because a browser would open a file that is dropped beside the field.
     const over = (event: DragEvent) => event.preventDefault()
@@ -141,7 +162,7 @@ export const Composer = ({ session, state, hub, act, move, showTools }: Props) =
   }
   const submit = (said = {}) => {
     const message = text.trim()
-    if (reading === 0 && (message || files.length > 0)) {
+    if (!isWaiting && (message || files.length > 0)) {
       write('')
       keep(() => [])
       act(send(message, files, said))
@@ -155,9 +176,10 @@ export const Composer = ({ session, state, hub, act, move, showTools }: Props) =
     }
   }
   const choose = async (agent: ChatState['agent'], model: string | null) => {
+    await whenRead(session) // the files go along
     const { session: next } = await call<{ session: string }>('model', { session, agent, model })
     if (next !== session) {
-      moveDraft(session, next)
+      await moveDraft(session, next)
       move(next, state.isUntouched)
     }
   }
@@ -227,7 +249,7 @@ export const Composer = ({ session, state, hub, act, move, showTools }: Props) =
         />
         <ModelMenu state={state} hub={hub} choose={(...choice) => act(choose(...choice))} showTools={showTools} />
         <span className="hint" role="status">
-          {reading > 0 ? 'Reading the files…' : STATES[state.is]}
+          {isWaiting ? 'Reading the files…' : STATES[state.is]}
         </span>
         <span className="space" />
         <Menu label="Mode" name={MODE_NAMES[mode]} title="How often it asks for your approval" isAtEnd>
@@ -251,7 +273,7 @@ export const Composer = ({ session, state, hub, act, move, showTools }: Props) =
             Stop
           </button>
         )}
-        <button type="button" className="primary" disabled={asked !== null || reading > 0} onClick={() => submit()}>
+        <button type="button" className="primary" disabled={asked !== null || isWaiting} onClick={() => submit()}>
           Send
         </button>
       </div>

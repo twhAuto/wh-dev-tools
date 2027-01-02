@@ -20,6 +20,7 @@ import { withFiles } from '../shared/attached.ts'
 import { modeFor } from '../shared/modes.ts'
 import type { Agent, Ask, Files, From, HubState, Item, Model, Project, Row } from '../shared/types.ts'
 import { AcpChat, readAntigravityModels, readGrokModels } from './acp.ts'
+import { Attached } from './attached.ts'
 import { type Chat, type Options, type Session, copied } from './chat.ts'
 import { ClaudeChat } from './claude.ts'
 import { CodexChat, readCodexModels } from './codex.ts'
@@ -58,34 +59,6 @@ const MODELS: Record<Agent, (command: string) => Promise<Model[]>> = {
 }
 const COMMANDS = { codex: 'codex', antigravity: 'agy', grok: 'grok' }
 const NAMES: Record<Agent, string> = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', grok: 'Grok' }
-
-/** The folder for the files of the owner. The agent can write around it, and could put a link to elsewhere there. */
-const attachedIn = (home: string) => {
-  const folder = path.join(home, 'files/attached')
-  fs.mkdirSync(folder, { recursive: true, mode: 0o700 })
-  if (fs.realpathSync(folder) !== path.join(fs.realpathSync(home), 'files/attached')) {
-    throw new Error(`${folder} leads to another place, so no file can be attached here.`)
-  }
-  return folder
-}
-
-/** Save a file that came with a message, and return where it is. It never takes the place of another one. */
-const saveFile = (folder: string, { name, data }: { name: string; data: string }) => {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: a name with a line break could look like two files
-  const plain = path.basename(name.replaceAll('\\', '/')).replace(/[\x00-\x1f]/g, '')
-  const { name: stem, ext } = path.parse(/^\.{0,2}$/.test(plain) ? 'file' : plain)
-  for (let number = 1; ; number++) {
-    const file = path.join(folder, `${stem.slice(0, 100)}${number > 1 ? `-${number}` : ''}${ext.slice(0, 20)}`)
-    try {
-      fs.writeFileSync(file, data, { encoding: 'base64', mode: 0o600, flag: 'wx' })
-      return file
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
-        throw error
-      }
-    }
-  }
-}
 
 /** A chat as text, for an agent that cannot open it itself. */
 const inWords = (items: Item[]) =>
@@ -631,14 +604,15 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     session.last = now()
     fs.mkdirSync(this.#folder(id), { recursive: true, mode: 0o700 })
     this.#save(session)
-    const attached = files.map(file => saveFile(attachedIn(this.#folder(id)), file))
+    const attached = files.length > 0 ? new Attached(this.#folder(id)) : null
     try {
-      await chat.send(withFiles(text, attached), pictures)
+      const saved = files.map(file => attached!.save(file))
+      await chat.send(withFiles(text, saved), pictures)
     } catch (error) {
-      if (attached.length > 0 && attachedIn(this.#folder(id))) {
-        attached.forEach(file => fs.rmSync(file, { force: true })) // they go back to the owner with the message
-      }
+      attached?.remove() // they go back to the owner with the message
       throw error
+    } finally {
+      attached?.close()
     }
     return null
   }

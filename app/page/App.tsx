@@ -73,24 +73,33 @@ export const App = () => {
   useEffect(() => {
     setMiddle(null)
     setProblem(null)
-    return follow(
+    let isHere = true
+    const goOn = async (instead?: string) => {
+      if (instead && followed && 'session' in followed) {
+        await moveDraft(followed.session, instead)
+      }
+      if (isHere) {
+        go(instead ? { session: instead } : null, true)
+      }
+    }
+    const stop = follow(
       followed,
       event => {
         setLost(null)
         if (event.type === 'hub') {
           setHub(event.hub)
         } else if (event.type === 'gone') {
-          const { instead } = event
-          if (instead && followed && 'session' in followed) {
-            moveDraft(followed.session, instead)
-          }
-          go(instead ? { session: instead } : null, true)
+          goOn(event.instead)
         } else {
           setMiddle(before => next(before, event))
         }
       },
       setLost,
     )
+    return () => {
+      isHere = false
+      stop()
+    }
   }, [followed, go])
   useCalls(hub, show)
   const session = shown && 'session' in shown ? shown.session : null

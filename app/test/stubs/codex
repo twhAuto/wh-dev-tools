@@ -114,6 +114,10 @@ const serve = ({ id, method, params = {}, result, error }) => {
     case 'thread/resume':
       thread = threadId
       got.push(params)
+      if (fs.existsSync(inHome('codex-slow'))) {
+        setTimeout(() => fail('no rollout found'), 300)
+        return
+      }
       return fs.existsSync(inHome('codex-lost')) ? fail('no rollout found') : reply({ thread: { id: threadId }, model: 'astra' })
     case 'thread/start':
     case 'thread/fork':

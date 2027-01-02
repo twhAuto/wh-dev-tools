@@ -259,6 +259,20 @@ test('earlier messages that cannot be read are no reason to stop', async () => {
   assert.equal(await ask(chat, 'hello'), 'Hello')
 })
 
+test('the chat says that the earlier messages are not complete, also when it knows the last ones', async () => {
+  const first = make()
+  await ask(first, 'hello')
+  await first.send('write')
+  await now(first, 'waiting')
+  first.leave()
+  fs.writeFileSync(path.join(home, 'acp-half'), '')
+  const next = make(first.session)
+  next.resume()
+  await next.load()
+  assert.equal(shown(next)[0], 'The earlier messages could not be read: The connection broke')
+  assert.deepEqual(shown(next).slice(1), ['hello', 'Hello', 'write', 'Edit running', 'ask'])
+})
+
 test('the next Agent Hub takes over during the work, and shows everything once', async () => {
   const first = make()
   await ask(first, 'hello')
