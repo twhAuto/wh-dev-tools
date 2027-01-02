@@ -97,12 +97,15 @@ aside section {
   display: flex;
   justify-content: space-between;
 }
+.limit span:first-child::first-letter {
+  text-transform: uppercase;
+}
 .limit p {
   margin: 0;
   font-size: 12px;
 }
-dialog .limit {
-  margin: 0 0 12px;
+.card .limit {
+  margin: 10px 0 0;
 }
 meter {
   display: block;

@@ -1,5 +1,6 @@
 // What Agent Hub starts on this computer beside the agents: short programs, a terminal, VS Code.
 import { execFile, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import type { Socket } from 'node:net'
 import os from 'node:os'
@@ -110,11 +111,18 @@ const start = (file: string, args: string[]) => {
 
 const quoted = (word: string) => `'${word.replaceAll("'", "'\\''")}'`
 
-/** Open a terminal window in which the owner goes on with a command, or say that there is none. */
+/**
+ * Open a terminal window in which the owner goes on with a command, or say that there is none. Returns the
+ * file that the window runs. It is gone when the command has ended or the window was closed.
+ */
 export const openTerminal = (command: string) => {
-  const script = path.join(root(), 'terminal.sh')
-  const end = 'echo; read -rp "Done. Press Enter to close this window. "'
-  const lines = ['cd', `export PATH=${quoted(process.env.PATH ?? '')}`, `echo ${quoted(`$ ${command}`)}`, command, end]
+  const script = path.join(root(), `terminal-${randomUUID()}.sh`)
+  const gone = 'rm -f -- "$0"'
+  const lines = [
+    ...[`trap '${gone}' EXIT`, 'cd', `export PATH=${quoted(process.env.PATH ?? '')}`],
+    ...[`echo ${quoted(`$ ${command}`)}`, command, gone],
+    'echo; read -rp "Done. Press Enter to close this window. "',
+  ]
   fs.writeFileSync(script, `${lines.join('\n')}\n`, { mode: 0o600 })
   const windows = process.env.WSL_DISTRO_NAME && which('wt.exe')
   const linux = which('x-terminal-emulator')
@@ -123,8 +131,10 @@ export const openTerminal = (command: string) => {
   } else if (linux && process.env.DISPLAY) {
     start(linux, ['-e', 'bash', script])
   } else {
+    fs.rmSync(script)
     throw new Error(`There is no terminal to open. Type this in one: ${command}`)
   }
+  return script
 }
 
 /** Open a file that an answer links to. The link can be short, and is then in one of the folders. */

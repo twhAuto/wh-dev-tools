@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 
 import { Tools } from '../server/tools.ts'
 import type { Tool } from '../shared/types.ts'
-import { hideAgents, makeHome, removeHome } from './world.ts'
+import { hideAgents, makeHome, removeHome, until } from './world.ts'
 
 let home: string
 let asked: string[]
@@ -61,17 +63,49 @@ test('the newest version is the one that an update would bring', async () => {
   assert.equal(get(await check(), 'claude').next, null)
 })
 
-test('to sign in, a terminal opens with the command of the agent itself', async () => {
+/** Press Sign in, and return the file that the terminal window would run. */
+const signIn = async (tools: Tools) => {
+  const terminal = path.join(home, 'terminal')
+  fs.rmSync(terminal, { force: true })
+  await tools.press('claude')
+  await until(() => fs.existsSync(terminal) && fs.readFileSync(terminal, 'utf8'))
+  const [, script] = /^-w new wsl\.exe -d Test -- bash (.*)\n$/.exec(fs.readFileSync(terminal, 'utf8')) ?? []
+  return script
+}
+
+test('to sign in, a terminal opens with the command of the agent itself, and the end is noticed', async () => {
   fs.writeFileSync(path.join(home, 'claude-login'), '{"loggedIn": false}')
   const tools = await check()
   assert.deepEqual(get(tools, 'claude').next, { does: 'sign in', command: 'claude auth login' })
-  await tools.press('claude')
-  const script = path.join(home, 'agent-hub/terminal.sh')
-  const { until } = await import('./world.ts')
-  await until(() => fs.existsSync(path.join(home, 'terminal')) && fs.readFileSync(path.join(home, 'terminal'), 'utf8'))
-  assert.equal(fs.readFileSync(path.join(home, 'terminal'), 'utf8').trim(), `-w new wsl.exe -d Test -- bash ${script}`)
+  const script = await signIn(tools)
+  assert.equal(path.dirname(script), path.join(home, 'agent-hub'))
   assert.match(fs.readFileSync(script, 'utf8'), /^claude auth login$/m)
   assert.match(get(tools, 'claude').said?.text ?? '', /terminal window/)
+  const shown = execFileSync('bash', [script], { input: '\n', encoding: 'utf8' })
+  assert.match(shown, /^\$ claude auth login\n/)
+  await until(() => get(tools, 'claude').isSignedIn)
+  await until(() => get(tools, 'claude').said?.text === 'You are signed in.')
+  assert.equal(get(tools, 'claude').next?.does, 'update')
+})
+
+test('a sign-in that did not finish says so, and can be tried again', async () => {
+  fs.writeFileSync(path.join(home, 'claude-login'), '{"loggedIn": false}')
+  fs.writeFileSync(path.join(home, 'broken'), '')
+  const tools = await check()
+  execFileSync('bash', [await signIn(tools)], { input: '\n', stdio: 'pipe' })
+  await until(() => get(tools, 'claude').said?.isError)
+  assert.deepEqual([get(tools, 'claude').next?.does, get(tools, 'claude').isBusy], ['sign in', false])
+  assert.equal(path.dirname(await signIn(tools)), path.join(home, 'agent-hub'))
+})
+
+test('a terminal window that is closed counts as the end of the sign-in', async () => {
+  fs.writeFileSync(path.join(home, 'claude-login'), '{"loggedIn": false}')
+  const script = await signIn(await check())
+  fs.writeFileSync(script, fs.readFileSync(script, 'utf8').replace(/^claude auth login$/m, 'sleep 60'))
+  const terminal = spawn('bash', [script], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] })
+  await once(terminal.stdout, 'data')
+  process.kill(-(terminal.pid as number), 'SIGHUP')
+  await until(() => !fs.existsSync(script))
 })
 
 test('an update runs, and then the agent has to answer', async () => {

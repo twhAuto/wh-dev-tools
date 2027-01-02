@@ -364,6 +364,23 @@ test('the agents show their version, their button and the command behind it', as
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
+test('each agent is there once, with all its limits', async () => {
+  const user = await start()
+  const limit = (agent: string, limit: string, used: number) => ({ ...HUB.usage[0], agent, limit, used, pace: null })
+  const usage = [limit('Claude Code', 'week', 66), limit('Claude Code', '5 hours', 0), limit('Claude Code', 'day', 9)]
+  await say({ type: 'hub', hub: { ...HUB, usage } })
+  expect(screen.getAllByText('Claude Code')).toHaveLength(1)
+  expect(screen.getAllByRole('meter').map(one => one.getAttribute('aria-label'))).toEqual([
+    'Claude Code, week',
+    'Claude Code, day',
+  ])
+  await user.click(screen.getByRole('button', { name: 'Agents and limits (2 to do)' }))
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getAllByText('Claude Code')).toHaveLength(1)
+  expect(dialog.getByRole('meter', { name: 'Claude Code, 5 hours' })).toBeTruthy()
+  expect(dialog.getAllByRole('meter')).toHaveLength(3)
+})
+
 test('a limit that will not last is marked with the time when it is used up', async () => {
   await start()
   expect(screen.getByText(/⚠ about 60% a day, used up .*, starts again/)).toBeTruthy()

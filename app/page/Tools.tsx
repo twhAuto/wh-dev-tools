@@ -1,4 +1,4 @@
-// The agents on this computer, with the button that each one needs.
+// The agents on this computer, with the button that each one needs and what is used of its limits.
 import { useEffect, useRef } from 'react'
 
 import type { Tool, Usage } from '../shared/types.ts'
@@ -40,11 +40,12 @@ export const Tools = ({ tools, usage, press, look, close }: Props) => {
             </p>
           )}
           {tool.said && <p className={tool.said.isError ? 'note error' : 'note'}>{tool.said.text}</p>}
+          {usage
+            .filter(({ agent }) => agent === tool.name)
+            .map(one => (
+              <Limit key={one.limit} usage={one} />
+            ))}
         </section>
-      ))}
-      <h2>What is used of their limits</h2>
-      {usage.map(one => (
-        <Limit key={`${one.agent} ${one.limit}`} usage={one} />
       ))}
       <div className="buttons">
         <button type="button" onClick={look}>

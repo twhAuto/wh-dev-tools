@@ -30,17 +30,22 @@ export const forecast = ({ used, resets, pace }: Usage) => {
   return `${speed}, used up ${when(Date.now() / 1000 + left)}, ${again}`
 }
 
-/** In short, the forecast is only shown when the limit will not last. */
+/** One limit, below the name of its agent. In short, the forecast is only shown when it will not last. */
 export const Limit = ({ usage, isShort = false }: { usage: Usage; isShort?: boolean }) => {
-  const name = `${usage.agent}, ${usage.limit}`
   const isOver = Math.max(usage.used, usage.pace?.atReset ?? 0) >= 100
   return (
     <div className="limit" title={forecast(usage)}>
       <div>
-        <span>{name}</span>
+        <span>{usage.limit}</span>
         <span>{Math.round(usage.used)}% used</span>
       </div>
-      <meter min={0} max={100} value={usage.used} className={isOver ? 'over' : ''} aria-label={name} />
+      <meter
+        min={0}
+        max={100}
+        value={usage.used}
+        className={isOver ? 'over' : ''}
+        aria-label={`${usage.agent}, ${usage.limit}`}
+      />
       {(isOver || !isShort) && (
         <p className="hint">
           {isOver && '⚠ '}

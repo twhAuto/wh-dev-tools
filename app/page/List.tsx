@@ -89,6 +89,7 @@ type Props = {
 export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
   const isShown = (row: Row) => shown !== null && 'session' in shown && shown.session === row.id
   const updates = hub.tools.filter(({ next }) => next).length
+  const used = hub.usage.filter(one => one.used >= 1)
   const group = (project: Project) => (
     <details key={project.folder} open={project.sessions.some(row => isShown(row) || (row.is && row.is !== 'idle'))}>
       <summary title={project.folder}>
@@ -153,11 +154,16 @@ export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
         {hub.projects && <Other start={start} />}
       </div>
       <div className="limits">
-        {hub.usage
-          .filter(({ used }) => used >= 1)
-          .map(usage => (
-            <Limit key={`${usage.agent} ${usage.limit}`} usage={usage} isShort />
-          ))}
+        {[...new Set(used.map(({ agent }) => agent))].map(name => (
+          <div key={name}>
+            <strong>{name}</strong>
+            {used
+              .filter(({ agent }) => agent === name)
+              .map(one => (
+                <Limit key={one.limit} usage={one} isShort />
+              ))}
+          </div>
+        ))}
         <button type="button" onClick={showTools}>
           Agents and limits{updates > 0 && ` (${updates} to do)`}
         </button>

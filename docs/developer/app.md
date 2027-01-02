@@ -65,14 +65,15 @@ signed in, its version and the newest one. A button does the next step that is m
 | Button | What it does |
 | --- | --- |
 | **Install**, **Update** | runs the command that its maker gives for this, and then checks that the agent still answers |
-| **Sign in** | opens a terminal window in which you sign in; the app never sees the login |
+| **Sign in** | opens a terminal window in which you sign in, and then says whether it worked; the app never sees the login |
 
 An agent cannot be updated while it is at work in the app or the task runner. Claude Code is compared
 with the stable version if you chose that in its settings.
 
-Below that is what you have used of each limit, how fast it rises, and when it starts again. If it
-goes on like this and would run out before, the app says so. Claude Code, Codex and Antigravity name
-these numbers themselves, without a message to a model. Grok does not.
+Each agent also shows what you have used of its limits, how fast that rises, and when they start again.
+An agent can have several, such as one for the week and one for five hours. If a limit would run out
+before it starts again, the app says so. Claude Code, Codex and Antigravity name these numbers
+themselves, without a message to a model. Grok shows them only in its own window, with `/usage`.
 
 ## What it costs the computer
 

@@ -2,6 +2,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
 
 import { readModels } from '../../extension/lib/chat.js'
 import type { Tool } from '../shared/types.ts'
@@ -9,6 +10,7 @@ import { ask, openTerminal, which } from './computer.ts'
 import { readCodex } from './usage.ts'
 
 const LAST_WORDS = 1500
+const LOOK = 1000
 
 type Kind = {
   id: Tool['id']
@@ -96,7 +98,7 @@ const KINDS: Kind[] = [
     signIn: 'grok login',
     update: 'grok update',
     newest: async () => (await get('https://x.ai/cli/stable')).trim(),
-    // It has no command that says so. Whether it keeps a login is enough, and the login itself is not read.
+    // It says so only in words for people. Whether it keeps a login is enough, and the login itself is not read.
     isSignedIn: async () =>
       Boolean(process.env.XAI_API_KEY) || fs.existsSync(path.join(os.homedir(), '.grok/auth.json')),
     talks: file => ask([file, '--version']),
@@ -159,6 +161,17 @@ export class Tools {
     this.#put(kind.id, { ...found, next: nextFor(kind, found) })
   }
 
+  /** Say how the sign-in went, as soon as the terminal window is done with it. */
+  async #follow(kind: Kind, script: string) {
+    while (fs.existsSync(script)) {
+      await wait(LOOK, undefined, { ref: false })
+    }
+    await this.#check(kind)
+    const isSignedIn = this.list.find(({ id }) => id === kind.id)?.isSignedIn
+    const text = isSignedIn ? 'You are signed in.' : 'The sign-in did not finish. Press Sign in to try again.'
+    this.#put(kind.id, { said: typeof isSignedIn === 'boolean' ? { isError: !isSignedIn, text } : null })
+  }
+
   /** Do what the button of an agent says. */
   async press(id: string) {
     const kind = KINDS.find(one => one.id === id)
@@ -167,8 +180,10 @@ export class Tools {
       return
     }
     if (next.does === 'sign in') {
-      openTerminal(next.command)
-      this.#put(id, { said: { isError: false, text: 'Go on in the terminal window, then press Look again.' } })
+      const script = openTerminal(next.command)
+      const text = 'Follow the steps in the terminal window. It shows here when you are signed in.'
+      this.#put(id, { said: { isError: false, text } })
+      this.#follow(kind, script)
       return
     }
     this.#pressed.add(id)
