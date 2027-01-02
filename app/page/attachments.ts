@@ -76,8 +76,14 @@ export const draftOf = (session: string) => ({
 export const keepText = (session: string, text: string) => sessionStorage.setItem(TEXT + session, text)
 export const keepFiles = (session: string, files: Attachment[]) => drafts.set(session, files)
 /** Take it along to another session, where something can be written already. */
-export const moveDraft = async (from: string, to: string) => {
-  await whenRead(from)
+export const moveDraft = (from: string, to: string) => {
+  const moving = whenRead(from).then(() => move(from, to))
+  if (isReading(from)) {
+    keepReading(to, moving) // that session can be opened before
+  }
+  return moving
+}
+const move = (from: string, to: string) => {
   const { text, files } = draftOf(from)
   if (text || files.length > 0) {
     const there = draftOf(to)

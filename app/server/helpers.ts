@@ -106,7 +106,7 @@ export class SubAgent extends EventEmitter<{ item: [Item]; state: [] }> {
   #helpers: Helpers
   #helper: Helper
   #items: Any
-  #end = 0 // how much of its log is in the items
+  #end: number | null = null // up to where its log was read
   #isReading = false
 
   private constructor(helpers: Helpers, helper: Helper, folder: string) {

@@ -352,6 +352,7 @@ test('a picture that is still being read goes along to another agent', async () 
   await say({ type: 'hub', hub: HUB }, { type: 'all', items: [], state: CHAT, files: FILES })
   expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('look')
   expect(added()).toEqual([ADDRESS])
+  await user.click(screen.getByRole('button', { name: 'Remove tea.png' }))
 })
 
 test('a picture that is still being read is there when the session is opened again', async () => {
@@ -369,6 +370,28 @@ test('a picture that is still being read is there when the session is opened aga
   expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true)
   goOn()
   await waitFor(() => expect(added()).toEqual([ADDRESS]))
+  await user.click(screen.getByRole('button', { name: 'Remove tea.png' }))
+})
+
+test('a picture that is still being read reaches the session that another window put in place of this one', async () => {
+  const goOn = readSlowly()
+  const user = await openChat()
+  const field = screen.getByLabelText('Message')
+  await user.type(field, 'look')
+  fireEvent.paste(field, { clipboardData: { files: [PNG], getData: () => '' } })
+  const sessions = [row({ id: 's2', name: 'Lid' })]
+  const all: Event = { type: 'all', items: [], state: CHAT, files: FILES }
+  await say(
+    { type: 'gone', instead: 's2' },
+    { type: 'hub', hub: { ...HUB, projects: [{ ...HUB.projects![0], sessions }] } },
+  )
+  await user.click(list().getByRole('button', { name: /Lid/ }))
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s2'))
+  await say(all)
+  expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true)
+  goOn()
+  await waitFor(() => expect(added()).toEqual([ADDRESS]))
+  expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('look')
   await user.click(screen.getByRole('button', { name: 'Remove tea.png' }))
 })
 

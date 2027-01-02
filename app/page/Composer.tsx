@@ -118,7 +118,10 @@ export const Composer = ({ session, state, hub, act, move, showTools }: Props) =
   useEffect(() => {
     if (isWaiting) {
       whenRead(session).then(() => {
-        setFiles(draftOf(session).files) // some can have been read for this session before it was opened again
+        // They can have been read for this session before it was opened, or for one that it replaces.
+        const draft = draftOf(session)
+        setText(draft.text)
+        setFiles(draft.files)
         setWaiting(false)
       })
     }

@@ -44,6 +44,7 @@ export class ClaudeChat extends Chat {
   #unheard: string[] = [] // the messages that it did not take up yet
   #hasTaken = false // whether it took one up since its last result
   #log: { file: string; end: number } | null = null // of Claude Code, and up to where its entries are shown
+  #later: Any[] = [] // what the log said at the start of the time after it
   #loaded = Date.now() // what the log says up to then is shown, or belongs to the session that this one copies
 
   isOver(task: string) {
@@ -64,11 +65,10 @@ export class ClaudeChat extends Chat {
     const file = await findLog(claude ?? copied(this.session)?.id)
     if (file) {
       // What came after the program started is in the log of the program.
-      const { items, end } = await openHistory(file, started).catch(() => ({ items: [], end: 0 }))
+      const { items, later, end } = await openHistory(file, started).catch(() => ({ items: [], later: [], end: 0 }))
       this.all.list.unshift(...items)
-      // What comes next in a session that was copied does not belong here. After a restart, VS Code can have
-      // written beside the program that still runs, so then the log is read once more.
-      this.#log = claude && !started ? { file, end } : null
+      this.#log = claude ? { file, end } : null // what comes next in the other session does not belong here
+      this.#later = claude ? later : [] // VS Code can have written beside our program
     }
   }
 
@@ -78,7 +78,7 @@ export class ClaudeChat extends Chat {
     if (!file || isBusy()) {
       return false
     }
-    const { entries, end } = await readLog(file, this.#log?.end)
+    const { entries, end } = await readLog(file, this.#log?.end ?? 0)
     if (isBusy()) {
       return false
     }
@@ -92,7 +92,7 @@ export class ClaudeChat extends Chat {
       const time = Date.parse(entry.timestamp)
       return time > this.lastWork || (isOther(entry) && time > this.#loaded) // they can work at the same time
     }
-    for (const entry of entries.filter(isNew)) {
+    for (const entry of [...this.#later.splice(0), ...entries].filter(isNew)) {
       take(this.all, entry)
     }
     this.off('item', more)

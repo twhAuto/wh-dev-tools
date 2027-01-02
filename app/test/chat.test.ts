@@ -257,6 +257,7 @@ for (const isRestarted of [false, true]) {
       chat.resume()
       await chat.load(fs.statSync(path.join(chat.home, 'program/process.json')).mtimeMs)
     }
+    say('x'.repeat(5 * 1024 * 1024), 'sdk-cli') // so much can come until it is done
     await chat.answer(open(chat).id, { allow: true })
     await now(chat, 'idle')
     await chat.follow()
