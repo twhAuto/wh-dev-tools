@@ -113,6 +113,8 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
   #found: Found[] | null = null
   /** What is in the projects, by the folder that the owner added. */
   #searched = new Map<string, Search>()
+  #searching = new Map<string, Promise<void>>()
+  #lastSearch = 0
   #problem: string | null = null
   #runs: HubState['runs'] = []
   #helpers = new Map<string, Helpers>() // by session
@@ -189,7 +191,7 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     )
     repeat(
       () => PROJECTS,
-      async () => this.windows > 0 && this.readProjects(),
+      async () => this.windows > 0 && this.readProjects(true),
     )
     repeat(
       () => USAGE,
@@ -270,13 +272,16 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
   /** Every session but those of the assistant, latest first, with the repository in which it was started. */
   #rows(found: Found[]): { row: Row; repository: string; name: string }[] {
     const all = [...this.#sessions.values()]
-    // A session can have gone on in a terminal.
-    const logs = new Map(found.flatMap(({ sessions }) => sessions.map(({ id, last }) => [id, last])))
+    // A session can have gone on in a terminal, and its log also tells the repository of a worktree.
+    const logs = new Map(
+      found.flatMap(({ folder, sessions }) => sessions.map(({ id, last }) => [id, { folder, last }])),
+    )
     const own = all
       .filter(one => !one.isAssistant)
       .map(one => {
-        const last = Math.max(one.last, logs.get(one.claude ?? one.thread?.id ?? '') ?? 0)
-        return { row: { ...this.#row(one), last }, repository: one.project, name: nameOf(one) }
+        const log = logs.get(one.claude ?? one.thread?.id ?? '')
+        const last = Math.max(one.last, log?.last ?? 0)
+        return { row: { ...this.#row(one), last }, repository: log?.folder ?? one.project, name: nameOf(one) }
       })
       .filter(({ row }) => row.last > now() - SHOWN)
     const known = new Set(all.map(one => one.claude ?? one.thread?.id))
@@ -317,9 +322,11 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     }
   }
 
-  /** Look for the repositories in the projects, and for the sessions in the logs. */
-  async readProjects() {
-    const all = this.settings.roots.map(root => this.#search(root))
+  /** Look for the sessions in the logs, and for the repositories in the projects unless that was done just now. */
+  async readProjects(isAsked = false) {
+    const isDue = isAsked || Date.now() - this.#lastSearch > PROJECTS
+    const all = isDue ? this.settings.roots.map(root => this.#search(root)) : []
+    this.#lastSearch = isDue ? Date.now() : this.#lastSearch
     try {
       this.#found = await readProjects(home)
       this.#problem = null
@@ -331,8 +338,15 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     this.change()
   }
 
-  async #search(root: string) {
-    this.#searched.set(root, await search(root))
+  /** Search a project, once at a time. */
+  #search(root: string) {
+    const searching =
+      this.#searching.get(root) ??
+      search(root)
+        .then(found => void this.#searched.set(root, found))
+        .finally(() => this.#searching.delete(root))
+    this.#searching.set(root, searching)
+    return searching
   }
 
   /** Add a folder as a project. Nothing in it is changed. */

@@ -285,7 +285,7 @@ export class Web {
       return undefined
     },
     look: async () => {
-      await Promise.all([this.#hub.readProjects(), this.#hub.checkTools(), this.#hub.readUsage()])
+      await Promise.all([this.#hub.readProjects(true), this.#hub.checkTools(), this.#hub.readUsage()])
       return undefined
     },
   }

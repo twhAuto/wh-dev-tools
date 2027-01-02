@@ -78,6 +78,14 @@ test('a repository whose data is elsewhere counts, too', async () => {
   assert.deepEqual((await search(at('shop'))).repositories, [at('shop/milk')])
 })
 
+test('a link in place of the data counts as it does for Git', async () => {
+  const milk = repository('milk')
+  fs.symlinkSync(path.join(milk, '.git'), path.join(folder('shop/linked'), '.git'))
+  fs.symlinkSync(at('nowhere'), path.join(folder('shop/broken'), '.git'))
+  const inside = repository('shop/broken/inside')
+  assert.deepEqual((await search(at('shop'))).repositories.sort(), [inside, at('shop/linked')])
+})
+
 test('a project with too many folders says so, and shows the nearest repositories', async () => {
   const near = repository('shop/milk')
   repository('shop/a/far')
@@ -162,6 +170,37 @@ test('a repository that the owner also added itself is there once, and equal nam
     ['shop', null],
     ['shop/milk', null],
   ])
+})
+
+test('a session that was started here in a worktree belongs to its repository, too', async () => {
+  const [milk, beside] = [repository('shop/milk'), folder('trees')]
+  const tree = worktree(milk, 'trees/milk-2')
+  const hub = await open()
+  await hub.addProject(milk)
+  await hub.addProject(beside)
+  const id = hub.newSession(tree)
+  assert.equal(await hub.send(id, 'hello', { trusts: tree }), null)
+  const chat = await hub.chat(id)
+  await until(() => chat.state().is === 'idle' && chat.session.claude)
+  logged({ id: CLAUDE, folder: tree, of: milk })
+  await hub.readProjects()
+  assert.deepEqual(sorted(hub), [{ milk: ['hello'], trees: [] }, []])
+})
+
+test('a project is searched again only when that is due or asked for, and once at a time', async () => {
+  const shop = folder('shop')
+  const hub = await open()
+  await hub.addProject(shop)
+  await hub.readProjects()
+  const names = () => hub.state().projects?.map(({ name }) => name)
+  repository('shop/milk')
+  await hub.readProjects() // as for each chat that a window opens
+  assert.deepEqual(names(), ['shop'])
+  await Promise.all([hub.readProjects(true), hub.readProjects(true)])
+  assert.deepEqual(names(), ['milk', 'shop'])
+  fs.rmSync(at('shop/milk'), { recursive: true })
+  await hub.readProjects(true)
+  assert.deepEqual(names(), ['shop'])
 })
 
 test('the owner moves a session to another project, and that lasts', async () => {

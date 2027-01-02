@@ -79,7 +79,7 @@ const inOrder = (nodes: Node[]) => {
   return [...nodes].sort((a, b) => first(a) - first(b))
 }
 
-export const inAll = (nodes: Node[]) => {
+const inAll = (nodes: Node[]) => {
   const busy = nodes.filter(isBusy).length
   return busy ? `${busy} ${busy === 1 ? 'session' : 'sessions'} at work` : 'nothing is at work'
 }

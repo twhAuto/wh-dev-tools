@@ -2,7 +2,7 @@
 import { useId, useState } from 'react'
 
 import type { HubState, Project } from '../shared/types.ts'
-import { age, inAll, inside, lastIn, outermost, projectNode } from './tree.ts'
+import { age, inside, lastIn, outermost, projectNode } from './tree.ts'
 
 const FEW = 8 // more repositories are folded away
 
@@ -39,7 +39,7 @@ export const AddProject = ({
             event.preventDefault()
             if (folder.trim()) {
               addThis(folder).then(
-                () => setFolder(''),
+                () => setFolder(now => (now === folder ? '' : now)), // the next one can be there already
                 () => {}, // the window says what is wrong, and the owner can correct it
               )
             }
@@ -96,7 +96,7 @@ const One = ({ hub, project, show, start, remove }: Omit<Props, 'add'> & { proje
   const some = isAll ? repositories : repositories.slice(0, FEW)
   const last = lastIn(all, project)
   const about = (one: Project) =>
-    one.sessions.length > 0 ? `${inAll(projectNode(hub, one).inside)}, used ${age(one.last)} ago` : 'no sessions yet'
+    one.sessions.length > 0 ? `${projectNode(hub, one).about}, used ${age(one.last)} ago` : 'no sessions yet'
   return (
     <section className="card" aria-label={name}>
       <div className="line">

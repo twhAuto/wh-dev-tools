@@ -784,6 +784,23 @@ test('the main page starts with adding a project, and suggests folders with sess
   await user.type(field, 's{Enter}')
   expect(last()).toEqual({ action: 'add', body: { folder: '/pots' } })
   await waitFor(() => expect(field.value).toBe(''))
+  // The next folder can be there before the answer for the last one.
+  let answer = () => {}
+  const real = fetch
+  vi.stubGlobal('fetch', async (...all: Parameters<typeof fetch>) => {
+    await new Promise<void>(resolve => {
+      answer = resolve
+    })
+    return real(...all)
+  })
+  await user.type(field, '/cup{Enter}')
+  await user.clear(field)
+  await user.type(field, '/lid')
+  await act(async () => answer())
+  await waitFor(() => expect(last()).toEqual({ action: 'add', body: { folder: '/cup' } }))
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+  expect(field.value).toBe('/lid')
+  vi.stubGlobal('fetch', real)
   // The page stays ready for another one, and the list only offers it.
   await say({ type: 'hub', hub: HUB })
   expect(field.isConnected).toBe(true)
@@ -836,7 +853,10 @@ test('a session is moved to another project from its chat, but the assistant has
   expect(screen.queryByRole('dialog', { name: 'Project' })).toBeNull()
   await say({ type: 'hub', hub: { ...HUB, projects: [project('/milk', null)], others: sessions } })
   expect(button().textContent).toBe('No project')
-  await say({ type: 'hub', hub: { ...HUB, assistant: sessions[0] } })
+  await say({ type: 'hub', hub: { ...HUB, assistant: sessions[0], projects: [project('/milk', null)] } })
+  expect(screen.queryByRole('button', { name: 'Project' })).toBeNull()
+  // An earlier assistant is in no list.
+  await say({ type: 'hub', hub: { ...HUB, projects: [project('/milk', null)] } })
   expect(screen.queryByRole('button', { name: 'Project' })).toBeNull()
 })
 

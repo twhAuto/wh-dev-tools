@@ -79,9 +79,9 @@ tickets nor Git. The app finds the repositories in it, up to five levels below, 
 project. You can start a session in the project itself and in each repository.
 
 - What is inside a repository belongs to it. So a project that is a repository itself holds no others.
-- The search follows no links and leaves out hidden folders and those that hold no work of yours, such as
-  `node_modules`. It runs every two minutes while a window is open, and with **Look again**. It stops after
-  5,000 folders, and the main page then says so.
+- The search follows no links to other folders, and leaves out hidden folders and those that hold no work of
+  yours, such as `node_modules`. It runs every two minutes while a window is open, and when you press
+  **Look again**. It stops after 5,000 folders, and the main page then says so.
 - If you also add a repository or folder inside a project, it has a place of its own beside that project.
 - **Remove** only takes a project out of the list. Its folder and its sessions stay, and come back when you
   add it again.
@@ -94,9 +94,9 @@ changes only the list: the session still works in the same folder, and keeps its
 **Other sessions** holds those from folders outside all projects. You can open them there, and move them into
 a project. The app suggests their folders when you add a project.
 
-The list shows what was used in the last 30 days. Of the sessions that were never used in the app, it shows
-the latest eight of each repository, or of each folder outside one. You find the others in Claude Code and
-Codex.
+The list shows what was used in the last 30 days: every session that you used in the app, and those among the
+latest eight of each repository that you used only in Claude Code or Codex. A folder outside a repository
+counts like one. You find older ones in Claude Code and Codex.
 
 ### Choose who answers
 
@@ -224,7 +224,7 @@ Apart from that, the chats of programs that have ended are only in the logs of t
 agents, the app asks the network for one thing: the newest version of each agent, every six hours and
 when you press **Look again**. The sessions of folders that the
 [task records](task-records.md#privacy) leave out are not in the list, except for those that you started or
-went on with in the app.
+went on with in the app. A repository among them is listed by its name if it is in a project that you added.
 
 ## Who can use it
 

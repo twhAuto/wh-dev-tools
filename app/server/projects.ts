@@ -15,11 +15,11 @@ export type Search = { repositories: string[]; problem: string | null }
 /** Whether a folder is a repository or the worktree of one. An empty `.git` folder makes none. */
 const gitIn = async (folder: string) => {
   const git = path.join(folder, '.git')
-  const text = await fs.readFile(git, 'utf8').catch(() => null)
-  if (text !== null) {
-    return WORKTREE.test(text) ? 'worktree' : 'repository' // its data can also be elsewhere
+  const found = await fs.stat(git).catch(() => null) // it can be a link, which Git follows too
+  if (found?.isFile()) {
+    return WORKTREE.test(await fs.readFile(git, 'utf8').catch(() => '')) ? 'worktree' : 'repository' // with data elsewhere
   }
-  return (await fs.stat(path.join(git, 'HEAD')).catch(() => null)) ? 'repository' : null
+  return found?.isDirectory() && (await fs.stat(path.join(git, 'HEAD')).catch(() => null)) ? 'repository' : null
 }
 
 /** Find the repositories in a folder, unless it is one itself. What is inside a repository belongs to it. */

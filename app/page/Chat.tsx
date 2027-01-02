@@ -79,8 +79,9 @@ export const Chat = ({ shown, items, state, hub, tree, open, continueHere, move,
   const isChat = state.kind === 'chat'
   const from = isChat ? (state.from ?? 'hub') : null
   const above = tree ? pathTo(tree, shown).slice(0, -1) : []
-  // The assistant leads the work in all projects, so it is in none.
-  const session = isChat && 'session' in shown && shown.session !== hub.assistant?.id ? shown.session : null
+  // An assistant leads the work in all projects, so it is listed in none.
+  const session = isChat && 'session' in shown ? shown.session : null
+  const isListed = session && (projectWith(hub, session) || hub.others.some(({ id }) => id === session))
   return (
     <main className={from ?? (state as WorkerState).agent}>
       <Head>
@@ -100,7 +101,7 @@ export const Chat = ({ shown, items, state, hub, tree, open, continueHere, move,
             ))}
           </nav>
         )}
-        {session && hub.projects && hub.projects.length > 0 && <Place {...{ hub, session, act }} />}
+        {isListed && hub.projects && hub.projects.length > 0 && <Place {...{ hub, session, act }} />}
         <h1>{state.name ?? 'New session'}</h1>
         {from && <Mark of={from} name={`${KINDS[from]} session`} />}
         {from === (isChat ? 'hub' : null) && <Mark of={state.agent} />}
