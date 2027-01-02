@@ -34,8 +34,8 @@ at once.
 
 ## Use it
 
-**Overview** shows everything that Agent Hub leads as one tree. Each agent stands below the one that
-started it, and a click opens it:
+**Overview** is the main page: your [projects](#projects), and below them everything that Agent Hub leads
+as one tree. Each agent stands below the one that started it, and a click opens it:
 
 | Layer | What it is | Who starts it |
 | --- | --- | --- |
@@ -45,9 +45,9 @@ started it, and a click opens it:
 
 The page of a **project** shows the same tree for its own sessions, with those that were never opened
 in the app and the repositories inside it. Beside it is what is
-[open in the project](#see-what-is-open-in-a-project). Click the name of a project in the list to open
-its page, and the rest of its line to fold its sessions. **←**, beside the title of each page, goes back
-to what you had open before, as do the back button of your mouse and Alt+←.
+[open in the project](#see-what-is-open-in-a-project). Click a name in the list on the left to open its
+page, and the rest of its line to fold its sessions. **←**, beside the title of each page, goes back to
+what you had open before, as do the back button of your mouse and Alt+←.
 
 Each row says how its agent is doing and for how long. What is at work is always shown. Of those that
 are done, the older ones are folded away. Claude, Codex, Antigravity and Grok each have a colour, which
@@ -55,11 +55,9 @@ is the same everywhere and always stands beside the name. A session that you sta
 colour of Agent Hub at its edge, whichever agent answers in it.
 
 **On the left** are the assistant, which leads the work in all projects, and your projects with their
-sessions. **+** starts a session, and **Another folder…** starts one anywhere else: a project needs
-neither tickets nor Git. A session is listed under the folder in which it started, and repositories
-are shown inside the folder that holds them if a session started there.
+sessions. **+** starts a session.
 
-In each project, the sessions stand under the name of the program in which they were started. The open
+In each project and repository, the sessions stand under the name of the program in which they were started. The open
 session has that name next to its title. It stays the same when you go on with a session in the app:
 
 | Name | Where it was started | What your first message in the app does |
@@ -79,6 +77,34 @@ Pictures are shown where they belong: those that you sent, those that an agent l
 and those that it shows you in an answer. A click makes one larger. They can be PNG, JPEG, GIF or WebP files of
 up to 20 MB on this computer. A picture on the internet stays a link. You can ask an agent to show you one: it
 knows how, except in a session that was started in Codex.
+
+### Projects
+
+A project is a folder that you add, on the main page or with **Add a project…** in the list. It needs neither
+tickets nor Git. The app finds the repositories in it, up to five levels below, and lists each inside the
+project. You can start a session in the project itself and in each repository.
+
+- What is inside a repository belongs to it. So a project that is a repository itself holds no others.
+- The search does not go into folders that are links, hidden, or hold no work of yours, such as
+  `node_modules`. A repository whose `.git` is a link is found like any other. The search runs every two
+  minutes while a window is open, and when you press **Look again**. It stops after 5,000 folders, and the
+  main page then says so.
+- If you also add a repository or folder inside a project, it has a place of its own beside that project.
+- **Remove** only takes a project out of the list. Its folder and its sessions stay, and come back when you
+  add it again.
+
+The app sorts all sessions into the projects, also those from Claude Code and Codex. Each belongs to the
+repository or else the project that holds its folder, and one in a worktree to the repository of that
+worktree, unless you added the worktree itself or a folder in it as a project. To list an open session
+elsewhere, choose another project or repository above its chat. That changes only the list: the session
+still works in the same folder, and keeps its log.
+
+**Other sessions** holds those from folders outside all projects. You can open them there, and move them into
+a project. The app suggests their folders when you add a project.
+
+The list shows what was used in the last 30 days: every session that you used in the app, and those among the
+latest eight of each repository that you used only in Claude Code or Codex. A folder outside a repository
+counts like one. You find older ones in Claude Code and Codex.
 
 ### Choose who answers
 
@@ -126,21 +152,24 @@ gets pictures as files, so it can use one in the project.
 
 ### See what is open in a project
 
-The page of a project lists its open pull requests and tickets, each with a link to the page where you
-work on it. The app changes neither of them.
+The page of a project lists the open pull requests and tickets of the project and of all repositories in it.
+The page of a repository lists only its own. Each has a link to the page where you work on it. The app
+changes neither of them.
 
 - **Pull requests** are those of the GitHub repository that the folder has as its `origin`. Those that are
-  ready come first, then the drafts, each with its checks and whether it has conflicts. A project that is
-  not on GitHub has no such list.
+  ready come first, then the drafts, each with its checks and whether it has conflicts. A project without
+  a repository on GitHub has no such list.
 - **Tickets** come from a Notion database. **Choose where they are** shows the databases that you can see,
-  and the app remembers your choice for this project. A ticket is open unless its status says that it is
-  done. Work under way comes first, and a status such as Backlog or On Hold is folded. The app finds out
-  by itself which columns hold the status, the ID and the priority: the status is a column of that type or a
-  select named Status, and the priority a select named Priority.
+  and the app remembers your choice for this project or repository. A list that several repositories share
+  is there once, with their names. A ticket is open unless its status says that it is done. Work under way
+  comes first, and a status such as Backlog or On Hold is folded. The app finds out by itself which columns
+  hold the status, the ID and the priority: the status is a column of that type or a select named Status,
+  and the priority a select named Priority.
 
-The lists follow within a minute, and at once when you come back to the window. Nothing is asked while the
-window is hidden or shows something else, and no model is used. The lists need GitHub's command `gh` and
-Notion's command `ntn`, which [Agents and limits](#agents-and-limits) shows below the agents.
+The lists follow within a minute, and at once when you come back to the window. One that cannot be read
+says why and keeps what was known. Nothing is asked while the window is hidden or shows something else, and
+no model is used. The lists need GitHub's command `gh` and Notion's command `ntn`, which
+[Agents and limits](#agents-and-limits) shows below the agents.
 
 ### Look at the work
 
@@ -184,6 +213,11 @@ The same buttons are there for Notion's `ntn`. Without a keychain on the compute
 app always uses that. The sign-in lets a program do in Notion what you can do. GitHub's `gh` is
 installed and updated as [its page](https://cli.github.com) says, and the app only offers to sign in.
 
+The app reads pull requests with your own sign-in to GitHub. Some computers have a script named `gh` that
+signs agents in as a bot and hands everything else on to the real command. The app looks past such a script,
+and the agents still use it. If the computer has no other `gh`, the app uses the script, too, and shows only
+what the bot can see.
+
 An agent cannot be updated while it is at work in the app or the task runner. Claude Code is compared
 with the stable version if you chose that in its settings.
 
@@ -224,15 +258,16 @@ Everything stays on this computer, in `~/agent-hub`, which only you can read:
 | `pictures` | the pictures that tools gave to the agents in the chats that are open; the app deletes them when it starts and ends |
 | `sessions/<id>/chat.md` | what was said with Antigravity or Grok, once another agent goes on with it |
 | `sessions/<id>/program` | all that a running program reads and writes; the app deletes it when the program has ended |
-| `app.json` | your settings, the folders you trust, and where the tickets of each project are |
+| `app.json` | your settings, your projects, where the tickets of each are, which sessions you moved, and the folders you trust |
 | `usage.jsonl` | what was used of each limit, for 60 days |
 
 Apart from that, the chats of programs that have ended are only in the logs of the agents. Besides the
 agents, the app asks the network for two things: what is open in the project whose page you look at, and
 the newest version of each command, every six hours and when you press **Look again**. It then also asks
-GitHub and Notion whether you are still signed in. Folders that the
-[task records](task-records.md#privacy) leave out are not in the list, except for sessions that you
-started or went on with in the app.
+GitHub and Notion whether you are still signed in. The sessions of folders that the
+[task records](task-records.md#privacy) leave out are not in the list, except for those that you started or
+went on with in the app. A repository among them is listed with its name and folder if it is in a project
+that you added.
 
 ## Who can use it
 
@@ -258,7 +293,8 @@ plain text, runs no script but its own, and loads nothing from other addresses.
 | --- | --- |
 | `app/server/open.ts`, `main.ts` | the command, and the program behind the window |
 | `app/server/web.ts` | who may ask, and everything the page can ask for |
-| `app/server/hub.ts` | the sessions, the projects, trust and limits |
+| `app/server/hub.ts` | the sessions and the projects they are in, trust and limits |
+| `app/server/projects.ts` | the search for repositories, and which project a session belongs to |
 | `app/server/chat.ts` | one chat: when its program starts and ends, and what the page sees of it |
 | `app/server/pictures.ts` | the pictures from tools and files; the chat only names them, and the page asks for each when it is in sight |
 | `app/server/claude.ts`, `codex.ts`, `acp.ts` | what a chat sends to its agent, and what follows from each answer; Antigravity and Grok both speak the Agent Client Protocol |

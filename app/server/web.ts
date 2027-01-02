@@ -208,7 +208,19 @@ export class Web {
 
   #actions: Record<string, (body: Body) => Promise<object | undefined | null> | object | undefined> = {
     new: body => ({ session: this.#hub.newSession(text(body, 'project')) }),
-    open: body => ({ session: this.#hub.openLog(text(body, 'project'), text(body, 'log')) }),
+    open: body => ({ session: this.#hub.openLog(text(body, 'log')) }),
+    add: async body => {
+      await this.#hub.addProject(text(body, 'folder'))
+      return undefined
+    },
+    remove: body => {
+      this.#hub.removeProject(text(body, 'project'))
+      return undefined
+    },
+    move: body => {
+      this.#hub.moveSession(text(body, 'session'), text(body, 'project'))
+      return undefined
+    },
     continue: async body => ({ session: await this.#hub.continueHere(text(body, 'session')) }),
     assistant: body => ({ session: this.#hub.openAssistant(body.isNew === true) }),
     send: body => {
@@ -274,7 +286,7 @@ export class Web {
       return undefined
     },
     look: async () => {
-      await Promise.all([this.#hub.readProjects(), this.#hub.checkTools(), this.#hub.readUsage()])
+      await Promise.all([this.#hub.readProjects(true), this.#hub.checkTools(), this.#hub.readUsage()])
       return undefined
     },
   }

@@ -129,9 +129,14 @@ export const App = () => {
   }
   const start = (action: 'new' | 'open' | 'assistant' | 'continue', body: object = {}) =>
     act(call<{ session: string }>(action, body).then(({ session }) => show({ session })))
+  const add = (folder: string) => {
+    const adding = call('add', { folder })
+    act(adding)
+    return adding
+  }
   const openFile = (href: string) => act(call('file', { ...shown, href }))
   const tree = shown && treeOf(hub, shown)
-  const open = ({ shown: to, log }: Node) => (to ? show(to) : log && start('open', log))
+  const open = ({ shown: to, log }: Node) => (to ? show(to) : log && start('open', { log }))
   return (
     <WithFiles open={openFile} load={loadPicture}>
       <div className={shown && project === null ? 'app' : 'app wide'}>
@@ -140,12 +145,20 @@ export const App = () => {
           shown={shown}
           show={show}
           start={start}
+          add={add}
           look={() => act(call('look'))}
           showTools={() => setTools(true)}
         />
         <Back value={steps > 0 ? () => history.back() : null}>
           {!shown ? (
-            <Overview hub={hub} open={open} />
+            <Overview
+              hub={hub}
+              open={open}
+              show={show}
+              start={start}
+              add={add}
+              remove={one => act(call('remove', { project: one }))}
+            />
           ) : project !== null ? (
             <ProjectPage
               hub={hub}

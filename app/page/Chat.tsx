@@ -8,7 +8,42 @@ import { Head } from './Head.tsx'
 import { ItemView } from './Items.tsx'
 import { KINDS } from './List.tsx'
 import { Mark } from './Mark.tsx'
-import { type Node, pathTo } from './tree.ts'
+import { Choice, Menu } from './Menu.tsx'
+import { type Node, inside, outermost, pathTo, projectWith } from './tree.ts'
+
+/** The project under which a session is listed, and a way to another one. */
+const Place = ({ hub, session, act }: { hub: HubState; session: string } & Pick<Props, 'act'>) => {
+  const all = hub.projects ?? []
+  const own = projectWith(hub, session)
+  return (
+    <Menu
+      label="Project"
+      title="The project under which this session is listed"
+      name={own?.name ?? 'No project'}
+      isBelow
+    >
+      {close => (
+        <>
+          <p className="hint">List this session under another project. The folder in which it works stays the same.</p>
+          {outermost(all)
+            .flatMap(root => [root, ...inside(all, root)])
+            .map(({ name, folder }) => (
+              <Choice
+                key={folder}
+                name={name}
+                about={folder}
+                isChosen={folder === own?.folder}
+                choose={() => {
+                  close()
+                  act(call('move', { session, project: folder }))
+                }}
+              />
+            ))}
+        </>
+      )}
+    </Menu>
+  )
+}
 
 const LAYERS = { worker: 'Worker', helper: 'Sub-agent' }
 const NEAR = 80 // pixels from the end that still count as the end
@@ -44,6 +79,9 @@ export const Chat = ({ shown, items, state, hub, tree, open, continueHere, move,
   const isChat = state.kind === 'chat'
   const from = isChat ? (state.from ?? 'hub') : null
   const above = tree ? pathTo(tree, shown).slice(0, -1) : []
+  // An assistant leads the work in all projects, so it is listed in none.
+  const session = isChat && 'session' in shown ? shown.session : null
+  const isListed = session && (projectWith(hub, session) || hub.others.some(({ id }) => id === session))
   return (
     <main className={from ?? (state as WorkerState).agent}>
       <Head>
@@ -63,6 +101,7 @@ export const Chat = ({ shown, items, state, hub, tree, open, continueHere, move,
             ))}
           </nav>
         )}
+        {isListed && hub.projects && hub.projects.length > 0 && <Place {...{ hub, session, act }} />}
         <h1>{state.name ?? 'New session'}</h1>
         {from && <Mark of={from} name={`${KINDS[from]} session`} />}
         {from === (isChat ? 'hub' : null) && <Mark of={state.agent} />}

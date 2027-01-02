@@ -114,7 +114,17 @@ export type Helper = {
   state: 'working' | 'done' | 'stopped'
   about: string
 }
-export type Project = { name: string; folder: string; last: number; sessions: Row[] }
+export type Project = {
+  name: string
+  folder: string
+  /** The project that the owner added and in which this repository is, or null when they added this one. */
+  root: string | null
+  /** When a session was last used in it, or 0. */
+  last: number
+  sessions: Row[]
+  /** Why not all that is in it may be shown. */
+  problem: string | null
+}
 export type Part = { name: string; agent: Agent; state: string; about: string; reason: string }
 export type Run = {
   name: string
@@ -150,6 +160,11 @@ export type Usage = {
 export type HubState = {
   assistant: Row | null
   projects: Project[] | null
+  /** The sessions that are in none of the projects. */
+  others: Row[]
+  /** Folders with such sessions, which the owner may want to add. */
+  suggested: string[]
+  /** Why the earlier sessions are missing. */
   problem: string | null
   runs: Run[]
   tools: Tool[]
@@ -173,8 +188,12 @@ export type Pull = {
   hasConflicts: boolean
   checks: 'passed' | 'failed' | 'running' | null
 }
-/** The repository is owner/name, or null when the project has none on GitHub. */
-export type Pulls = { repository: string | null; pulls: Pull[]; isAll: boolean }
+/** One of the lists on the page of a project. The problem is why it cannot be read now. */
+export type Listed<T> = { id: string; open: T[]; isAll: boolean; problem: string | null }
+/** The open pull requests of one repository, which has its owner/name as ID. */
+export type PullList = Listed<Pull>
+/** Those of the project itself and of the repositories in it, as far as they are on GitHub. */
+export type Pulls = { lists: PullList[] }
 
 /** Where a ticket system keeps the tickets of a project. */
 export type Backlog = { system: 'notion'; id: string; name: string }
@@ -187,7 +206,10 @@ export type Ticket = {
 }
 /** `isLater` is for a status such as Backlog, which nobody works on yet. */
 export type TicketGroup = { status: string | null; isLater: boolean; tickets: Ticket[] }
-export type Tickets = { backlog: Backlog | null; groups: TicketGroup[]; isAll: boolean }
+/** What is open in one backlog, and the repositories in the project that have their tickets there. */
+export type TicketList = Listed<TicketGroup> & { name: string; repositories: string[] }
+/** `backlog` is that of the project itself. Each list is there once, also when several repositories share it. */
+export type Tickets = { backlog: Backlog | null; lists: TicketList[] }
 
 /** The lines of the event stream. */
 export type Event =

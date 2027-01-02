@@ -8,8 +8,8 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { readModels } from '../../extension/lib/chat.js'
 import type { Tool } from '../shared/types.ts'
 import { readAntigravityModels, readGrokModels } from './acp.ts'
-import { ask, openTerminal, which } from './computer.ts'
-import { NotReady, askService } from './services.ts'
+import { ask, openTerminal, quoted, which } from './computer.ts'
+import { NotReady, askService, findGitHub } from './services.ts'
 import { readCodex } from './usage.ts'
 
 const LAST_WORDS = 1500
@@ -119,7 +119,10 @@ const KINDS: Kind[] = [
     command: 'gh',
     // Linux installs and updates it with everything else.
     install: null,
-    signIn: 'gh auth login',
+    get signIn() {
+      const file = findGitHub()
+      return `${!file || file === which('gh') ? 'gh' : quoted(file)} auth login`
+    },
     update: null,
     newest: async () => '',
     isSignedIn: () => isReady('github', 'api', 'rate_limit'),
@@ -137,6 +140,8 @@ const KINDS: Kind[] = [
     talks: file => ask([file, '--version']),
   },
 ]
+
+const fileOf = ({ id, command }: Kind) => (id === 'github' ? findGitHub() : which(command))
 
 const isOlder = (version: string, newest: string) => version.localeCompare(newest, 'en', { numeric: true }) < 0
 
@@ -178,7 +183,7 @@ export class Tools {
   }
 
   async #check(kind: Kind, isLast = false) {
-    const file = which(kind.command)
+    const file = fileOf(kind)
     const [version, newest, isSignedIn] = await Promise.all([
       file
         ? ask([file, '--version']).then(
@@ -230,7 +235,7 @@ export class Tools {
     let said: Tool['said']
     try {
       await ask(['bash', '-c', `set -o pipefail; ${next.command}`], { seconds: 600 })
-      const file = which(kind.command)
+      const file = fileOf(kind)
       if (!file) {
         throw new Error(`It was installed, but the command ${kind.command} is not in the PATH of Agent Hub yet.`)
       }

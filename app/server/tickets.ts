@@ -1,7 +1,7 @@
-// The open tickets of a project. Each ticket system says which backlogs there are and what is open in one.
-// Notion is the only one so far; another one needs an entry in SYSTEMS.
-import type { Backlog, Ticket, TicketGroup } from '../shared/types.ts'
-import { askService } from './services.ts'
+// The open tickets of a project and of the repositories in it. Each ticket system says which backlogs there
+// are and what is open in one. Notion is the only one so far; another one needs an entry in SYSTEMS.
+import type { Backlog, Ticket, TicketGroup, TicketList } from '../shared/types.ts'
+import { askService, readList } from './services.ts'
 
 type System = {
   backlogs: () => Promise<Backlog[]>
@@ -96,14 +96,27 @@ export const readBacklogs = async () =>
   (await Promise.all(Object.values(SYSTEMS).map(system => system.backlogs()))).flat()
 
 /** What is open in a backlog: a group for each status, work under way first. */
-export const readTickets = async ({ system, id }: Backlog) => {
+const ticketsIn = async ({ system, id }: Backlog) => {
   const { tickets, isAll } = await SYSTEMS[system].open(id)
   const placeOf = (status: string | null) => {
     const place = ORDER.findIndex(one => one.test(status ?? ''))
     return LATER.test(status ?? '') ? ORDER.length + 1 : place < 0 ? ORDER.length : place
   }
-  const groups = [...Map.groupBy(tickets, one => one.status)]
+  const open = [...Map.groupBy(tickets, one => one.status)]
     .map(([status, all]): TicketGroup => ({ status, isLater: LATER.test(status ?? ''), tickets: all }))
     .sort((a, b) => placeOf(a.status) - placeOf(b.status))
-  return { groups, isAll }
+  return { open, isAll }
+}
+
+/** Each backlog of a project once: first its own, then those of the repositories in it, by their names. */
+export const readTickets = (own: Backlog | null, others: { name: string; backlog: Backlog }[]) => {
+  const sorted = others.toSorted((a, b) => a.backlog.name.localeCompare(b.backlog.name) || a.name.localeCompare(b.name))
+  const all = [...(own ? [{ name: null, backlog: own }] : []), ...sorted]
+  const read = async (users: typeof all): Promise<TicketList> => {
+    const [{ backlog }] = users
+    const repositories = users.flatMap(({ name }) => name ?? [])
+    const { id, name } = backlog
+    return { id, name, repositories, ...(await readList(ticketsIn(backlog))) }
+  }
+  return Promise.all([...Map.groupBy(all, ({ backlog }) => backlog.id).values()].map(read))
 }
