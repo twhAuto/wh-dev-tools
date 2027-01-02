@@ -180,7 +180,11 @@ test('an earlier session goes on in its folder, or in the project when that is g
     const chat = await hub.chat(id)
     assert.deepEqual([chat.session.claude, chat.session.folder, chat.session.name], [session, project, 'Old'])
     assert.equal(hub.openLog(project, session), id) // the same one
+    assert.equal(chat.state().from, 'claude')
   }
+  const chat = await hub.chat(hub.openLog(project, sessions[0]))
+  await hub.send(chat.session.id, 'hello', { trusts: project })
+  assert.equal(chat.state().from, null) // it is a session of Agent Hub from here on
   assert.equal(rows(hub).length, 2) // each is listed once
   assert.throws(() => hub.openLog(project, 'unknown'), /no longer in the list/)
 })

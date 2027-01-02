@@ -94,7 +94,16 @@ test('an answer streams in and is shown once', async () => {
   )
   assert.equal(chat.session.claude, CLAUDE)
   assert.deepEqual(chat.state(), {
-    ...{ kind: 'chat', is: 'idle', name: 'hello', folder: project, mode: 'manual', model: null, models: MODELS },
+    ...{
+      kind: 'chat',
+      from: null,
+      is: 'idle',
+      name: 'hello',
+      folder: project,
+      mode: 'manual',
+      model: null,
+      models: MODELS,
+    },
   })
 })
 

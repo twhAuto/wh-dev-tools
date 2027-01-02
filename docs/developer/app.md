@@ -36,8 +36,13 @@ at once.
 
 **On the left** are the assistant, which leads the work in all projects, and your projects with their
 sessions. **+** starts a session, and **Another folder…** starts one anywhere else: a project needs
-neither tickets nor Git. Earlier sessions from the terminal and VS Code are listed, too. A Claude
-session goes on where it stopped. For a Codex session, a new Claude session reads its log first.
+neither tickets nor Git. A session is listed under the folder in which it started, and repositories
+are shown inside the folder that holds them if a session started there.
+
+Earlier sessions from the terminal and VS Code are listed, too. What you write in one of Claude Code
+goes on in that same session: it knows all that was said, and your messages are also there when you
+open it in the terminal or VS Code again. For a Codex session, a new Claude session reads its log
+first. The page says which of the two it is before your first message.
 
 **In the middle** is the chat. Below it you choose the model and how often the session asks before it
 changes a file or runs a command. **Allow for this chat** is forgotten when the session's program

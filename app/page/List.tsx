@@ -90,11 +90,21 @@ export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
   const isShown = (row: Row) => shown !== null && 'session' in shown && shown.session === row.id
   const updates = hub.tools.filter(({ next }) => next).length
   const used = hub.usage.filter(one => one.used >= 1)
+  const projects = hub.projects ?? []
+  const around = (one: Project) => projects.find(({ folder }) => folder === one.folder.replace(/\/[^/]*$/, ''))
+  const outermost = (one: Project): Project => {
+    const outer = around(one)
+    return outer ? outermost(outer) : one
+  }
+  const inside = (project: Project) => projects.filter(one => around(one) === project)
+  const isOpen = (project: Project): boolean =>
+    project.sessions.some(row => isShown(row) || (row.is && row.is !== 'idle')) || inside(project).some(isOpen)
+  const lastIn = (project: Project): number => Math.max(project.last, ...inside(project).map(lastIn))
   const group = (project: Project) => (
-    <details key={project.folder} open={project.sessions.some(row => isShown(row) || (row.is && row.is !== 'idle'))}>
+    <details key={project.folder} open={isOpen(project)}>
       <summary title={project.folder}>
         <span className="name">{project.name}</span>
-        <span className="hint">{age(project.last)}</span>
+        <span className="hint">{age(lastIn(project))}</span>
         <button
           type="button"
           aria-label={`New session in ${project.name}`}
@@ -116,6 +126,7 @@ export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
         />
       ))}
       {project.sessions.length === 0 && <p className="hint">No sessions yet.</p>}
+      {inside(project).map(group)}
     </details>
   )
   return (
@@ -150,7 +161,7 @@ export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
       <div className="projects">
         {hub.problem && <p className="error">The projects could not be read: {hub.problem}</p>}
         {!hub.projects && !hub.problem && <p className="hint">Reading the projects…</p>}
-        {hub.projects?.map(group)}
+        {[...new Set(projects.map(outermost))].map(group)}
         {hub.projects && <Other start={start} />}
       </div>
       <div className="limits">

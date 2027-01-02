@@ -48,6 +48,8 @@ export type Item =
 /** What is shown in the middle: a chat, or a worker, which takes no messages. */
 export type ChatState = {
   kind: 'chat'
+  /** Whose earlier session this is, until the first message from here. */
+  from: Agent | null
   is: Is
   name: string | null
   folder: string

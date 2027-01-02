@@ -159,6 +159,9 @@ summary {
   background: none;
   border: 0;
 }
+.projects details > details {
+  margin-left: 14px;
+}
 summary:hover,
 .row:hover {
   background: var(--raised);

@@ -11,6 +11,12 @@ const STATES = {
   background: 'A command is still running',
   waiting: 'Needs your answer',
 }
+const FROM = {
+  claude:
+    'This is an earlier Claude Code session. Your message goes on in the same session, which knows all that was said. For something new, start a session with + instead.',
+  codex:
+    'This is an earlier Codex session. Your message starts a new Claude Code session, which reads the Codex log first.',
+}
 const NEAR = 80 // pixels from the end that still count as the end
 
 type Props = { shown: Shown; items: Item[]; state: ShownState; act: (doing: Promise<unknown>) => void }
@@ -83,6 +89,7 @@ const Composer = ({ session, state, act }: { session: string; state: ChatState; 
   return (
     <footer>
       {asked && <Question ask={asked.ask} answer={answer} />}
+      {state.from && <p className="hint">{FROM[state.from]}</p>}
       <textarea
         rows={3}
         aria-label="Message"

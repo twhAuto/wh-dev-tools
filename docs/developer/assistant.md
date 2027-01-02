@@ -57,9 +57,8 @@ Click the Agent Hub icon in the left bar.
   a message to a session that is open in another window or terminal. In the list, a session is marked
   as in use when it wrote to its log in the last five minutes.
 
-A project is a Git repository, or another folder in which a session started. A session that started
-in the folder around a repository is listed under each repository there, because its log does not
-say which one it worked on.
+A project is a Git repository, or another folder in which a session started. A session is listed under
+the folder in which it started, also when it worked on a repository inside that folder.
 
 The settings are under **Agent Hub** in VS Code. They belong to the computer, so that a project
 cannot change them.

@@ -9,7 +9,7 @@ import path from 'node:path'
 
 import { environment } from '../../extension/lib/chat.js'
 import { Items, describe, nameOf, whyFailed } from '../../extension/lib/items.js'
-import type { Answer, ChatState, Item, Mode, Model, Rule } from '../shared/types.ts'
+import type { Agent, Answer, ChatState, Item, Mode, Model, Rule } from '../shared/types.ts'
 import { type Limits, type Message, Program } from './program.ts'
 
 const REST = 20 * 60 * 1000 // without work for this long, the program ends; the next message resumes it
@@ -84,12 +84,17 @@ export class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
   #choices = new Map<string, Any>() // new modes and models that the program did not accept yet
   #others = new Set<string>() // what it asked that Agent Hub does not know
   #message = '' // the one that streams in
+  #from: Agent | null = null
 
   constructor(options: Options) {
     super()
     this.#options = options
     this.session = options.session
     this.home = options.home
+    const { claude, codex } = options.session
+    if (!fs.existsSync(this.home)) {
+      this.#from = codex ? 'codex' : claude ? 'claude' : null // the folder comes with the first message
+    }
   }
 
   get items(): Item[] {
@@ -105,7 +110,7 @@ export class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
     const isWaiting = this.items.some(item => 'isOpen' in item && item.isOpen)
     const isBusy = this.#isWorking ? 'working' : this.#background.size > 0 ? 'background' : 'idle'
     const is = isWaiting ? 'waiting' : isBusy
-    return { kind: 'chat', is, name, folder, mode: this.#current ?? mode, model, models: this.models }
+    return { kind: 'chat', from: this.#from, is, name, folder, mode: this.#current ?? mode, model, models: this.models }
   }
 
   /** Show which models there are. What the chat's own program says comes first. */
@@ -250,6 +255,7 @@ export class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
 
   #follow(program: Program) {
     this.#program = program
+    this.#from = null
     this.#requests = 0
     program.on('line', line => this.#line(line))
     program.on('sent', message => this.#sent(message))

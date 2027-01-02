@@ -50,7 +50,7 @@ const HUB: HubState = {
   ],
 }
 const CHAT: ChatState = {
-  ...{ kind: 'chat', is: 'idle', name: 'Pot', folder: '/tea', mode: 'manual', model: null },
+  ...{ kind: 'chat', from: null, is: 'idle', name: 'Pot', folder: '/tea', mode: 'manual', model: null },
   models: [
     { value: 'default', name: 'Default', about: '' },
     { value: 'small', name: 'Small', about: 'Fast' },
@@ -362,6 +362,37 @@ test('the agents show their version, their button and the command behind it', as
   expect(last()).toEqual({ action: 'tool', body: { tool: 'claude' } })
   await user.click(dialog.getByRole('button', { name: 'Close' }))
   expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test('before the first message to an earlier session, the page says where it goes on', async () => {
+  await openChat()
+  expect(screen.queryByText(/earlier/)).toBeNull()
+  await say({ type: 'state', state: { ...CHAT, from: 'claude' } })
+  expect(screen.getByText(/earlier Claude Code session.*same session/)).toBeTruthy()
+  await say({ type: 'state', state: { ...CHAT, from: 'codex' } })
+  expect(screen.getByText(/earlier Codex session.*new Claude Code session/)).toBeTruthy()
+})
+
+test('a repository is shown inside the folder that holds it, and the latest comes first', async () => {
+  await start()
+  const project = (folder: string, last: number, name: string | null = null) => ({
+    ...{ name: folder.split('/').at(-1)!, folder, last: Date.now() / 1000 - last },
+    sessions: name ? [row({ log: name, name, folder })] : [],
+  })
+  const projects = [
+    ...[project('/src/tea/pot', 3600), project('/src/milk', 7200, 'Cow'), project('/src/tea', 10_800, 'Leaves')],
+    project('/src/tea/old/cup', 14_400, 'Crack'), // not directly in it
+  ]
+  await say({ type: 'hub', hub: { ...HUB, projects } })
+  const group = (name: string) =>
+    screen.getByRole('button', { name: `New session in ${name}`, hidden: true }).closest('details')!
+  expect([...document.querySelectorAll('.projects > details')]).toEqual([group('tea'), group('milk'), group('cup')])
+  expect(group('tea').contains(group('pot'))).toBe(true)
+  expect(screen.getAllByText('Leaves')).toHaveLength(1)
+  expect(group('tea').querySelector('summary')!.textContent).toContain('1 h') // the repository in it was used last
+  projects[0].sessions = [row({ id: 's2', name: 'Lid', is: 'working' })]
+  await say({ type: 'hub', hub: { ...HUB, projects: [...projects] } })
+  expect([group('tea').open, group('pot').open, group('milk').open]).toEqual([true, true, false])
 })
 
 test('each agent is there once, with all its limits', async () => {
