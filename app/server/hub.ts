@@ -1,0 +1,659 @@
+// Agent Hub itself: the sessions and their chats, the projects, the workers, the agents and their usage.
+import { randomUUID } from 'node:crypto'
+import { EventEmitter } from 'node:events'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+import { readModels } from '../../extension/lib/chat.js'
+import {
+  assistantRules,
+  findLog,
+  goOnRules,
+  isInside,
+  isSessionId,
+  newestClaude,
+  programsWith,
+  readProjects,
+} from '../../extension/lib/hub.js'
+import { withFiles } from '../shared/attached.ts'
+import { modeFor } from '../shared/modes.ts'
+import type { Agent, Ask, Files, From, HubState, Item, Model, Project, Row } from '../shared/types.ts'
+import { AcpChat, readAntigravityModels, readGrokModels } from './acp.ts'
+import { Attached } from './attached.ts'
+import { type Chat, type Options, type Session, copied } from './chat.ts'
+import { ClaudeChat } from './claude.ts'
+import { CodexChat, readCodexModels } from './codex.ts'
+import { ask, programsWithFile, which } from './computer.ts'
+import { Helpers, SubAgent } from './helpers.ts'
+import { type Limits, SLICE } from './program.ts'
+import { type Settings, keep, readSettings, root, writeJson, writeWhole } from './settings.ts'
+import { Tools } from './tools.ts'
+import { keepReadings, readAntigravity, readClaude, readCodex, readings, usageOf } from './usage.ts'
+import { Worker, listRuns } from './workers.ts'
+
+const LOOK = 1000 // milliseconds between two looks at the workers and sub-agents while anything is at work
+const LOOK_IDLE = 5000
+const USAGE = 10 * 60 * 1000
+const PROJECTS = 2 * 60 * 1000
+const TOOLS = 6 * 60 * 60 * 1000
+const SHOWN = 30 * 24 * 60 * 60 // seconds without use after which a session leaves the list
+const SOON = 200 // changes that come together are told together
+const NOTES = 50_000
+const FILES = 200
+
+/** What comes with a message: what the owner answered before it, pictures, and other files in base64. */
+type Said = { trusts?: string; goesOn?: boolean; pictures?: string[]; files?: { name: string; data: string }[] }
+type Log = { agent: From; id: string; name: string | null; folder: string; log: string; last: number; in_use: boolean }
+type Found = { name: string; folder: string; last: number; sessions: Log[] }
+
+const home = path.join(import.meta.dirname, '../..') // the clone
+const isFolder = (folder: string) => fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory() ?? false
+const now = () => Date.now() / 1000
+
+const MODELS: Record<Agent, (command: string) => Promise<Model[]>> = {
+  claude: claude => readModels({ claude, folder: os.homedir(), limits: { memory: 2, cores: 2 } }),
+  codex: codex => readCodexModels([codex]),
+  antigravity: readAntigravityModels,
+  grok: readGrokModels,
+}
+const COMMANDS = { codex: 'codex', antigravity: 'agy', grok: 'grok' }
+const NAMES: Record<Agent, string> = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', grok: 'Grok' }
+
+/** A chat as text, for an agent that cannot open it itself. */
+const inWords = (items: Item[]) =>
+  items
+    .flatMap(item => {
+      switch (item.kind) {
+        case 'you':
+          return [`## The owner\n\n${item.text}`]
+        case 'text':
+          return [`## The agent\n\n${item.text}`]
+        case 'tool':
+          return [`- ${item.tool}, ${item.state}: ${item.about}`]
+        case 'note':
+          return [`- ${item.text}`]
+        default:
+          return []
+      }
+    })
+    .join('\n\n')
+
+/** The newest Claude Code of VS Code on this computer, as its extension describes itself. */
+const claudeOfCode = () => {
+  const found = ['.vscode-server', '.vscode'].flatMap(name => {
+    const folder = path.join(os.homedir(), name, 'extensions')
+    return (isFolder(folder) ? fs.readdirSync(folder) : []).flatMap(extension => {
+      const version = /^anthropic\.claude-code-(\d+\.\d+\.\d+)/.exec(extension)?.[1]
+      return version ? [{ extensionPath: path.join(folder, extension), packageJSON: { version } }] : []
+    })
+  })
+  const versionOf = (one: (typeof found)[number]) => one.packageJSON.version
+  return found.sort((a, b) => versionOf(a).localeCompare(versionOf(b), 'en', { numeric: true })).at(-1)
+}
+
+const ownRules = (folder: string) => `This session has a folder of its own: ${folder}
+- Keep notes.md in it short and current: what was decided, what is done and what comes next. Read it first when you go on with the session, and when your context was shortened.
+- Put your own scratch files there. What the owner asks for belongs in the project, unless they say otherwise. They see this folder beside the chat.`
+
+/** Event: `changed` when something in the list is different. */
+export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, made: string] }> {
+  settings: Settings = readSettings()
+  readonly chats = new Map<string, Chat>()
+  /** How many windows show a session. */
+  readonly watched = new Map<string, number>()
+  windows = 0
+  #limits: Limits | null
+  #sessions = new Map<string, Session>()
+  #news = new Set<string>()
+  #found: Found[] | null = null
+  #problem: string | null = null
+  #runs: HubState['runs'] = []
+  #helpers = new Map<string, Helpers>() // by session
+  #tools = new Tools(
+    () => this.change(),
+    agent => this.readModels([agent]),
+  )
+  #readings = readings()
+  #models: HubState['models'] = {}
+  #timers: (NodeJS.Timeout | undefined)[] = []
+  #hasEnded = false
+  #telling: NodeJS.Timeout | undefined
+  #loading = new Map<string, Promise<Chat>>()
+  #sending = new Map<string, Promise<unknown>>()
+  /** The other programs with the same session that the owner knows of. */
+  #known = new Map<string, string[]>()
+
+  constructor({ limits }: { limits?: Limits | null } = {}) {
+    super()
+    const { memory, cores } = this.settings
+    this.#limits = limits === undefined ? { memory, cores } : limits
+  }
+
+  /** Where a session was started that was saved without it. The log of one that only went on here is older. */
+  async #origin({ id, claude }: Session): Promise<Session['from']> {
+    const log = await findLog(claude)
+    const made = (file: string) => fs.statSync(file).birthtimeMs
+    return log && made(log) < made(this.#folder(id)) ? 'claude' : null
+  }
+
+  /** Find the sessions, and go on with those that are at work. */
+  async start() {
+    const folder = path.join(root(), 'sessions')
+    fs.mkdirSync(folder, { recursive: true, mode: 0o700 })
+    for (const id of fs.readdirSync(folder)) {
+      try {
+        const session = JSON.parse(fs.readFileSync(path.join(folder, id, 'session.json'), 'utf8'))
+        const more = { agent: 'claude', thread: null, before: null, from: await this.#origin(session) }
+        this.#sessions.set(id, { ...more, ...session })
+      } catch {
+        continue // nothing was sent in it
+      }
+      if (fs.existsSync(path.join(folder, id, 'program/process.json'))) {
+        await this.chat(id).catch(error => console.error(error)) // the others still work
+      }
+    }
+    if (this.#limits) {
+      const { allMemory, allCores } = this.settings
+      const all = [`MemoryMax=${allMemory}G`, `CPUQuota=${allCores * 100}%`]
+      await ask(['systemctl', '--user', 'set-property', '--runtime', SLICE, ...all])
+    }
+  }
+
+  /** Look at everything beside the chats, now and again. Tests leave it out. */
+  watch() {
+    const repeat = (time: () => number, action: () => Promise<unknown>) => {
+      const index = this.#timers.length
+      const go = () => {
+        action()
+          .catch(error => console.error(error))
+          .finally(() => {
+            this.#timers[index] = this.#hasEnded ? undefined : setTimeout(go, time())
+          })
+      }
+      this.#timers.push(setTimeout(go, 0))
+    }
+    repeat(
+      () => (this.busy > 0 || this.#runs.some(run => run.isRunning) ? LOOK : LOOK_IDLE),
+      () => this.lookAtAgents(),
+    )
+    repeat(
+      () => TOOLS,
+      () => this.checkTools(),
+    )
+    repeat(
+      () => PROJECTS,
+      async () => this.windows > 0 && this.readProjects(),
+    )
+    repeat(
+      () => USAGE,
+      () => this.readUsage(),
+    )
+    repeat(
+      () => TOOLS,
+      () => this.readModels(),
+    )
+  }
+
+  /** Tell the windows soon. */
+  change() {
+    this.#telling ??= setTimeout(() => {
+      this.#telling = undefined
+      this.emit('changed')
+    }, SOON)
+  }
+
+  /** The sessions that are at work or wait for the owner. */
+  get #busy() {
+    return [...this.chats.values()].map(chat => chat.state()).filter(({ is }) => is !== 'idle')
+  }
+
+  get busy() {
+    return this.#busy.length
+  }
+
+  get isAtWork() {
+    return this.busy > 0 || this.#tools.list.some(tool => tool.isBusy)
+  }
+
+  /** Stop looking. What is at work goes on without Agent Hub. */
+  end() {
+    this.#hasEnded = true // also for the looks that are not done yet
+    this.#timers.forEach(clearTimeout)
+    clearTimeout(this.#telling)
+    this.chats.forEach(chat => chat.leave())
+  }
+
+  state(): HubState {
+    const assistant = this.settings.assistant ? this.#sessions.get(this.settings.assistant) : undefined
+    return {
+      assistant: assistant ? this.#row(assistant) : null,
+      projects: this.#found ? this.#projects(this.#found) : null,
+      problem: this.#problem,
+      runs: this.#runs.map(run => ({ ...run, session: run.session && this.#withLog(run.session) })),
+      tools: this.#tools.list,
+      usage: usageOf(this.#readings),
+      models: this.#models,
+    }
+  }
+
+  #row(session: Session): Row {
+    const { id, agent, from, name, folder, last } = session
+    const is = this.chats.get(id)?.state().is ?? null
+    const helpers = this.#helpers.get(id)?.list ?? []
+    const hasNews = this.#news.has(id)
+    return { id, log: null, from, agent, name, folder, last, isInUse: false, is, hasNews, helpers }
+  }
+
+  /** The session that started a split task, which the task runner knows by the name that its agent gave it. */
+  #withLog(name: string) {
+    return [...this.#sessions.values()].find(one => one.claude === name || one.id === name)?.id ?? null
+  }
+
+  /** The projects, latest first, with the folders in which a session was only started here. */
+  #projects(found: Found[]) {
+    // A session can have gone on in a terminal, and is then listed where that was.
+    const logs = new Map(found.flatMap(({ sessions }) => sessions.map(({ id, last }) => [id, last])))
+    const mine = [...this.#sessions.values()].filter(one => !one.isAssistant).map(({ project }) => project)
+    const others = [...new Set(mine)].filter(folder => !found.some(one => one.folder === folder) && isFolder(folder))
+    const more = others.map(folder => ({ name: path.basename(folder), folder, last: 0, sessions: [] }))
+    return [...found, ...more]
+      .map(project => this.#project(project, logs))
+      .filter(({ last }) => last > 0)
+      .sort((a, b) => b.last - a.last)
+  }
+
+  #project({ name, folder, last, sessions }: Found, logs: Map<string, number>): Project {
+    const all = [...this.#sessions.values()]
+    const own = all
+      .filter(one => one.project === folder && !one.isAssistant)
+      .map(one => ({ ...this.#row(one), last: Math.max(one.last, logs.get(one.claude ?? one.thread?.id ?? '') ?? 0) }))
+      .filter(one => one.last > now() - SHOWN)
+    const others = sessions
+      .filter(({ id }) => !all.some(one => id === (one.claude ?? one.thread?.id)))
+      .map(({ agent, id, in_use: isInUse, ...log }): Row => {
+        const { name: title, folder: place, last: used } = log
+        const row = { id: null, log: id, from: agent, agent, name: title, folder: place, last: used, isInUse }
+        return { ...row, is: null, hasNews: false, helpers: [] }
+      })
+    const shown = [...own, ...others].sort((a, b) => b.last - a.last)
+    return { name, folder, last: Math.max(last, shown[0]?.last ?? 0), sessions: shown }
+  }
+
+  async readProjects() {
+    try {
+      this.#found = await readProjects(home)
+      this.#problem = null
+    } catch (error) {
+      this.#problem = (error as Error).message
+    }
+    this.change()
+  }
+
+  /** Look at the agents that the sessions started. */
+  async lookAtAgents() {
+    const all = () => JSON.stringify([this.#runs, [...this.#helpers.values()].map(({ list }) => list)])
+    const before = all()
+    const [runs] = await Promise.all([listRuns(), ...[...this.#helpers.values()].map(one => one.look())])
+    this.#runs = runs
+    if (all() !== before) {
+      this.change()
+    }
+  }
+
+  async readUsage() {
+    const [codex, agy] = [which('codex'), which('agy')]
+    const read = await Promise.allSettled([
+      this.#claude().then(readClaude),
+      ...(codex ? [readCodex(codex)] : []),
+      ...(agy ? [readAntigravity(agy)] : []),
+    ])
+    this.#readings.push(...read.flatMap(one => (one.status === 'fulfilled' ? one.value : [])))
+    keepReadings(this.#readings)
+    this.change()
+  }
+
+  /** The models for the menus. No model is asked for this. */
+  async readModels(agents = Object.keys(NAMES) as Agent[]) {
+    const read = async (agent: Agent) => {
+      const [command] = await this.#command(agent)
+      const models = await MODELS[agent](command)
+      this.#models = { ...this.#models, [agent]: models }
+      this.chats.forEach(chat => chat.session.agent === agent && chat.offer(models))
+      this.change()
+    }
+    const isHere = (agent: Agent) => agent === 'claude' || which(COMMANDS[agent]) !== null
+    const done = await Promise.allSettled(agents.filter(isHere).map(read))
+    done.forEach(one => one.status === 'rejected' && console.error(one.reason))
+  }
+
+  checkTools() {
+    return this.#tools.check()
+  }
+
+  /** Do what the button of an agent says, unless the agent is at work. */
+  async pressTool(id: string) {
+    const isWorking = this.#runs.some(run => run.isRunning && run.parts.some(part => part.agent === id))
+    if (isWorking || this.#busy.some(({ agent }) => agent === id)) {
+      throw new Error('It is at work. Try again when it is done.')
+    }
+    this.chats.forEach(chat => chat.session.agent === id && chat.close()) // the next message starts the new version
+    await this.#tools.press(id)
+  }
+
+  /** The command that starts Claude Code. It can change at any time, when one of them is updated. */
+  async #claude(): Promise<string[]> {
+    return [this.settings.claude || (await newestClaude(claudeOfCode(), which('claude') ?? 'claude'))]
+  }
+
+  async #command(agent: Agent): Promise<string[]> {
+    if (agent === 'claude') {
+      return this.#claude()
+    }
+    const command = which(COMMANDS[agent])
+    if (!command) {
+      throw new Error(`${NAMES[agent]} is not installed.`)
+    }
+    return [command]
+  }
+
+  #folder(id: string) {
+    return path.join(root(), 'sessions', id)
+  }
+
+  /** The chat of a session. */
+  chat(id: string) {
+    const loading = this.#loading.get(id) ?? this.#load(id)
+    this.#loading.set(id, loading)
+    loading.catch(() => this.#loading.delete(id)) // the next time can go better
+    return loading
+  }
+
+  async #load(id: string) {
+    const session = this.#sessions.get(id)
+    if (!session) {
+      throw new Error('There is no such session.')
+    }
+    const rules = () => {
+      const { isAssistant, before } = session
+      return [
+        ...(isAssistant ? [assistantRules(home)] : []),
+        ...(before && !copied(session) ? [goOnRules({ ...before, agent: NAMES[before.agent] })] : []),
+        ownRules(path.join(this.#folder(id), 'files')),
+      ].join('\n\n')
+    }
+    const command = () => this.#command(session.agent)
+    const options: Options = { session, home: this.#folder(id), rules, limits: this.#limits, command }
+    const Kind = { claude: ClaudeChat, codex: CodexChat, antigravity: AcpChat, grok: AcpChat }[session.agent]
+    const chat: Chat = new Kind(options)
+    const started = fs.statSync(path.join(this.#folder(id), 'program/process.json'), { throwIfNoEntry: false })
+    const isResumed = chat.resume()
+    await chat.load(started?.mtimeMs)
+    if (isResumed) {
+      this.#save(session) // it may have learned what the last Agent Hub did not hear any more
+    }
+    chat.offer(this.#models[session.agent] ?? [])
+    let before = chat.state().is
+    chat.on('state', () => {
+      const { is } = chat.state()
+      if (is !== before && (is === 'idle' || is === 'waiting') && !this.watched.get(id)) {
+        this.#news.add(id)
+      }
+      before = is
+      if (this.#sessions.has(id) && fs.existsSync(this.#folder(id))) {
+        this.#save(session)
+      }
+      this.change()
+    })
+    this.chats.set(id, chat)
+    const helpers = new Helpers(chat)
+    await helpers.look().catch(() => {}) // the next look comes soon
+    this.#helpers.set(id, helpers)
+    return chat
+  }
+
+  #save(session: Session) {
+    writeJson(path.join(this.#folder(session.id), 'session.json'), session)
+  }
+
+  /** A window shows a session, or no longer does. */
+  seen(id: string, by: 1 | -1) {
+    this.watched.set(id, (this.watched.get(id) ?? 0) + by)
+    if (this.#news.delete(id)) {
+      this.change()
+    }
+  }
+
+  /** A session of the owner's own: a new one, or one to go on with an earlier session. */
+  #make(fields: Pick<Session, 'folder' | 'project'> & Partial<Session>) {
+    if (!isFolder(fields.folder)) {
+      throw new Error(`There is no folder ${fields.folder}.`)
+    }
+    const session: Session = {
+      ...{ id: randomUUID(), agent: 'claude', claude: null, thread: null, name: null, mode: this.settings.mode },
+      ...{ model: null, from: null, before: null, isAssistant: false, last: now() },
+      ...fields,
+    }
+    session.mode = modeFor(session.agent, session.mode)
+    this.#sessions.set(session.id, session)
+    this.change()
+    return session.id
+  }
+
+  /** A new session in a project, or in any other folder that the owner names. */
+  newSession(name: string) {
+    const folder = path.resolve(os.homedir(), name.trim().replace(/^~(?=\/|$)/, os.homedir()))
+    return this.#make({ folder, project: folder })
+  }
+
+  /** Open a session from the logs. It stays one of the program in which it was started. */
+  openLog(project: string, log: string) {
+    const found = this.#found?.find(one => one.folder === project)?.sessions.find(one => one.id === log)
+    if (!found) {
+      throw new Error('This session is no longer in the list.')
+    }
+    const { agent, id, name, folder, last } = found
+    const old = [...this.#sessions.values()].find(one => id === (one.claude ?? one.thread?.id))
+    if (old) {
+      return old.id
+    }
+    // The worktree of a finished task may be gone. The session can go on in the project itself.
+    const all = { agent, from: agent, folder: isFolder(folder) ? folder : project, project, name, last }
+    return agent === 'codex'
+      ? this.#make({ ...all, thread: { id, log: found.log } })
+      : this.#make({ ...all, claude: isSessionId(id) ? id : null })
+  }
+
+  /**
+   * A new session of Agent Hub that knows what was said in another one. That one stays as it is. The same
+   * agent answers in both, unless another one is named.
+   */
+  async continueHere(id: string, agent?: Agent) {
+    const old = this.#sessions.get(id)
+    if (!old) {
+      throw new Error('There is no such session.')
+    }
+    const { folder, project, name, mode, isAssistant } = old
+    const next = { agent: agent ?? old.agent, before: await this.#past(old) }
+    const isIt = (one: Session) => one.agent === next.agent && one.before?.id === next.before?.id
+    const unused = [...this.#sessions.values()].find(one => one.before && isIt(one) && this.#isUnused(one.id))
+    const made = unused?.id ?? this.#make({ folder, project, name, mode, isAssistant, ...next })
+    if (isAssistant) {
+      this.#keep({ assistant: made })
+    }
+    return made
+  }
+
+  #isUnused(id: string) {
+    return !fs.existsSync(this.#folder(id))
+  }
+
+  /** What was said in a session, for the one that goes on with it. */
+  async #past({ id: own, agent, claude, thread, name, folder }: Session): Promise<Session['before']> {
+    const id = claude ?? thread?.id
+    if (!id) {
+      return null
+    }
+    const about = { agent, id, name, folder }
+    if (agent === 'claude' || agent === 'codex') {
+      return { ...about, log: agent === 'claude' ? await findLog(id) : thread!.log }
+    }
+    // The others keep it in files that only they can read.
+    const log = path.join(this.#folder(own), 'chat.md')
+    const { items } = await this.chat(own)
+    if (items.some(item => item.id === 'unread')) {
+      throw new Error(
+        `${NAMES[agent]} could not tell what was said here, so another agent would not know it. Run "agent-hub restart" and try again.`,
+      )
+    }
+    writeWhole(log, inWords(items))
+    return { ...about, log }
+  }
+
+  /** Let an agent answer with one of its models. Returns the session in which it does. */
+  async choose(id: string, agent: Agent, model: string | null) {
+    const old = this.#sessions.get(id)
+    if (!old) {
+      throw new Error('There is no such session.')
+    }
+    if (old.agent !== agent && old.from) {
+      throw new Error(`A session of ${NAMES[old.from]} stays one. Continue it as an Agent Hub session first.`)
+    }
+    const made = old.agent === agent ? id : await this.#change(old, agent)
+    ;(await this.chat(made)).setModel(model)
+    return made
+  }
+
+  /** The same session with another agent. Once something was said in it, that is a new one. */
+  async #change(old: Session, agent: Agent) {
+    if (!this.#isUnused(old.id)) {
+      if ((this.chats.get(old.id)?.state().is ?? 'idle') !== 'idle') {
+        throw new Error('It is still at work. Stop it first, or wait until it is done.')
+      }
+      return this.continueHere(old.id, agent)
+    }
+    const { folder, project, name, mode, isAssistant, before } = old
+    const made = this.#make({ agent, folder, project, name, mode, isAssistant, before })
+    if (isAssistant) {
+      this.#keep({ assistant: made })
+    }
+    for (const all of [this.#sessions, this.#loading, this.chats, this.#helpers, this.#news]) {
+      all.delete(old.id)
+    }
+    this.emit('replaced', old.id, made)
+    return made
+  }
+
+  openAssistant(isNew: boolean) {
+    const { assistant, assistantFolder } = this.settings
+    if (assistant && this.#sessions.has(assistant) && !isNew) {
+      return assistant
+    }
+    if (assistant && (this.chats.get(assistant)?.state().is ?? 'idle') !== 'idle') {
+      throw new Error('The assistant is still at work. Stop it first.')
+    }
+    const folder = assistantFolder || path.dirname(this.#mainClone())
+    const id = this.#make({ folder, project: folder, name: 'Assistant', isAssistant: true })
+    this.#keep({ assistant: id })
+    return id
+  }
+
+  /** The clone itself, also when Agent Hub runs from one of its worktrees. */
+  #mainClone() {
+    const link = path.join(home, '.git')
+    const worktree =
+      fs.statSync(link).isFile() && /gitdir: (.+)\/\.git\/worktrees\//.exec(fs.readFileSync(link, 'utf8'))
+    return worktree ? worktree[1] : home
+  }
+
+  #keep(change: Partial<Settings>) {
+    Object.assign(this.settings, change)
+    keep(change)
+  }
+
+  /** Send a message, or say what the owner has to answer first. Messages go out in the order they came. */
+  send(id: string, text: string, said: Said) {
+    const sent = (this.#sending.get(id) ?? Promise.resolve()).then(() => this.#send(id, text, said))
+    this.#sending.set(
+      id,
+      sent.catch(() => {}),
+    )
+    return sent
+  }
+
+  async #send(id: string, text: string, { trusts, goesOn = false, pictures, files = [] }: Said): Promise<Ask | null> {
+    const chat = await this.chat(id)
+    const { session } = chat
+    if (!chat.isRunning) {
+      const folder = fs.realpathSync(session.folder)
+      if (trusts === folder) {
+        this.#keep({ trusted: [...new Set([...this.settings.trusted, folder])] })
+      }
+      if (!this.#trusts(folder)) {
+        return { ask: 'trust', folder }
+      }
+      session.folder = folder // not the name it was opened by, which can lead somewhere else since the question
+    }
+    const { claude, thread } = session
+    const own = path.join(this.#folder(id), 'program')
+    const others: string[] = thread?.log ? programsWithFile(thread.log, own) : claude ? await programsWith(claude) : []
+    if (!goesOn && others.some(one => !this.#known.get(id)?.includes(one))) {
+      return { ask: 'elsewhere' }
+    }
+    this.#known.set(id, others)
+    session.last = now()
+    fs.mkdirSync(this.#folder(id), { recursive: true, mode: 0o700 })
+    this.#save(session)
+    const attached = files.length > 0 ? new Attached(this.#folder(id)) : null
+    try {
+      const saved = files.map(file => attached!.save(file))
+      await chat.send(withFiles(text, saved), pictures)
+    } catch (error) {
+      attached?.remove() // they go back to the owner with the message
+      throw error
+    } finally {
+      attached?.close()
+    }
+    return null
+  }
+
+  /** Whether the owner trusts a folder: they said so here, or in Claude Code's own question. */
+  #trusts(folder: string) {
+    let claude: string[] = []
+    try {
+      const { projects } = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude.json'), 'utf8'))
+      claude = Object.keys(projects).filter(one => projects[one].hasTrustDialogAccepted)
+    } catch {
+      // It has not run yet.
+    }
+    return isInside(folder, [...this.settings.trusted, ...claude.filter(one => one !== os.homedir() && one !== '/')])
+  }
+
+  /** What the agent keeps in the folder of its session. */
+  files(id: string): Files {
+    const folder = path.join(this.#folder(id), 'files')
+    const all = isFolder(folder) ? fs.readdirSync(folder, { recursive: true, withFileTypes: true }) : []
+    const files = all
+      .filter(entry => entry.isFile())
+      .map(entry => path.join(entry.parentPath, entry.name))
+      .slice(0, FILES)
+      .map(file => ({
+        name: path.relative(folder, file),
+        size: fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0,
+      }))
+    const notes = files.some(({ name }) => name === 'notes.md')
+      ? fs.readFileSync(path.join(folder, 'notes.md'), 'utf8')
+      : ''
+    return { folder, notes: notes.slice(0, NOTES), files: files.filter(({ name }) => name !== 'notes.md') }
+  }
+
+  worker(run: string, part: string) {
+    return Worker.find(run, part)
+  }
+
+  /** A sub-agent of a session, or null when there is no such one. */
+  async subAgent(id: string, name: string) {
+    const { session } = await this.chat(id)
+    return SubAgent.find(this.#helpers.get(id)!, name, session.folder)
+  }
+}

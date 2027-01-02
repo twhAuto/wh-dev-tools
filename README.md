@@ -16,8 +16,9 @@ review of one agent's change by the other, are in
 
 It also holds the tools of Agent Hub:
 
-- the [assistant](docs/developer/assistant.md) is a VS Code extension, in which you talk to one
-  agent that leads the work in all projects
+- the [app](docs/developer/app.md) is a window of its own, in which you run any number of sessions
+  in each project, and see which agents are installed and what is left of their limits
+- the [assistant](docs/developer/assistant.md) is a smaller version of it inside VS Code
 - the [task runner](docs/developer/task-runner.md) gives the parts of one task to different
   agents and joins what they hand back
 - the [task records](docs/developer/task-records.md) show what each piece of work took
@@ -65,10 +66,10 @@ Change it here in a pull request, then run `update` in each repository.
 
 ## Running the tests
 
-The tools need Python 3.12 and Git, and the extension Node.js 22 or newer. The tests of the task
-runner and the problem finder also need the shared skills, which the first command fetches, and the
-runner's need Pillow. The tests use stand-ins for the agents, VS Code and the logs, so they cost
-nothing.
+The tools need Python 3.12 and Git, and the tests of the app and the extension Node.js 22.22.2, 24.15
+or newer. The tests of the task runner and the problem finder also need the shared skills, which the
+first command fetches, and the runner's need Pillow. The tests use stand-ins for the agents, VS Code
+and the logs, so they cost nothing.
 
 ```bash
 git submodule update --init .agents/shared-skills
@@ -78,6 +79,7 @@ python3 scripts/test/test-task-records.py
 python3 scripts/test/test-find-problems.py
 python3 scripts/test/test-list-sessions.py
 node --test extension/test/*.test.js
+(cd app && npm ci --ignore-scripts && npm run lint && npm run build && npm test)
 ```
 
 ## Licence

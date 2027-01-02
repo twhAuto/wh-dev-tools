@@ -154,7 +154,7 @@ class ListSessionsTest(unittest.TestCase):
         self.claude('one', 'game', 1)
         self.assertEqual([project['name'] for project in self.list()], ['game'])
 
-    def test_repositories_around_a_session_are_projects_too(self):
+    def test_repositories_in_the_folder_of_a_session_are_projects_too(self):
         self.repository('all/game', hours=5)
         self.repository('all/tools', hours=90)
         self.file('all/tools/.git/worktrees/tools-3/logs/HEAD', hours=3)
@@ -166,7 +166,7 @@ class ListSessionsTest(unittest.TestCase):
         projects = self.list()
         self.assertEqual([project['name'] for project in projects], ['game', 'tools', 'all'])
         self.assertEqual([[session['id'] for session in project['sessions']] for project in projects],
-                         [['inside', 'around'], ['around'], ['around']])
+                         [['inside'], [], ['around']])  # each session once
 
     def test_projects_with_the_same_name_can_be_told_apart(self):
         for folder in ('home/site', 'work/site', 'work/game'):

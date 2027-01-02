@@ -1,0 +1,1055 @@
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+
+import { withFiles } from '../shared/attached.ts'
+import type { ChatState, Event, Files, Helper, HubState, Item, Row } from '../shared/types.ts'
+import { App } from './App.tsx'
+
+// Stands for Agent Hub: answers what the page asks, and says what happens.
+let calls: { action: string; body: Record<string, unknown> }[]
+let answers: Record<string, () => { status?: number; body: object }>
+let say: (...events: Event[]) => Promise<void>
+let streams: string[]
+let breakOff: () => void
+
+const KEY = 'agent-hub-key'
+const row = (more: Partial<Row>): Row => ({
+  ...{ id: null, log: null, from: null, agent: more.from ?? 'claude', name: 'Old', folder: '/tea' },
+  ...{ last: Date.now() / 1000 - 7200, isInUse: false, is: null, hasNews: false, helpers: [], ...more },
+})
+const HUB: HubState = {
+  assistant: null,
+  projects: [
+    {
+      ...{ name: 'tea', folder: '/tea', last: Date.now() / 1000 },
+      sessions: [row({ id: 's1', name: 'Pot' }), row({ log: 'c1', from: 'codex', name: 'Cup' })],
+    },
+  ],
+  problem: null,
+  runs: [
+    {
+      ...{ name: 'run-1', title: 'AH-5: tea', session: null, state: 'at work', reason: '', isRunning: true },
+      parts: [{ name: 'pot', agent: 'claude', state: 'working', about: 'at work, 1 of 20 min', reason: '' }],
+    },
+  ],
+  tools: [
+    {
+      ...{ id: 'claude', name: 'Claude Code', version: '1.0.0', newest: '2.0.0', isSignedIn: true },
+      ...{ next: { does: 'update', command: 'claude update' }, isBusy: false, said: null },
+    },
+    {
+      ...{ id: 'grok', name: 'Grok', version: null, newest: '1.0.0', isSignedIn: null },
+      ...{ next: { does: 'install', command: 'curl x | bash' }, isBusy: false, said: null },
+    },
+  ],
+  usage: [
+    {
+      ...{ agent: 'Codex', limit: 'week', used: 50, resets: Date.now() / 1000 + 86400 },
+      pace: { used: 60, per: 'day', atReset: 110 },
+    },
+  ],
+  models: { codex: [{ value: 'astra', name: 'Astra', about: 'Large' }] },
+}
+const CHAT: ChatState = {
+  ...{
+    kind: 'chat',
+    agent: 'claude',
+    from: null,
+    goesOn: null,
+    isCopy: false,
+    isUntouched: true,
+    is: 'idle',
+    name: 'Pot',
+    folder: '/tea',
+    mode: 'manual',
+    model: null,
+  },
+  models: [
+    { value: 'default', name: 'Default', about: '' },
+    { value: 'small', name: 'Small', about: 'Fast' },
+  ],
+}
+const FILES: Files = { folder: '/home/files', notes: '', files: [] }
+
+beforeEach(() => {
+  ;[calls, streams, answers] = [[], [], {}]
+  sessionStorage.clear()
+  sessionStorage.setItem(KEY, 'the key')
+  history.replaceState(null, '', '/')
+  const serve = async (url: string, options: RequestInit = {}) => {
+    const action = new URL(url, 'http://x').pathname.replace('/api/', '')
+    if (action === 'events') {
+      const headers = options.headers as Record<string, string>
+      if (headers.Authorization !== 'Bearer the key') {
+        return new Response('{}', { status: 401 })
+      }
+      streams.push(url)
+      const body = new ReadableStream({
+        start: one => {
+          say = async (...events) => {
+            await act(async () => {
+              const text = events.map(event => `${JSON.stringify(event)}\n`).join('')
+              const middle = Math.floor(text.length / 2) // it can come in any pieces
+              one.enqueue(new TextEncoder().encode(text.slice(0, middle)))
+              one.enqueue(new TextEncoder().encode(text.slice(middle)))
+              await new Promise(resolve => setTimeout(resolve, 5))
+            })
+          }
+          breakOff = () => one.close()
+        },
+      })
+      return new Response(body)
+    }
+    calls.push({ action, body: JSON.parse(String(options.body)) })
+    const { status = 200, body } = answers[action]?.() ?? { body: {} }
+    return new Response(JSON.stringify(body), { status })
+  }
+  vi.stubGlobal('fetch', vi.fn(serve))
+  Element.prototype.scrollTo = vi.fn() as never
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true
+  }
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false
+    this.dispatchEvent(new window.Event('close'))
+  }
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+/** The list on the left. What is at work is in the trees as well. */
+const list = () => within(screen.getByRole('navigation', { name: 'Projects and sessions' }))
+const start = async () => {
+  const user = userEvent.setup()
+  streams = []
+  render(<App />)
+  await waitFor(() => expect(streams).toHaveLength(1))
+  await say({ type: 'hub', hub: HUB })
+  return user
+}
+/** Show the sessions of a project, without opening it. */
+const unfold = (name: string) => {
+  const summary = list().getByRole('button', { name }).closest('summary')!
+  summary.parentElement!.setAttribute('open', '') // a click does this in a browser
+}
+/** Open the first session, with these items in it. */
+const openChat = async (items: Item[] = [], state: Partial<ChatState> = {}) => {
+  const user = await start()
+  unfold('tea')
+  await user.click(list().getByRole('button', { name: /Pot/ }))
+  await waitFor(() => expect(streams).toHaveLength(2))
+  await say({ type: 'hub', hub: HUB }, { type: 'all', items, state: { ...CHAT, ...state }, files: FILES })
+  return user
+}
+const last = () => calls.at(-1)
+const asked = (more: object): Item =>
+  ({
+    id: 'a1',
+    request: 'r',
+    tool: 'Write',
+    about: 'a.txt',
+    input: {},
+    always: [],
+    isOpen: true,
+    kind: 'ask',
+    ...more,
+  }) as Item
+
+test('the code in the address becomes the key, and leaves the address', async () => {
+  sessionStorage.clear()
+  location.hash = '#once'
+  answers.enter = () => ({ body: { key: 'the key' } })
+  // The page exchanges the code once, when it is loaded.
+  vi.resetModules()
+  const { App: Fresh } = await import('./App.tsx')
+  render(<Fresh />)
+  await waitFor(() => expect(streams).toHaveLength(1))
+  expect(calls).toEqual([{ action: 'enter', body: { code: 'once' } }])
+  expect(location.hash).toBe('')
+})
+
+test('a window without a key says how to open one', async () => {
+  sessionStorage.setItem(KEY, 'an old key')
+  render(<App />)
+  expect(await screen.findByText(/cannot talk to Agent Hub/)).toBeTruthy()
+  expect(screen.getByText('agent-hub')).toBeTruthy()
+})
+
+test('a lost connection is found again, and the window shows the same session', async () => {
+  await openChat()
+  breakOff()
+  expect(await screen.findByText(/does not answer/)).toBeTruthy()
+  await waitFor(() => expect(streams).toHaveLength(3), { timeout: 3000 })
+  expect(streams[2]).toBe(streams[1])
+  await say({ type: 'hub', hub: HUB })
+  expect(screen.queryByText(/does not answer/)).toBeNull()
+})
+
+test('sessions open from the list: known ones at once, others through Agent Hub', async () => {
+  const user = await start()
+  answers.open = () => ({ body: { session: 's2' } })
+  unfold('tea')
+  await user.click(list().getByRole('button', { name: /Cup/ }))
+  expect(last()).toEqual({ action: 'open', body: { project: '/tea', log: 'c1' } })
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s2'))
+})
+
+test('a new session starts in a project or in another folder', async () => {
+  const user = await start()
+  answers.new = () => ({ body: { session: 's3' } })
+  await user.click(screen.getByRole('button', { name: 'New session in tea' }))
+  expect(last()).toEqual({ action: 'new', body: { project: '/tea' } })
+  await waitFor(() => expect(streams).toHaveLength(2))
+  await say({ type: 'hub', hub: HUB })
+  await user.click(screen.getByText('Another folder…'))
+  await user.type(screen.getByLabelText('Folder'), '~/pot{Enter}')
+  expect(last()).toEqual({ action: 'new', body: { project: '~/pot' } })
+})
+
+test('a message goes out with Enter, and a new line with Shift', async () => {
+  const user = await openChat()
+  const box = screen.getByLabelText('Message') as HTMLTextAreaElement
+  await user.type(box, 'one{Shift>}{Enter}{/Shift}two{Enter}')
+  expect(last()).toEqual({ action: 'send', body: { session: 's1', text: 'one\ntwo' } })
+  expect(box.value).toBe('')
+  await user.type(box, '  {Enter}')
+  expect(calls).toHaveLength(1) // nothing to send
+})
+
+test('trust is asked first: a yes sends the message, a no gives it back', async () => {
+  const user = await openChat()
+  const box = screen.getByLabelText('Message') as HTMLTextAreaElement
+  answers.send = () => ({ body: { ask: 'trust', folder: '/tea' } })
+  await user.type(box, 'hello{Enter}')
+  await user.click(await screen.findByRole('button', { name: 'Do not send' }))
+  expect(box.value).toBe('hello')
+  await user.type(box, '{Enter}')
+  answers.send = () => ({ body: { ask: 'elsewhere' } })
+  await user.click(await screen.findByRole('button', { name: 'Trust this folder' }))
+  expect(last()?.body).toEqual({ session: 's1', text: 'hello', trusts: '/tea' })
+  answers.send = () => ({ body: {} })
+  await user.click(await screen.findByRole('button', { name: 'Go on anyway' }))
+  expect(last()?.body).toEqual({ session: 's1', text: 'hello', trusts: '/tea', goesOn: true })
+  expect(box.value).toBe('')
+})
+
+test('a message that waits for an answer about trust is not lost when another session is shown', async () => {
+  const user = await openChat()
+  answers.send = () => ({ body: { ask: 'trust', folder: '/tea' } })
+  await user.type(screen.getByLabelText('Message'), 'hello{Enter}')
+  await screen.findByRole('button', { name: 'Trust this folder' })
+  answers.open = () => ({ body: { session: 's2' } })
+  const all: Event = { type: 'all', items: [], state: CHAT, files: FILES }
+  await user.click(list().getByRole('button', { name: /Cup/ }))
+  await waitFor(() => expect(streams).toHaveLength(3))
+  await say(all)
+  expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('')
+  await user.click(list().getByRole('button', { name: /Pot/ }))
+  await waitFor(() => expect(streams).toHaveLength(4))
+  await say(all)
+  expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('hello')
+})
+
+test('a message that could not be sent comes back with the reason', async () => {
+  const user = await openChat()
+  answers.send = () => ({ status: 409, body: { error: 'There is no folder /tea.' } })
+  await user.type(screen.getByLabelText('Message'), 'hello{Enter}')
+  expect((await screen.findByRole('alert')).textContent).toContain('There is no folder /tea.')
+  expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('hello')
+})
+
+/** The page draws pictures again that are too large. Nothing here can draw, so this only says what was asked for. */
+const canDraw = (width: number, height: number) => {
+  const drawn: number[][] = []
+  vi.stubGlobal('createImageBitmap', async (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      throw new Error('no picture')
+    }
+    return { width, height }
+  })
+  vi.stubGlobal(
+    'OffscreenCanvas',
+    class {
+      constructor(...size: number[]) {
+        drawn.push(size)
+      }
+      getContext = () => ({ drawImage: () => {} })
+      convertToBlob = async ({ type }: { type: string }) => new Blob(['small'], { type })
+    },
+  )
+  return drawn
+}
+const PNG = new File(['tea'], 'tea.png', { type: 'image/png' })
+const ADDRESS = 'data:image/png;base64,dGVh'
+const LIST = new File(['tea'], 'list.txt', { type: 'text/plain' })
+/** What is attached and not sent yet: the address of a picture, or the name of another file. */
+const added = () =>
+  [...(screen.queryByRole('list', { name: 'Attached to this message' })?.children ?? [])].map(
+    one => one.querySelector('img')?.getAttribute('src') ?? one.querySelector('.file')?.textContent,
+  )
+
+test('files of any kind are pasted, dropped or picked, can be removed, and go out with the message', async () => {
+  const drawn = canDraw(800, 600)
+  const user = await openChat()
+  const field = screen.getByLabelText('Message')
+  const paste = (files: File[], text = '') => fireEvent.paste(field, { clipboardData: { files, getData: () => text } })
+  paste([PNG])
+  await waitFor(() => expect(added()).toEqual([ADDRESS]))
+  paste([PNG], 'a table from an office program')
+  const drop = createEvent.drop(window, {
+    dataTransfer: { files: [new File(['pot'], 'p.webp', { type: 'image/webp' })] },
+  })
+  fireEvent(window, drop)
+  expect(drop.defaultPrevented).toBe(true) // or the browser would show the picture instead of this page
+  await waitFor(() => expect(added()).toHaveLength(2))
+  await user.upload(screen.getByLabelText('Files'), [LIST])
+  await waitFor(() => expect(added()).toHaveLength(3))
+  await user.click(screen.getByRole('button', { name: 'Remove p.webp' }))
+  expect(added()).toEqual([ADDRESS, 'list.txt'])
+  await user.type(field, 'look{Enter}')
+  const files = [{ name: 'list.txt', data: 'dGVh' }]
+  expect(last()).toEqual({ action: 'send', body: { session: 's1', text: 'look', pictures: [ADDRESS], files } })
+  expect(added()).toEqual([])
+  expect(drawn).toEqual([])
+  const text = withFiles('look', ['/home/files/attached/my list.txt'])
+  await say({ type: 'items', items: [{ id: 'y', kind: 'you', text, pictures: [ADDRESS] }] })
+  expect(screen.getByRole('log').textContent).toBe('lookmy list.txt')
+  await user.click(screen.getByRole('button', { name: 'my list.txt' }))
+  expect(last()?.body).toEqual({ session: 's1', href: '/home/files/attached/my%20list.txt' })
+  const shown = screen.getByRole('img', { name: 'From you' })
+  expect(shown.getAttribute('src')).toBe(ADDRESS)
+  await user.click(shown)
+  expect(shown.className).toBe('large')
+})
+
+/** Reading a picture takes until the returned function is called. */
+const readSlowly = () => {
+  canDraw(800, 600)
+  let goOn = () => {}
+  const picture = new Promise(resolve => {
+    goOn = () => resolve({ width: 800, height: 600 })
+  })
+  vi.stubGlobal('createImageBitmap', () => picture)
+  return () => goOn()
+}
+
+test('a picture that is still being read goes along to another agent', async () => {
+  const goOn = readSlowly()
+  const user = await openChat()
+  const field = screen.getByLabelText('Message') as HTMLTextAreaElement
+  await user.type(field, 'look')
+  fireEvent.paste(field, { clipboardData: { files: [PNG], getData: () => '' } })
+  answers.model = () => ({ body: { session: 's2' } })
+  const inside = await menu(user, 'Model')
+  await user.click(inside.getByRole('tab', { name: /Codex/ }))
+  await user.click(inside.getByRole('button', { name: 'Default model' }))
+  expect(last()?.action).not.toBe('model')
+  goOn()
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s2'))
+  await say({ type: 'hub', hub: HUB }, { type: 'all', items: [], state: CHAT, files: FILES })
+  expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('look')
+  expect(added()).toEqual([ADDRESS])
+  await user.click(screen.getByRole('button', { name: 'Remove tea.png' }))
+})
+
+test('a picture that is still being read is there when the session is opened again', async () => {
+  const goOn = readSlowly()
+  const user = await openChat()
+  fireEvent.paste(screen.getByLabelText('Message'), { clipboardData: { files: [PNG], getData: () => '' } })
+  answers.open = () => ({ body: { session: 's2' } })
+  const all: Event = { type: 'all', items: [], state: CHAT, files: FILES }
+  await user.click(list().getByRole('button', { name: /Cup/ }))
+  await waitFor(() => expect(streams).toHaveLength(3))
+  await say(all)
+  await user.click(list().getByRole('button', { name: /Pot/ }))
+  await waitFor(() => expect(streams).toHaveLength(4))
+  await say(all)
+  expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true)
+  goOn()
+  await waitFor(() => expect(added()).toEqual([ADDRESS]))
+  await user.click(screen.getByRole('button', { name: 'Remove tea.png' }))
+})
+
+test('a picture that is still being read reaches the session that another window put in place of this one', async () => {
+  const goOn = readSlowly()
+  const user = await openChat()
+  const field = screen.getByLabelText('Message')
+  await user.type(field, 'look')
+  fireEvent.paste(field, { clipboardData: { files: [PNG], getData: () => '' } })
+  const sessions = [row({ id: 's2', name: 'Lid' })]
+  const all: Event = { type: 'all', items: [], state: CHAT, files: FILES }
+  await say(
+    { type: 'gone', instead: 's2' },
+    { type: 'hub', hub: { ...HUB, projects: [{ ...HUB.projects![0], sessions }] } },
+  )
+  await user.click(list().getByRole('button', { name: /Lid/ }))
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s2'))
+  await say(all)
+  expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true)
+  goOn()
+  await waitFor(() => expect(added()).toEqual([ADDRESS]))
+  expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('look')
+  await user.click(screen.getByRole('button', { name: 'Remove tea.png' }))
+})
+
+test('a message waits until the files that belong to it are read', async () => {
+  const goOn = readSlowly()
+  const user = await openChat()
+  const field = screen.getByLabelText('Message') as HTMLTextAreaElement
+  fireEvent.paste(field, { clipboardData: { files: [PNG], getData: () => '' } })
+  const sent = calls.length
+  await user.type(field, 'look{Enter}')
+  expect([calls.length, field.value]).toEqual([sent, 'look'])
+  expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.getByText('Reading the files…')).toBeTruthy()
+  goOn()
+  await waitFor(() => expect(added()).toEqual([ADDRESS]))
+  await user.type(field, '{Enter}')
+  expect(last()?.body).toEqual({ session: 's1', text: 'look', pictures: [ADDRESS] })
+})
+
+test('files can go out alone, and come back when they were not sent', async () => {
+  canDraw(800, 600)
+  const user = await openChat()
+  answers.send = () => ({ body: { ask: 'trust', folder: '/tea' } })
+  await user.upload(screen.getByLabelText('Files'), [PNG, LIST])
+  await waitFor(() => expect(added()).toEqual([ADDRESS, 'list.txt']))
+  await user.click(screen.getByRole('button', { name: 'Send' }))
+  await user.click(await screen.findByRole('button', { name: 'Do not send' }))
+  expect(added()).toEqual([ADDRESS, 'list.txt'])
+  answers.send = () => ({ status: 413, body: { error: 'This is too long.' } })
+  await user.click(screen.getByRole('button', { name: 'Send' }))
+  expect((await screen.findByRole('alert')).textContent).toContain('This is too long.')
+  expect(added()).toEqual([ADDRESS, 'list.txt'])
+  await user.click(screen.getByRole('button', { name: 'Remove tea.png' }))
+  await user.click(screen.getByRole('button', { name: 'Remove list.txt' }))
+  const sent = calls.length
+  await user.click(screen.getByRole('button', { name: 'Send' }))
+  expect(calls).toHaveLength(sent) // there is nothing to send
+})
+
+test('a picture that the agents could not read is made into one that they can, and a file can be too large', async () => {
+  const drawn = canDraw(4000, 1000)
+  const user = await openChat()
+  const film = new File(['x'], 'film.mp4', { type: 'video/mp4' })
+  Object.defineProperty(film, 'size', { value: 21 * 1024 * 1024 })
+  await user.upload(screen.getByLabelText('Files'), [PNG, film])
+  await waitFor(() => expect(added()).toEqual(['data:image/webp;base64,c21hbGw=']))
+  expect(drawn).toEqual([[2000, 500]])
+  expect((await screen.findByRole('alert')).textContent).toContain('film.mp4 is too large to attach')
+  const again = canDraw(800, 600)
+  await user.upload(screen.getByLabelText('Files'), [new File(['x'], 'old.bmp', { type: 'image/bmp' })])
+  await waitFor(() => expect(added()).toHaveLength(2))
+  expect(again).toEqual([[800, 600]])
+})
+
+test('an answer grows in its place, and its text never becomes part of the page', async () => {
+  await openChat([
+    { id: 'y', kind: 'you', text: 'hi' },
+    { id: 't', kind: 'text', text: 'Hel' },
+  ])
+  await say({
+    type: 'items',
+    items: [
+      { id: 't', kind: 'text', text: '**Hello** <img src=x onerror=alert(1)>' },
+      { id: 'n', kind: 'note', text: 'Stopped.' },
+    ],
+  })
+  const log = screen.getByRole('log')
+  expect(log.querySelector('strong')?.textContent).toBe('Hello')
+  expect(log.querySelector('img')).toBeNull()
+  expect([...log.children].map(one => one.textContent)).toEqual([
+    'hi',
+    'Hello <img src=x onerror=alert(1)>',
+    'Stopped.',
+  ])
+})
+
+test('a link opens a web page in the browser and a file in VS Code, and runs nothing', async () => {
+  const text = '[web](https://example.com) [file](a.md:3) [bad](javascript:alert(1))'
+  const user = await openChat([{ id: 't', kind: 'text', text }])
+  const web = screen.getByRole('link', { name: 'web' })
+  expect([web.getAttribute('href'), web.getAttribute('rel')]).toEqual(['https://example.com', 'noopener noreferrer'])
+  await user.click(screen.getByRole('button', { name: 'file' }))
+  expect(last()).toEqual({ action: 'file', body: { session: 's1', href: 'a.md:3' } })
+  expect(screen.queryByRole('link', { name: 'bad' })).toBeNull()
+})
+
+test('an approval shows everything that will happen', async () => {
+  const always = [{ type: 'addRules', rules: [{ toolName: 'Write', ruleContent: 'a.txt' }] }]
+  const user = await openChat([asked({ input: { file_path: 'a.txt', content: 'one\ntwo' }, always })])
+  const card = screen.getByText('May I use Write?').closest('section')!
+  expect(card.textContent).toContain('a.txt+ one+ two')
+  await user.click(screen.getByRole('button', { name: 'Allow for this chat: Write(a.txt)' }))
+  expect(last()?.body).toEqual({ session: 's1', item: 'a1', answer: { allow: true, always: true } })
+  await user.click(screen.getByRole('button', { name: 'Allow' }))
+  expect(last()?.body.answer).toEqual({ allow: true })
+  await user.type(screen.getByLabelText('Reason'), 'Use b.txt{Enter}')
+  expect(last()?.body.answer).toEqual({ allow: false, message: 'Use b.txt' })
+  await say({ type: 'items', items: [asked({ isOpen: false, answer: { allow: false, message: 'Use b.txt' } })] })
+  expect(screen.getByText('Not allowed: Write a.txt (Use b.txt)')).toBeTruthy()
+})
+
+test('a changed file shows what goes and what comes, and a command is shown whole', async () => {
+  const edit = { file_path: 'a.txt', old_string: 'tea', new_string: 'pot', replace_all: true }
+  await openChat([asked({ input: edit }), asked({ id: 'a2', input: { command: 'rm x\nrm y', timeout: 5 } })])
+  const [first, second] = [...screen.getByRole('log').querySelectorAll('section')]
+  expect(first.textContent).toContain('Everywhere in the file:- tea+ pot')
+  expect(second.textContent).toContain('rm x\nrm y\n{\n  "timeout": 5\n}')
+})
+
+test('questions need an answer each: a choice, several, or own words', async () => {
+  const questions = [
+    { question: 'Tea?', options: [{ label: 'Green' }, { label: 'Black' }] },
+    { question: 'With?', multiSelect: true, options: [{ label: 'Milk' }, { label: 'Sugar' }] },
+  ]
+  const user = await openChat([asked({ kind: 'question', input: { questions } })])
+  await user.click(screen.getByLabelText('Green'))
+  await user.click(screen.getByRole('button', { name: 'Send answer' }))
+  expect(screen.getByText('Please answer every question.')).toBeTruthy()
+  expect(calls).toHaveLength(0)
+  const [own, more] = screen.getAllByLabelText('Something else')
+  await user.type(own, 'Mint') // instead of Green
+  await user.click(screen.getByLabelText('Milk'))
+  await user.click(screen.getByLabelText('Sugar'))
+  await user.type(more, 'Honey')
+  await user.click(screen.getByRole('button', { name: 'Send answer' }))
+  expect(last()?.body.answer).toEqual({ allow: true, answers: { 'Tea?': 'Mint', 'With?': 'Milk, Sugar, Honey' } })
+})
+
+test('a plan is started or changed', async () => {
+  const user = await openChat([asked({ kind: 'plan', input: { plan: '# Buy tea' } })])
+  expect(screen.getByRole('heading', { name: 'Buy tea' })).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Start' }))
+  expect(last()?.body.answer).toEqual({ allow: true })
+})
+
+/** Open a menu, and return what is in it. */
+const menu = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+  await user.click(screen.getByRole('button', { name }))
+  return within(screen.getByRole('dialog', { name }))
+}
+const names = (inside: ReturnType<typeof within>) =>
+  [...inside.queryAllByRole('button', { pressed: true }), ...inside.queryAllByRole('button', { pressed: false })].map(
+    one => `${one.getAttribute('aria-pressed') === 'true' ? '✓ ' : ''}${one.querySelector('strong')?.textContent}`,
+  )
+
+test('mode, model and stop', async () => {
+  const user = await openChat([], { is: 'working' })
+  answers.model = () => ({ body: { session: 's1' } })
+  const model = await menu(user, 'Model')
+  expect(names(model)).toEqual(['✓ Default', 'Small'])
+  await user.click(model.getByRole('button', { name: /^Small.*Fast/ }))
+  expect(last()).toEqual({ action: 'model', body: { session: 's1', agent: 'claude', model: 'small' } })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('Default') // until Agent Hub says so
+  const mode = await menu(user, 'Mode')
+  expect(names(mode)).toEqual(['✓ Manual', 'Accept edits', 'Plan', 'Auto'])
+  await user.click(mode.getByRole('button', { name: /^Plan.*presents a plan before editing/ }))
+  expect(last()).toEqual({ action: 'mode', body: { session: 's1', mode: 'plan' } })
+  await user.click(screen.getByRole('button', { name: 'Stop' }))
+  expect(last()).toEqual({ action: 'stop', body: { session: 's1' } })
+  await say({ type: 'state', state: { ...CHAT, mode: 'auto', model: 'small' } })
+  expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Mode' }).textContent).toBe('Auto')
+  expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('Small')
+})
+
+test('a menu closes with Escape and with a click beside it', async () => {
+  const user = await openChat()
+  await menu(user, 'Mode')
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Mode' }))
+  await menu(user, 'Mode')
+  await user.click(screen.getByRole('log'))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(calls).toEqual([])
+})
+
+test('each agent has a tab with its models and how much of its limits is used', async () => {
+  const user = await openChat([], { isUntouched: false })
+  const codex = { ...HUB.tools[0], id: 'codex', name: 'Codex', next: null } as const
+  await say({ type: 'hub', hub: { ...HUB, tools: [...HUB.tools, codex] } })
+  const inside = await menu(user, 'Model')
+  const tabs = inside.getAllByRole('tab')
+  expect(tabs.map(one => one.textContent)).toEqual(['Claude', 'Codex50% used', 'Antigravity', 'Grok'])
+  expect(tabs[0].getAttribute('aria-selected')).toBe('true')
+  await user.click(tabs[3])
+  expect(inside.getByText(/Grok is not installed/)).toBeTruthy()
+  await user.click(tabs[1])
+  expect(names(inside)).toEqual(['Default model', 'Astra'])
+  expect(inside.getByText(/Codex goes on in a new session/)).toBeTruthy()
+  // The message that was written for this session goes along.
+  await user.type(screen.getByLabelText('Message'), 'hello')
+  const again = await menu(user, 'Model')
+  await user.click(again.getByRole('tab', { name: /Codex/ }))
+  answers.model = () => ({ body: { session: 's2' } })
+  await user.click(again.getByRole('button', { name: /Astra/ }))
+  expect(last()).toEqual({ action: 'model', body: { session: 's1', agent: 'codex', model: 'astra' } })
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s2'))
+  const state: ChatState = { ...CHAT, agent: 'codex', goesOn: 'claude', models: [] }
+  await say({ type: 'hub', hub: HUB }, { type: 'all', items: [], state, files: FILES })
+  expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('hello')
+  const header = screen.getByRole('main').querySelector('h1')!.parentElement
+  expect(header?.textContent).toContain('Agent Hub sessionCodex')
+})
+
+test('from the menu the owner gets to where an agent is installed', async () => {
+  const user = await openChat()
+  const inside = await menu(user, 'Model')
+  await user.click(inside.getByRole('tab', { name: /Grok/ }))
+  await user.click(inside.getByRole('button', { name: 'Agents and limits' }))
+  expect(within(screen.getByRole('dialog')).getByText('curl x | bash')).toBeTruthy()
+})
+
+test('another agent before the first message takes the place of the session', async () => {
+  const user = await openChat()
+  const inside = await menu(user, 'Model')
+  await user.click(inside.getByRole('tab', { name: /Codex/ }))
+  expect(inside.queryByText(/goes on in a new session/)).toBeNull()
+  answers.model = () => ({ body: { session: 's2' } })
+  await user.click(inside.getByRole('button', { name: 'Default model' }))
+  expect(last()?.body).toEqual({ session: 's1', agent: 'codex', model: null })
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s2'))
+  await say({ type: 'hub', hub: HUB }, { type: 'all', items: [], state: CHAT, files: FILES })
+  await moved(() => user.click(screen.getByRole('button', { name: 'Back' })))
+  expect(screen.getByRole('heading', { name: 'Overview' })).toBeTruthy() // the first session is gone
+})
+
+test('a worker can be watched and stopped, but takes no messages', async () => {
+  const user = await start()
+  await user.click(screen.getByRole('button', { name: /pot.*at work/ }))
+  await waitFor(() => expect(streams.at(-1)).toContain('run=run-1&part=pot'))
+  const state = { kind: 'worker', is: 'working', name: 'pot', agent: 'claude', about: 'at work' } as const
+  await say({ type: 'hub', hub: HUB }, { type: 'all', items: [], state, files: null })
+  expect(screen.queryByLabelText('Message')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Stop' }))
+  expect(last()).toEqual({ action: 'stop', body: { run: 'run-1', part: 'pot' } })
+})
+
+test('the notes and files of the session are beside the chat', async () => {
+  const user = await openChat()
+  await say({ type: 'files', files: { ...FILES, notes: '# Next', files: [{ name: 'list.txt', size: 2048 }] } })
+  const side = within(screen.getByRole('complementary'))
+  expect(side.getByRole('heading', { name: 'Next' })).toBeTruthy()
+  await user.click(side.getByRole('button', { name: /list\.txt.*2 KB/ }))
+  expect(last()).toEqual({ action: 'file', body: { session: 's1', href: '/home/files/list.txt' } })
+})
+
+test('the agents show their version, their button and the command behind it', async () => {
+  const user = await start()
+  await user.click(screen.getByRole('button', { name: 'Agents and limits (2 to do)' }))
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByText('version 1.0.0, newest 2.0.0, signed in')).toBeTruthy()
+  expect(dialog.getByText('curl x | bash')).toBeTruthy()
+  await user.click(dialog.getByRole('button', { name: 'Update' }))
+  expect(last()).toEqual({ action: 'tool', body: { tool: 'claude' } })
+  await user.click(dialog.getByRole('button', { name: 'Close' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test('the sessions of Agent Hub, Claude Code and Codex are apart, and the open one says what it is', async () => {
+  await openChat()
+  const sessions = [
+    ...[row({ log: 'c2', from: 'claude', name: 'Bag' }), row({ log: 'c1', from: 'codex', name: 'Cup' })],
+    ...[row({ id: 's2', from: 'claude', name: 'Lid' }), row({ id: 's1', name: 'Pot' })],
+  ]
+  await say({ type: 'hub', hub: { ...HUB, projects: [{ ...HUB.projects![0], sessions }] } })
+  const names = (kind: string) =>
+    within(screen.getByRole('region', { name: `${kind} sessions in tea` }))
+      .getAllByRole('button')
+      .map(one => one.querySelector('.name')?.textContent)
+  expect([names('Agent Hub'), names('Claude Code'), names('Codex')]).toEqual([['Pot'], ['Bag', 'Lid'], ['Cup']])
+  const header = within(screen.getByRole('main')).getByRole('heading', { level: 1 }).parentElement
+  expect(header?.textContent).toContain('Agent Hub session')
+  await say({ type: 'state', state: { ...CHAT, from: 'claude' } })
+  expect(header?.textContent).toContain('Claude Code session')
+})
+
+test('before the first message, the page says what it goes on with', async () => {
+  await openChat()
+  const box = () => screen.getByLabelText('Message').closest('footer')!.textContent
+  expect(box()).not.toMatch(/goes on|starts with|reads/)
+  await say({ type: 'state', state: { ...CHAT, from: 'claude' } })
+  expect(box()).toContain('Your message goes on in this same Claude Code session')
+  await say({ type: 'state', state: { ...CHAT, agent: 'codex', from: 'codex' } })
+  expect(box()).toContain('Your message goes on in this same Codex session')
+  await say({ type: 'state', state: { ...CHAT, goesOn: 'claude', isCopy: true } })
+  expect(box()).toContain('starts with all of what was said in the earlier session with Claude. That session stays')
+  await say({ type: 'state', state: { ...CHAT, goesOn: 'codex' } })
+  expect(box()).toContain('Claude first reads what was said in the earlier session with Codex')
+  await say({ type: 'state', state: { ...CHAT, goesOn: 'codex', isUntouched: false } })
+  expect(box()).not.toContain('first reads')
+})
+
+test('a session of another program can be continued as one of Agent Hub', async () => {
+  const user = await openChat()
+  const name = 'Continue as Agent Hub session'
+  expect(screen.queryByRole('button', { name })).toBeNull() // it is one already
+  await say({ type: 'state', state: { ...CHAT, agent: 'codex', from: 'codex' } })
+  answers.continue = () => ({ body: { session: 's2' } })
+  await user.click(screen.getByRole('button', { name }))
+  expect(last()).toEqual({ action: 'continue', body: { session: 's1' } })
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s2'))
+})
+
+test('a Codex session has the modes and models of Codex, and no notes', async () => {
+  const user = await openChat()
+  const models = [{ value: 'astra', name: 'Astra', about: 'Large' }]
+  const state: ChatState = { ...CHAT, agent: 'codex', from: 'codex', model: 'old', models }
+  await say({ type: 'all', items: [], state, files: null })
+  answers.model = () => ({ body: { session: 's1' } })
+  const mode = await menu(user, 'Mode')
+  expect(names(mode)).toEqual(['✓ Manual', 'Auto'])
+  const inside = await menu(user, 'Model')
+  expect(inside.queryByRole('tab')).toBeNull() // it stays one of Codex
+  expect(names(inside)).toEqual(['✓ old', 'Astra']) // it goes on with the one that it had
+  await user.click(inside.getByRole('button', { name: /Astra/ }))
+  expect(last()).toEqual({ action: 'model', body: { session: 's1', agent: 'codex', model: 'astra' } })
+  await say({ type: 'state', state: { ...state, model: 'astra' } })
+  expect(names(await menu(user, 'Model'))).toEqual(['✓ Astra'])
+  expect(screen.queryByRole('heading', { name: 'Notes' })).toBeNull()
+})
+
+test('the changes of Codex are shown whole: new, deleted, moved and in part', async () => {
+  const changes = [
+    { path: 'new.txt', kind: { type: 'add' }, diff: 'tea\npot\n' },
+    { path: 'old.txt', kind: { type: 'delete' }, diff: 'cup\n' },
+    { path: 'a.txt', kind: { type: 'update', move_path: 'b.txt' }, diff: '@@ -1 +1 @@\n-one\n+two\n same\n' },
+  ]
+  const always = [{ type: 'these files' }]
+  await openChat([
+    asked({ tool: 'Edit', about: '', input: { changes, 'May then change everything in': '/tea' }, always }),
+  ])
+  const card = screen.getByText('May I use Edit?').closest('section')!
+  expect(card.textContent).toContain('new.txt+ tea+ potold.txt (deleted)- cupa.txt → b.txt@@ -1 +1 @@-one+two same')
+  expect(card.textContent).toContain('"May then change everything in": "/tea"')
+  expect([...card.querySelectorAll('.added, .removed')].map(one => one.textContent)).toEqual([
+    ...['+ tea', '+ pot', '- cup', '-one', '+two'],
+  ])
+  expect(screen.getByRole('button', { name: 'Allow for this chat: these files' })).toBeTruthy()
+})
+
+test('a repository is shown inside the folder that holds it, and the latest comes first', async () => {
+  await start()
+  const project = (folder: string, last: number, name: string | null = null) => ({
+    ...{ name: folder.split('/').at(-1)!, folder, last: Date.now() / 1000 - last },
+    sessions: name ? [row({ log: name, from: 'claude', name, folder })] : [],
+  })
+  const projects = [
+    ...[project('/src/tea/pot', 3600), project('/src/milk', 7200, 'Cow'), project('/src/tea', 10_800, 'Leaves')],
+    project('/src/tea/old/cup', 14_400, 'Crack'), // not directly in it
+  ]
+  await say({ type: 'hub', hub: { ...HUB, projects } })
+  const group = (name: string) =>
+    screen.getByRole('button', { name: `New session in ${name}`, hidden: true }).closest('details')!
+  expect([...document.querySelectorAll('.projects > details')]).toEqual([group('tea'), group('milk'), group('cup')])
+  expect(group('tea').contains(group('pot'))).toBe(true)
+  expect(screen.getAllByText('Leaves')).toHaveLength(1)
+  expect(group('tea').querySelector('summary')!.textContent).toContain('1 h') // the repository in it was used last
+  projects[0].sessions = [row({ id: 's2', name: 'Lid', is: 'working' })]
+  await say({ type: 'hub', hub: { ...HUB, projects: [...projects] } })
+  expect([group('tea').open, group('pot').open, group('milk').open]).toEqual([true, true, false])
+})
+
+test('each agent is there once, with all its limits', async () => {
+  const user = await start()
+  const limit = (agent: string, limit: string, used: number) => ({ ...HUB.usage[0], agent, limit, used, pace: null })
+  const usage = [limit('Claude Code', 'week', 66), limit('Claude Code', '5 hours', 0), limit('Claude Code', 'day', 9)]
+  await say({ type: 'hub', hub: { ...HUB, usage } })
+  expect(screen.getAllByText('Claude Code')).toHaveLength(1)
+  expect(screen.getAllByRole('meter').map(one => one.getAttribute('aria-label'))).toEqual([
+    'Claude Code, week',
+    'Claude Code, day',
+  ])
+  await user.click(screen.getByRole('button', { name: 'Agents and limits (2 to do)' }))
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getAllByText('Claude Code')).toHaveLength(1)
+  expect(dialog.getByRole('meter', { name: 'Claude Code, 5 hours' })).toBeTruthy()
+  expect(dialog.getAllByRole('meter')).toHaveLength(3)
+})
+
+test('a limit that will not last is marked with the time when it is used up', async () => {
+  await start()
+  expect(screen.getByText(/⚠ about 60% a day, used up .*, starts again/)).toBeTruthy()
+  expect((screen.getByRole('meter') as HTMLMeterElement).value).toBe(50)
+})
+
+test('a limit that is used up says when it starts again', async () => {
+  await start()
+  const usage = [{ ...HUB.usage[0], used: 100, pace: { used: 0, per: 'day' as const, atReset: 100 } }]
+  await say({ type: 'hub', hub: { ...HUB, usage } })
+  expect(screen.getByText(/^⚠ used up, starts again \w/)).toBeTruthy()
+})
+
+test('the title counts the sessions that need the owner, and Windows tells once', async () => {
+  const told: string[] = []
+  class Note {
+    static permission = 'granted'
+    constructor(text: string) {
+      told.push(text)
+    }
+  }
+  vi.stubGlobal('Notification', Note)
+  vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+  await start()
+  const [project] = HUB.projects!
+  const waiting = { ...HUB, projects: [{ ...project, sessions: [row({ id: 's1', name: 'Pot', is: 'waiting' })] }] }
+  await say({ type: 'hub', hub: waiting }, { type: 'hub', hub: { ...waiting } })
+  expect(document.title).toBe('(1) Agent Hub')
+  expect(told).toEqual(['Pot needs your answer.'])
+  await say({ type: 'hub', hub: HUB })
+  expect(document.title).toBe('Agent Hub')
+})
+
+test('a session that is gone leaves the window', async () => {
+  history.replaceState({ shown: { session: 'old' }, steps: 0 }, '')
+  await start()
+  await say({ type: 'gone' })
+  expect(screen.getByRole('heading', { name: 'Overview' })).toBeTruthy()
+  await waitFor(() => expect(streams).toHaveLength(2))
+})
+
+test('what is taken along to another session does not replace what was written there', async () => {
+  const user = await openChat()
+  sessionStorage.setItem('agent-hub-draft-s2', 'from before')
+  await user.type(screen.getByLabelText('Message'), 'hello')
+  await say({ type: 'gone', instead: 's2' })
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s2'))
+  await say({ type: 'hub', hub: HUB }, { type: 'all', items: [], state: CHAT, files: FILES })
+  expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('from before\nhello')
+})
+
+test('when another window chose another agent, this one shows the new session, with what was written here', async () => {
+  const user = await openChat()
+  await user.type(screen.getByLabelText('Message'), 'hello')
+  await say({ type: 'gone', instead: 's2' })
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s2'))
+  await say({ type: 'hub', hub: HUB }, { type: 'all', items: [], state: { ...CHAT, agent: 'codex' }, files: FILES })
+  expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('hello')
+})
+
+/** The browser says a little later that it went back. */
+const moved = (go: () => unknown) =>
+  act(async () => {
+    const done = new Promise(resolve => window.addEventListener('popstate', resolve, { once: true }))
+    await go()
+    await done
+  })
+
+test('the back button goes through what was open, also the one of the mouse', async () => {
+  const user = await start()
+  // Beside the title, because it leaves the page and not the list. It is there on every page.
+  const back = () => within(screen.getByRole('main')).getByRole('button', { name: 'Back' }) as HTMLButtonElement
+  const title = () => screen.getByRole('main').querySelector('h1')?.textContent
+  expect(back().disabled).toBe(true)
+  await user.click(list().getByRole('button', { name: 'tea' }))
+  expect(streams).toHaveLength(1) // the list has all that the page of a project shows
+  await user.click(list().getByRole('button', { name: /Pot/ }))
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s1'))
+  expect(back().disabled).toBe(false) // also while the session is still read
+  await say({ type: 'hub', hub: HUB }, { type: 'all', items: [], state: CHAT, files: FILES })
+  await user.click(list().getByRole('button', { name: /Pot/ })) // it is open already, and is no step
+  expect([title(), back().disabled]).toEqual(['Pot', false])
+  await moved(() => user.click(back()))
+  expect(title()).toBe('tea')
+  await moved(() => history.back()) // what a browser does for the mouse
+  expect([title(), back().disabled]).toEqual(['Overview', true])
+  await moved(() => history.forward())
+  expect(title()).toBe('tea')
+  cleanup()
+  await start() // the window is loaded again
+  expect([title(), back().disabled]).toEqual(['tea', false])
+})
+
+const HELPER: Helper = {
+  ...{ id: 'h1', call: 'c1', parent: null, name: 'Look for tea', state: 'working', about: 'at work, 2 min' },
+}
+const inside = { ...HELPER, id: 'h2', call: 'c2', parent: 'h1', name: 'Look in the kitchen' }
+/** A session that split a task, and started a sub-agent that started another one. */
+const busy = (helpers = [HELPER, inside]): HubState => ({
+  ...HUB,
+  projects: [{ ...HUB.projects![0], sessions: [row({ id: 's1', name: 'Pot', is: 'working', helpers })] }],
+  runs: [{ ...HUB.runs[0], session: 's1' }],
+})
+/** The names in a tree, each with those below it. */
+const treeIn = (list: Element): unknown[] =>
+  [...list.children].map(item => {
+    const below = item.querySelector(':scope > .tree')
+    const name = item.querySelector('.name')?.lastChild?.textContent
+    return below ? [name, treeIn(below)] : name
+  })
+
+test('the overview shows who started whom, and opens each of them', async () => {
+  const user = await start()
+  await say({ type: 'hub', hub: busy() })
+  const main = screen.getByRole('main')
+  expect(treeIn(main.querySelector('.tree')!)).toEqual([
+    [
+      'Agent Hub',
+      [
+        [
+          'Pot',
+          [
+            ['AH-5: tea', ['pot']],
+            ['Look for tea', ['Look in the kitchen']],
+          ],
+        ],
+      ],
+    ],
+  ])
+  expect(main.textContent).toContain('1 session at work')
+  expect(main.textContent).not.toContain('Split tasks from outside') // it belongs to the session
+  expect(list().getByRole('button', { name: /Pot.*at work \+3/ })).toBeTruthy()
+  await user.click(within(main).getByRole('button', { name: /Look in the kitchen/ }))
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s1&helper=h2'))
+})
+
+test('a project shows its tree, with the sessions of other programs and the projects in it', async () => {
+  const user = await start()
+  const [tea] = busy().projects!
+  const sessions = [
+    row({ log: 'c1', from: 'codex', name: 'Cup' }),
+    row({ log: 'c2', from: 'claude', name: null, isInUse: true }),
+    ...tea.sessions,
+  ]
+  const pot = {
+    ...tea,
+    name: 'lid',
+    folder: '/tea/lid',
+    sessions: [row({ id: 's9', name: 'Knob', folder: '/tea/lid' })],
+  }
+  const hub = { ...busy(), projects: [{ ...tea, sessions }, pot, { ...tea, name: 'milk', folder: '/milk' }] }
+  await user.click(list().getByRole('button', { name: 'tea' }))
+  await say({ type: 'hub', hub })
+  const main = within(screen.getByRole('main'))
+  expect(treeIn(screen.getByRole('main').querySelector('.tree')!)).toEqual([
+    [
+      'tea',
+      [
+        [
+          'Pot',
+          [
+            ['AH-5: tea', ['pot']],
+            ['Look for tea', ['Look in the kitchen']],
+          ],
+        ],
+        'Cup',
+        'Without a name',
+        ['lid', [undefined]], // only how many are in it, because none of them is at work
+      ],
+    ],
+  ])
+  expect(main.getByRole('button', { name: /Cup.*Codex.*not at work, 2 h ago/ }).className).toBe('agent codex')
+  expect(main.getByRole('button', { name: /^Pot.*Claude/ }).className).toBe('agent hub') // whoever answers in it
+  expect(main.getByRole('button', { name: /Without a name.*in use elsewhere/ })).toBeTruthy()
+  answers.open = () => ({ body: { session: 's2' } })
+  await user.click(main.getByRole('button', { name: /Cup/ }))
+  expect(last()).toEqual({ action: 'open', body: { project: '/tea', log: 'c1' } })
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s2'))
+})
+
+test('a new session starts from the page of a project', async () => {
+  const user = await start()
+  answers.new = () => ({ body: { session: 's3' } })
+  await user.click(list().getByRole('button', { name: 'tea' }))
+  await user.click(await screen.findByRole('button', { name: 'New session' }))
+  expect(last()).toEqual({ action: 'new', body: { project: '/tea' } })
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s3'))
+})
+
+test('a task from outside is shown on its own, and sessions that do something come first', async () => {
+  await start()
+  const sessions = [
+    row({ id: 's1', name: 'Pot', last: 9 }),
+    row({ id: 's2', name: 'Lid', last: 8, hasNews: true }),
+    row({ id: 's3', name: 'Cup', last: 7, is: 'waiting' }),
+    row({ id: 's4', name: 'Bag', last: 6, is: 'working' }),
+  ]
+  await say({ type: 'hub', hub: { ...HUB, projects: [{ ...HUB.projects![0], sessions }] } })
+  const [hub, others] = [...screen.getByRole('main').querySelectorAll('.log > .tree, .log > section > .tree')]
+  expect(treeIn(hub)).toEqual([['Agent Hub', ['Cup', 'Bag', 'Lid', 'Pot']]])
+  expect(treeIn(others)).toEqual([['AH-5: tea', ['pot']]])
+  expect(hub.textContent).toContain('needs your answer, in tea')
+})
+
+test('a split task is still shown when its session has left the list', async () => {
+  await start()
+  const old = { ...HUB.runs[0], session: 'an earlier assistant' }
+  await say({ type: 'hub', hub: { ...HUB, runs: [old] } })
+  const others = screen.getByRole('main').querySelector('.log > section > .tree')!
+  expect(treeIn(others)).toEqual([['AH-5: tea', ['pot']]])
+  await say({ type: 'hub', hub: { ...HUB, runs: [{ ...old, session: 's1' }] } })
+  expect(screen.getByRole('main').querySelector('.log > section > .tree')).toBeNull()
+})
+
+test('beside a session is its own tree, and a sub-agent says where it comes from', async () => {
+  const step = { kind: 'tool', tool: 'Agent', input: {}, state: 'running' } as const
+  const user = await openChat([
+    { ...step, id: 'c1', about: 'Look for tea' },
+    { ...step, id: 'c9', about: 'Not known yet' },
+  ])
+  await say({ type: 'hub', hub: busy() })
+  const side = () => screen.getByRole('complementary')
+  expect(treeIn(side().querySelector('.tree')!)).toEqual([
+    [
+      'Pot',
+      [
+        ['AH-5: tea', ['pot']],
+        ['Look for tea', ['Look in the kitchen']],
+      ],
+    ],
+  ])
+  const steps = within(screen.getByRole('log'))
+  expect(steps.getAllByRole('button', { name: 'Open' })).toHaveLength(1)
+  await user.click(steps.getByRole('button', { name: 'Open' }))
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s1&helper=h1'))
+  await user.click(within(side()).getByRole('button', { name: /Look in the kitchen/ }))
+  await waitFor(() => expect(streams.at(-1)).toContain('helper=h2'))
+  const state = { kind: 'helper', is: 'working', name: inside.name, agent: 'claude', about: inside.about } as const
+  await say({ type: 'hub', hub: busy() }, { type: 'all', items: [], state, files: null })
+  const path = within(screen.getByRole('navigation', { name: 'Started by' }))
+  expect(path.getAllByRole('button').map(one => one.textContent)).toEqual(['Pot', 'Look for tea'])
+  expect(screen.queryByLabelText('Message')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull() // that would stop the whole session
+  expect(side().querySelector('[aria-current="true"]')?.textContent).toContain('Look in the kitchen')
+  expect(list().getByRole('button', { name: /Pot/ }).getAttribute('aria-current')).toBe('true')
+  await user.click(path.getByRole('button', { name: 'Pot' }))
+  await waitFor(() => expect(streams.at(-1)).toMatch(/session=s1$/))
+})
+
+test('many agents that are done are folded away, but never one that is at work', async () => {
+  const user = await openChat()
+  const many = Array.from({ length: 9 }, (_, number) => ({
+    ...{ ...HELPER, id: `h${number}`, name: `Job ${number}` },
+    state: number === 8 ? ('working' as const) : ('done' as const),
+  }))
+  await say({ type: 'hub', hub: busy(many) })
+  const jobs = () => within(screen.getByRole('complementary')).getAllByRole('button', { name: /Job/ }).length
+  expect(jobs()).toBe(5) // the task is the first of the five
+  expect(screen.getByRole('button', { name: /Job 8/ })).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: '4 more' }))
+  expect(jobs()).toBe(9)
+  const done = many.map(one => ({ ...one, state: 'done' as const }))
+  const sessions = [row({ id: 's1', name: 'Pot', helpers: done })]
+  await user.click(list().getByRole('button', { name: /Overview/ }))
+  await say({ type: 'hub', hub: { ...HUB, projects: [{ ...HUB.projects![0], sessions }] } })
+  const main = within(screen.getByRole('main'))
+  expect(main.queryByRole('button', { name: /Job/ })).toBeNull() // the overview is about what goes on now
+  await userEvent.click(main.getByRole('button', { name: '9 not at work' }))
+  expect(main.getAllByRole('button', { name: /Job/ })).toHaveLength(9)
+})
+
+test('every agent has its name beside its colour', async () => {
+  await start()
+  const runs = [{ ...HUB.runs[0], parts: [{ ...HUB.runs[0].parts[0], agent: 'codex' as const }] }]
+  await say({ type: 'hub', hub: { ...busy(), runs } })
+  const marks = [...document.querySelectorAll('.mark')].map(one => `${one.className.split(' ')[1]} ${one.textContent}`)
+  expect(marks.every(one => / \w/.test(one))).toBe(true)
+  expect(marks).toContain('codex Codex')
+  expect(screen.getByRole('button', { name: /pot.*Codex.*Worker/ }).className).toBe('agent codex')
+})

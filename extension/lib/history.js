@@ -2,9 +2,10 @@
 // The earlier messages of a session, from the end of its log.
 const fs = require('node:fs/promises')
 
-const { Items, textOf } = require('./items')
+const { Items, sentIn, textOf } = require('./items')
 
 const TAIL = 4 * 1024 * 1024 // a log can hold weeks of work
+const NEW = 64 * 1024 * 1024 // and a long task with pictures a lot since the last look
 const SHOWN = 80
 
 const isHuman = entry =>
@@ -19,48 +20,76 @@ const typed = content =>
     .replace(/<command-(?:message|args)>[\s\S]*?<\/command-(?:message|args)>/g, '')
     .trim()
 
-const readEnd = async log => {
+const parse = line => {
+  try {
+    return [JSON.parse(line)]
+  } catch {
+    return []
+  }
+}
+
+/**
+ * The entries of a log after a place in it, without a line that is still being written, and where they end.
+ * Without a place, these are the last ones.
+ * @param {string} log
+ * @param {number | null} [from]
+ */
+const readLog = async (log, from = null) => {
   const file = await fs.open(log)
   try {
     const { size } = await file.stat()
-    const start = Math.max(0, size - TAIL)
-    const { buffer, bytesRead } = await file.read(Buffer.alloc(size - start), 0, size - start, start)
-    const lines = buffer.toString('utf8', 0, bytesRead).split('\n')
-    return start > 0 ? lines.slice(1) : lines
+    const start = Math.max(from ?? 0, size - (from === null ? TAIL : NEW))
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(Math.max(0, size - start)), 0, null, start)
+    const whole = buffer.subarray(0, bytesRead).lastIndexOf('\n') + 1
+    const lines = buffer.toString('utf8', 0, whole).split('\n')
+    const last = parse(buffer.toString('utf8', whole, bytesRead))
+    return {
+      entries: [...lines.slice(start > (from ?? 0) ? 1 : 0).flatMap(parse), ...last],
+      end: start + (last.length ? bytesRead : whole),
+    }
   } finally {
     await file.close()
   }
 }
 
-/** The last items of the session. A tool that never answered was stopped. */
-const readHistory = async log => {
-  const items = new Items()
-  for (const line of await readEnd(log)) {
-    let entry
-    try {
-      entry = JSON.parse(line)
-    } catch {
-      continue // the last line, while it is being written
-    }
-    const { attachment } = entry
-    if (attachment?.type === 'queued_command' && attachment.origin?.kind === 'human') {
-      items.add('you', { text: typed(attachment.prompt) }) // sent while Claude was working
-    }
-    if (entry.isSidechain || !entry.message) {
-      continue
-    }
-    if (entry.type === 'assistant') {
-      items.assistant(entry.message)
-    } else if (entry.type === 'user') {
-      items.results(entry.message)
-      const text = isHuman(entry) && !entry.toolUseResult ? typed(entry.message.content) : ''
-      if (text && !text.startsWith('[Request interrupted')) {
-        items.add('you', { text })
-      }
+/** Show what an entry of the log says. */
+const take = (items, entry) => {
+  const { attachment } = entry
+  if (attachment?.type === 'queued_command' && attachment.origin?.kind === 'human') {
+    const { text, ...more } = sentIn(attachment.prompt)
+    items.add('you', { text: typed(text), ...more }) // sent while Claude was working
+  }
+  if (entry.isSidechain || !entry.message) {
+    return
+  }
+  if (entry.type === 'assistant') {
+    items.assistant(entry.message)
+  } else if (entry.type === 'user') {
+    items.results(entry.message)
+    const { text: all, ...more } = isHuman(entry) && !entry.toolUseResult ? sentIn(entry.message.content) : { text: '' }
+    const text = typed(all)
+    if ((text || more.pictures) && !text.startsWith('[Request interrupted')) {
+      items.add('you', { text, ...more })
     }
   }
-  const shown = items.list.slice(-SHOWN)
-  return shown.map(item => (item.state === 'running' ? { ...item, state: 'stopped' } : item))
 }
 
-module.exports = { readHistory, typed }
+/**
+ * The last items of the session up to a time, the entries after it, and where the log ended. A tool that never
+ * answered was stopped.
+ */
+const openHistory = async (log, until = Infinity) => {
+  const { entries, end } = await readLog(log)
+  const items = new Items()
+  const after = entries.findIndex(({ timestamp }) => Date.parse(timestamp) >= until)
+  const later = after < 0 ? [] : entries.splice(after)
+  for (const entry of entries) {
+    take(items, entry)
+  }
+  const shown = items.list.slice(-SHOWN)
+  return { items: shown.map(item => (item.state === 'running' ? { ...item, state: 'stopped' } : item)), later, end }
+}
+
+const readHistory = async (...log) => (await openHistory(...log)).items
+
+module.exports = { openHistory, readHistory, readLog, take, typed }

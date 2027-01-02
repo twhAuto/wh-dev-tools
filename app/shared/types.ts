@@ -1,0 +1,168 @@
+// What the program and its page tell each other.
+
+export type Mode = 'manual' | 'acceptEdits' | 'plan' | 'auto'
+export type Is = 'idle' | 'working' | 'background' | 'waiting'
+/** `effort` says how long it thinks if nobody chose that, when its agent has to be told. */
+export type Model = { value: string; name: string; about: string; effort?: string }
+
+/** What an approval for the whole chat covers, as Claude Code suggests it. */
+export type Rule = {
+  type: string
+  mode?: string
+  directories?: string[]
+  rules?: { toolName: string; ruleContent?: string }[]
+}
+export type Answer = { allow: boolean; always?: boolean; message?: string; answers?: Record<string, string> }
+export type Input = Record<string, unknown>
+export type Question = {
+  question: string
+  multiSelect?: boolean
+  options: { label: string; description?: string }[]
+}
+
+type Asked = {
+  id: string
+  request: string
+  tool: string
+  about: string
+  reason?: string
+  input: Input
+  always: Rule[]
+  isOpen: boolean
+  answer?: Answer
+}
+export type Item =
+  /** The pictures are addresses that hold the whole picture. */
+  | { id: string; kind: 'you'; text: string; pictures?: string[] }
+  | { id: string; kind: 'text'; text: string; isLive?: boolean; message?: string }
+  | { id: string; kind: 'note'; text: string; isError?: boolean }
+  | {
+      id: string
+      kind: 'tool'
+      tool: string
+      about: string
+      input: Input
+      state: 'running' | 'done' | 'failed' | 'stopped'
+      result?: string
+    }
+  | ({ kind: 'ask' | 'plan' | 'question' } & Asked)
+
+/** What is shown in the middle: a chat, or a worker or sub-agent, which takes no messages. */
+export type ChatState = {
+  kind: 'chat'
+  /** Who answers in it. */
+  agent: Agent
+  /** Where the session was started, like in the list. */
+  from: From | null
+  /** Who answered in the earlier session that this one of Agent Hub goes on with, or null. */
+  goesOn: Agent | null
+  /** Whether it starts as a copy of that one. Otherwise its agent reads first what was said there. */
+  isCopy: boolean
+  /** Whether nothing was sent to it from here yet. */
+  isUntouched: boolean
+  is: Is
+  name: string | null
+  folder: string
+  mode: Mode
+  model: string | null
+  models: Model[]
+}
+export type WorkerState = {
+  kind: 'worker' | 'helper'
+  is: 'idle' | 'working'
+  name: string
+  agent: Agent
+  about: string
+}
+export type ShownState = ChatState | WorkerState
+
+/** The folder of a session: its notes, and its other files with their sizes. */
+export type Files = { folder: string; notes: string; files: { name: string; size: number }[] }
+
+export type Agent = 'claude' | 'codex' | 'antigravity' | 'grok'
+/** The programs whose own sessions are in the list. */
+export type From = 'claude' | 'codex'
+/** A session in the list. Agent Hub knows one that was opened here by `id`, and the others by `log`. */
+export type Row = {
+  id: string | null
+  log: string | null
+  /** Where the session was started, or null for Agent Hub. It stays the same when the session is used here. */
+  from: From | null
+  /** Who answers in it. */
+  agent: Agent
+  name: string | null
+  folder: string
+  last: number
+  isInUse: boolean
+  is: Is | null
+  hasNews: boolean
+  /** Its sub-agents, newest first. */
+  helpers: Helper[]
+}
+/** An agent that a session or another sub-agent started by itself. */
+export type Helper = {
+  id: string
+  /** The step of the chat that started it. */
+  call: string
+  /** The sub-agent that started it, or null for the session. */
+  parent: string | null
+  name: string
+  state: 'working' | 'done' | 'stopped'
+  about: string
+}
+export type Project = { name: string; folder: string; last: number; sessions: Row[] }
+export type Part = { name: string; agent: Agent; state: string; about: string; reason: string }
+export type Run = {
+  name: string
+  title: string
+  /** The session that started it, or null when it was not one of Agent Hub. */
+  session: string | null
+  state: string
+  reason: string
+  isRunning: boolean
+  parts: Part[]
+}
+
+export type Tool = {
+  id: Agent
+  name: string
+  version: string | null
+  newest: string | null
+  isSignedIn: boolean | null
+  /** What its button does, and the command behind it. */
+  next: { does: 'install' | 'sign in' | 'update'; command: string } | null
+  isBusy: boolean
+  said: { text: string; isError: boolean } | null
+}
+export type Usage = {
+  agent: string
+  limit: string
+  used: number
+  resets: number
+  /** Percent of the limit in a day or an hour, and how much is used when the limit starts again. */
+  pace: { used: number; per: 'day' | 'hour'; atReset: number } | null
+}
+
+export type HubState = {
+  assistant: Row | null
+  projects: Project[] | null
+  problem: string | null
+  runs: Run[]
+  tools: Tool[]
+  usage: Usage[]
+  /** The models that each agent offers, once it has named them. */
+  models: Partial<Record<Agent, Model[]>>
+}
+
+/** The lines of the event stream. */
+export type Event =
+  | { type: 'hub'; hub: HubState }
+  | { type: 'all'; items: Item[]; state: ShownState; files: Files | null }
+  | { type: 'items'; items: Item[] }
+  | { type: 'state'; state: ShownState }
+  | { type: 'files'; files: Files }
+  | { type: 'gone'; instead?: string } // the session that took its place, if one did
+  | { type: 'alive' }
+
+/** What has to be asked before a message is sent. */
+export type Ask = { ask: 'trust'; folder: string } | { ask: 'elsewhere' }

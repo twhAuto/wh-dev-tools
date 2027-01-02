@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Stands for list-sessions.py.
+cat "$HOME/projects.json"

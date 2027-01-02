@@ -14,6 +14,16 @@ const textOf = content =>
     ? content
     : (content ?? []).map(block => (block.type === 'text' ? block.text : `[${block.type}]`)).join('\n')
 
+/** What a person sent: the words, and the pictures as addresses that a page can show. */
+const sentIn = content => {
+  const blocks = typeof content === 'string' ? [] : (content ?? [])
+  const pictures = blocks
+    .filter(({ type, source }) => type === 'image' && source?.type === 'base64')
+    .map(({ source }) => `data:${source.media_type};base64,${source.data}`)
+  const text = textOf(typeof content === 'string' ? content : blocks.filter(({ type }) => type !== 'image'))
+  return { text, ...(pictures.length > 0 && { pictures }) }
+}
+
 /** One line that says what a tool call does. */
 const describe = (tool, input = {}) => {
   const what =
@@ -121,4 +131,4 @@ class Items {
   }
 }
 
-module.exports = { Items, describe, nameOf, textOf, whyFailed }
+module.exports = { Items, cut, describe, nameOf, sentIn, textOf, whyFailed, withoutShell }

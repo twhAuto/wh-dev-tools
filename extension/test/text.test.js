@@ -109,6 +109,17 @@ test('an earlier session shows what was said and done', async () => {
   assert.equal(new Set(items.map(item => item.id)).size, 5)
 })
 
+test('pictures in an earlier session are shown with the words', async () => {
+  const picture = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }
+  const log = await write('p.jsonl', [
+    you([picture, { type: 'text', text: 'Look' }]), you([picture]),
+    you([{ type: 'text', text: '[Image: source: /tmp/1.png]' }], { isMeta: true }),
+    { type: 'attachment', attachment: { type: 'queued_command', prompt: [{ type: 'text', text: 'And' }, picture], origin: { kind: 'human' } } },
+  ])
+  const pictures = ['data:image/png;base64,AAAA']
+  assert.deepEqual((await readHistory(log)).map(({ text, pictures: all }) => [text, all]), [['Look', pictures], ['', pictures], ['And', pictures]])
+})
+
 test('only the end of a long session is read and shown', async () => {
   const log = await write('b.jsonl', Array.from({ length: 6000 }, (_, number) => you(`${number} ${'x'.repeat(1000)}`)))
   const items = await readHistory(log)

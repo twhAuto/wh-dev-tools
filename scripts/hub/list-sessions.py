@@ -110,7 +110,7 @@ def sessions(since, skipped):
 
 
 def projects(now):
-    """The projects, latest first, each with the sessions that may have worked on it."""
+    """The projects, latest first, each with the sessions that started in it. Every session is in one of them."""
     skipped = records.skip_list()
     own = sessions(now - DAYS * records.DAY, skipped)
     used = {place: max(session['last'] for session in found) for place, found in own.items()}
@@ -120,12 +120,10 @@ def projects(now):
                 used[repository] = max(used.get(repository, 0), last_git_use(repository))
     shown = []
     for place, last in sorted(used.items(), key=lambda item: item[1], reverse=True):
-        # A session that started in the folder around a repository may have worked on the repository.
-        around = own.get(place.parent, []) if is_repository(place) else []
-        latest = sorted(own.get(place, []) + around, key=lambda session: session['last'], reverse=True)[:SESSIONS]
+        latest = sorted(own.get(place, []), key=lambda session: session['last'], reverse=True)[:SESSIONS]
         twin = any(other != place and other.name == place.name for other in used)
         shown.append({'name': f'{place.parent.name}/{place.name}' if twin else place.name or str(place),
-                      'folder': str(place), 'last': last, 'sessions': [dict(session) for session in latest]})
+                      'folder': str(place), 'last': last, 'sessions': latest})
     named = {}
     for session in (session for entry in shown for session in entry['sessions']):
         if session['agent'] == 'claude' and session['log'] not in named:

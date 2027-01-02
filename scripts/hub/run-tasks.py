@@ -378,6 +378,8 @@ def run_plan(review, repo, plan, source, run):
     (run / 'trees').mkdir()
     (run / 'plan.json').write_bytes(source)
     summary = {'run': run.name, 'ticket': plan['ticket'], 'base': commit, 'branch': plan['branch'],
+               # The chat that started it: of Claude Code, or of another agent in the Agent Hub app.
+               'session': os.environ.get('CLAUDE_CODE_SESSION_ID') or os.environ.get('AGENT_HUB_SESSION'),
                'result': 'failed', 'checks': []}
     write_json(run / 'run.json', summary | {'result': 'running', 'process': this_process()})
     stop = threading.Event()

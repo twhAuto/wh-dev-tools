@@ -66,13 +66,26 @@ const scenes = {
   crash: () => (process.stderr.write('out of memory'), process.exit(3)),
   noise: () => (process.stdout.write('not json\n'), say({ type: 'something_new' }), text(['ok']), done()),
   other: () => say({ type: 'control_request', request_id: 'q4', request: { subtype: 'mcp_message' } }),
+  later: () => setTimeout(scenes.other, 200),
+  foreground: () => {
+    use('tool-3', 'Bash', { command: 'ls' })
+    say({ type: 'system', subtype: 'task_started', task_id: 't6', tool_use_id: 'tool-3' })
+    say({ type: 'system', subtype: 'task_notification', task_id: 't6', tool_use_id: 'tool-3' })
+    result('tool-3', 'a.txt')
+    text(['One file'])
+    done()
+  },
 }
 
 readline.createInterface({ input: process.stdin }).on('line', line => {
   const message = JSON.parse(line)
   if (message.type === 'user') {
     say({ type: 'system', subtype: 'init', permissionMode: mode, session_id: session })
-    scenes[message.message.content]()
+    if (process.argv.includes('--replay-user-messages')) {
+      say({ ...message, isReplay: true })
+    }
+    const { content } = message.message
+    scenes[typeof content === 'string' ? content : (content.find(({ type }) => type === 'text')?.text ?? 'hello')]()
   } else if (message.type === 'control_request') {
     const { subtype } = message.request
     const { mode: wanted, model } = message.request

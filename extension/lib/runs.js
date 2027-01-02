@@ -45,7 +45,8 @@ const readRun = async name => {
   const isRunning = run?.result === 'running' && (await startOf(run.process.pid)) === run.process.start
   const { ticket, branch } = plan
   const parts = await Promise.all(plan.parts.map(part => readPart(name, part, isRunning)))
-  return { name, ticket, branch, isRunning, state: stateOf(run, isRunning), reason: run?.reason ?? '', parts }
+  const session = run?.session ?? null // the Claude Code session that started it
+  return { name, ticket, branch, session, isRunning, state: stateOf(run, isRunning), reason: run?.reason ?? '', parts }
 }
 
 /** The latest split tasks, newest first. Their names start with the time. */
