@@ -568,6 +568,30 @@ test('the assistant hears with the next message which projects there are now', a
   assert.deepEqual(await given(), [])
 })
 
+test('a program that starts anew does not follow a folder that leads somewhere else now', async () => {
+  const [cups, lids] = ['cups', 'lids'].map(name => path.join(home, name))
+  fs.mkdirSync(cups)
+  const hub = await open()
+  await begin(hub, 'hello')
+  const id = hub.openAssistant(false)
+  const { session } = await hub.chat(id)
+  await answerOf(hub, id, 'hello')
+  fs.renameSync(session.folder, `${session.folder}-old`)
+  fs.symlinkSync(cups, session.folder)
+  await hub.addProject(project) // for which the program starts anew
+  assert.deepEqual(await hub.send(id, 'hello', {}), { ask: 'trust', folder: cups })
+  assert.equal(await hub.send(id, 'hello', { trusts: cups }), null)
+  assert.equal(session.folder, cups)
+  // Also when it changes after the question.
+  const chat = await hub.chat(id)
+  await until(() => chat.state().is === 'idle')
+  chat.close()
+  await until(() => !chat.isRunning)
+  fs.renameSync(cups, lids)
+  fs.symlinkSync(lids, cups)
+  await assert.rejects(chat.send('hello'), /leads to another folder/)
+})
+
 test('a link in the place of the folder of the assistant is trusted by nobody', async () => {
   fs.mkdirSync(path.join(home, 'agent-hub'))
   fs.symlinkSync(project, path.join(home, 'agent-hub/assistant'))

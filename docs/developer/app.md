@@ -63,10 +63,12 @@ can take two minutes to get into the list. **Look again** finds it at once.
 
 The assistant leads the work in all projects, so it is in none of them. It works in a folder of its own,
 `~/agent-hub/assistant`, unless `assistantFolder` in the [settings](#what-it-costs-the-computer) names another
-one. An assistant session keeps the folder in which it started, and **+** starts a new one. With each message
-it knows which projects you have added. Claude, Codex and Antigravity may also work in those whose folder you
-trust, which you are asked with the first message of a session there. In the others, and with Grok in all of
-them, it can do only what its mode allows outside its folder.
+one. An assistant session keeps the folder in which it started, and **+** starts a new one.
+
+It is told which projects you have added. Claude, Codex and Antigravity may also work in those whose folder
+you trust, which you are asked with the first message of a session there. In the others, and with Grok in all
+of them, it can do only what its mode allows outside its folder. When you change your projects or trust one
+more, it hears of it with the next message that you send while it is not at work.
 
 In each project and repository, the sessions stand under the name of the program in which they were started. The open
 session has that name next to its title. It stays the same when you go on with a session in the app:

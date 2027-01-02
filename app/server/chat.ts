@@ -230,6 +230,9 @@ export abstract class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
   protected start(command: string[]) {
     const { id: name, folder: cwd } = this.session
     const { limits } = this.options
+    if (fs.existsSync(cwd) && fs.realpathSync(cwd) !== cwd) {
+      throw new Error(`${cwd} leads to another folder now. Send the message again.`) // and the owner is asked about it
+    }
     const env = { ...environment(), AGENT_HUB_SESSION: name } // the task runner writes it down
     const program = Program.start({ folder: this.folder, name, command, cwd, env, limits })
     fs.writeFileSync(path.join(this.folder, HEARD), this.#toHear(), { mode: 0o600 })

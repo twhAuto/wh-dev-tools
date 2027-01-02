@@ -811,7 +811,8 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
   async #send(id: string, text: string, { trusts, goesOn = false, pictures, files = [] }: Said): Promise<Ask | null> {
     const chat = await this.chat(id)
     const { session } = chat
-    if (!chat.isRunning) {
+    // A program without work can start anew for the message, which is as good as none.
+    if (!chat.isRunning || chat.state().is === 'idle') {
       const folder = fs.realpathSync(session.folder)
       if (trusts === folder) {
         this.#keep({ trusted: [...new Set([...this.settings.trusted, folder])] })
