@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import files from 'node:fs/promises'
 import path from 'node:path'
@@ -98,6 +98,38 @@ test('what is open is read, and not what has its name a moment later', async () 
   assert.equal((await read('src/secret')).text, 'tea')
   mock.restoreAll()
   await assert.rejects(read('src/secret'), /outside your projects/)
+})
+
+test('where a link in a folder leads is asked about what is held, too', async () => {
+  fs.mkdirSync(at('src/cup'), { recursive: true })
+  fs.symlinkSync('cup', at('src/link'))
+  const readlink = files.readlink
+  mock.method(files, 'readlink', async (name: string) => {
+    const place = await readlink(name)
+    if (place === at('src/cup')) {
+      fs.renameSync(at('src/cup'), at('cup'))
+      fs.symlinkSync(path.join(milk, 'secret'), at('src/cup')) // a file, which would be told as one
+    }
+    return place
+  })
+  assert.deepEqual((await read('src')).entries!.find(({ name }) => name === 'link')?.isFolder, true)
+  mock.restoreAll()
+  const now = (await read('src')).entries!
+  assert.ok(now.every(({ isFolder }) => !isFolder))
+})
+
+test('what is outside the projects is not even opened', async () => {
+  const pipe = path.join(milk, 'pipe')
+  execFileSync('mkfifo', [pipe])
+  fs.symlinkSync(pipe, at('pipe'))
+  const writer = spawn('sh', ['-c', `echo tea > ${pipe}`]) // goes on once somebody opens the pipe
+  await wait(100)
+  await assert.rejects(read('pipe'), /outside your projects/)
+  await assert.rejects(placeOf(at('pipe'), [project]), /outside your projects/)
+  await read('')
+  await wait(100)
+  assert.equal(writer.exitCode, null)
+  assert.equal(fs.readFileSync(pipe, 'utf8'), 'tea\n') // it was still waiting
 })
 
 test('a text is shown whole, and what is large or not text says so', async () => {

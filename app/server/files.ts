@@ -1,6 +1,6 @@
 // The folders and files of a project, to look at. Nothing here changes a file.
 import { createHash, randomUUID } from 'node:crypto'
-import { constants } from 'node:fs'
+import { createReadStream } from 'node:fs'
 import fs, { type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
 import { buffer } from 'node:stream/consumers'
@@ -13,45 +13,42 @@ const MOST = 2000 // entries of one folder
 const LARGEST = 1024 * 1024 // of a text
 const MOMENT = 100 // milliseconds
 const PICTURE = /\.(png|jpe?g|gif|webp)$/i
-const { O_RDONLY, O_NONBLOCK } = constants
+const O_PATH = 0o10000000 // of Linux: holds a file or folder without opening it; Node has no name for it
 
 /**
- * Open a file or folder that has to be inside one of the roots, and use it. A link in a project can lead to
- * anything on this computer, and who made it need not be the owner. What is open is looked at, and not its
- * name, because that can lead somewhere else a moment later.
+ * Take hold of a file or folder that has to be inside one of the roots, and use it. A link in a project can
+ * lead to anything on this computer, and who made it need not be the owner. So it is not opened before it is
+ * known to be inside. What is held stays the same when its name leads somewhere else a moment later.
  */
-const withOpen = async <T>(name: string, roots: string[], use: (file: FileHandle, place: string) => Promise<T>) => {
-  // A pipe would otherwise keep us waiting for somebody who writes into it.
-  const file = await fs.open(name, O_RDONLY | O_NONBLOCK).catch(error => {
+const withHeld = async <T>(name: string, roots: string[], use: (held: FileHandle, place: string) => Promise<T>) => {
+  const held = await fs.open(name, O_PATH).catch(error => {
     throw error.code === 'ENOENT' ? new Error(`There is no ${name}.`) : error
   })
   try {
-    const place = await fs.readlink(`/proc/self/fd/${file.fd}`)
+    const place = await fs.readlink(wayTo(held))
     if (!isInside(place, roots)) {
       throw new Error(`${name} leads to ${place}, which is outside your projects.`)
     }
-    return await use(file, place)
+    return await use(held, place)
   } finally {
-    await file.close()
+    await held.close()
   }
 }
+const wayTo = ({ fd }: FileHandle) => `/proc/self/fd/${fd}`
 
 /** Where a name leads, when that is inside one of the roots. */
-export const placeOf = (name: string, roots: string[]) => withOpen(name, roots, async (_, place) => place)
+export const placeOf = (name: string, roots: string[]) => withHeld(name, roots, async (_, place) => place)
 
-/** What is directly in an open folder: first the folders, then the files. */
-const readFolder = async (file: FileHandle, roots: string[]): Promise<Folder> => {
-  const open = `/proc/self/fd/${file.fd}`
-  const leadsToFolder = async (link: string) => {
-    const place = await fs.realpath(link)
-    return isInside(place, roots) && (await fs.stat(place)).isDirectory()
-  }
+/** What is directly in a folder: first the folders, then the files. */
+const readFolder = async (folder: FileHandle, roots: string[]): Promise<Folder> => {
+  const open = wayTo(folder)
+  const leadsToFolder = (link: string) => withHeld(link, roots, async held => (await held.stat()).isDirectory())
   const found = (await fs.readdir(open, { withFileTypes: true })).filter(({ name }) => name !== '.git')
   const entries = await Promise.all(
     found.slice(0, MOST).map(async one => ({
       name: one.name,
       isFolder: one.isSymbolicLink()
-        ? await leadsToFolder(path.join(open, one.name)).catch(() => false) // it leads nowhere
+        ? await leadsToFolder(path.join(open, one.name)).catch(() => false) // it leads nowhere, or out
         : one.isDirectory(),
     })),
   )
@@ -73,12 +70,12 @@ const textIn = (data: Buffer) => {
   throw new Error('This file is not text.')
 }
 
-/** What an open file holds, or an error that says why it cannot be shown. */
-const readFile = async (file: FileHandle, place: string, size: number) => {
+/** What a file holds, or an error that says why it cannot be shown. */
+const readFile = async (held: FileHandle, place: string, size: number) => {
   const isPicture = PICTURE.test(place)
   const most = isPicture ? LARGEST_PICTURE : LARGEST
   // Never more than this, also when it grows meanwhile.
-  const data = size > most ? null : await buffer(file.createReadStream({ end: most, autoClose: false }))
+  const data = size > most ? null : await buffer(createReadStream(wayTo(held), { end: most }))
   if (!data || data.length > most) {
     throw new Error('This file is too large to be shown here.')
   }
@@ -87,10 +84,10 @@ const readFile = async (file: FileHandle, place: string, size: number) => {
 
 /** What is at a place now, or only its version when that is the one that is known. */
 export const readPlace = (name: string, roots: string[], known?: unknown) =>
-  withOpen(name, roots, async (file, place): Promise<Place> => {
-    const found = await file.stat()
+  withHeld(name, roots, async (held, place): Promise<Place> => {
+    const found = await held.stat()
     if (found.isDirectory()) {
-      const folder = await readFolder(file, roots)
+      const folder = await readFolder(held, roots)
       // The time of a folder does not say that a link in it leads somewhere else now.
       const version = createHash('sha256').update(JSON.stringify(folder)).digest('hex')
       return version === known ? { version } : { version, ...folder }
@@ -102,8 +99,8 @@ export const readPlace = (name: string, roots: string[], known?: unknown) =>
       return { version }
     }
     if (!found.isFile()) {
-      return { version, problem: 'This is not a file.' }
+      return { version, problem: 'This is not a file.' } // a pipe would keep us waiting
     }
-    const read = readFile(file, place, found.size)
+    const read = readFile(held, place, found.size)
     return { version, ...(await read.catch((error: Error) => ({ problem: error.message }))) }
   })
