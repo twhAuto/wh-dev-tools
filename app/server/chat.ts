@@ -59,6 +59,8 @@ export type Options = {
   /** The command that starts the agent. */
   command: () => Promise<string[]>
   limits: Limits | null
+  /** The folders beside its own in which the agent may work. */
+  folders: () => string[]
   rest?: number
   patience?: number
 }

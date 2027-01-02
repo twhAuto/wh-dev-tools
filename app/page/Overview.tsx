@@ -3,7 +3,7 @@ import type { HubState } from '../shared/types.ts'
 import { Head } from './Head.tsx'
 import { Mark, PROVIDERS } from './Mark.tsx'
 import { Projects } from './Projects.tsx'
-import { type Node, hubNode, ownRows, runNode } from './tree.ts'
+import { type Node, hubNode, outsideNodes, ownRows, runNode } from './tree.ts'
 import { Tree } from './Tree.tsx'
 
 type Props = Omit<Parameters<typeof Projects>[0], 'hub'> & { hub: HubState; open: (node: Node) => void }
@@ -27,7 +27,7 @@ export const Overview = ({ hub, open, ...rest }: Props) => {
               <Mark key={one} of={one} />
             ))}
           </p>
-          <Tree nodes={[hubNode(hub)]} shown={null} open={open} />
+          <Tree nodes={[hubNode(hub), ...outsideNodes(hub)]} shown={null} open={open} />
         </section>
         {others.length > 0 && (
           <section>

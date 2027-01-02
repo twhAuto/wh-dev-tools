@@ -41,7 +41,6 @@ const listed = (sessions: object[]) => {
     folder: project,
     log: '/log',
     last,
-    in_use: false,
     ...one,
   }))
   fs.writeFileSync(
@@ -240,6 +239,36 @@ test('a session that is open elsewhere is only taken over after yes', async () =
   fs.writeFileSync(path.join(running, `${other.pid}.json`), JSON.stringify(file))
   assert.equal((await hub.chat(id)).isRunning, true)
   assert.deepEqual(await hub.send(id, 'hello', {}), { ask: 'elsewhere' })
+  other.kill()
+})
+
+test('what a session does in another program is in the list, unless it is at work here', async () => {
+  const other = spawn('sleep', ['60'])
+  const procStart = fs.readFileSync(`/proc/${other.pid}/stat`, 'utf8').split(') ')[1].split(' ')[19]
+  const says = (status: string) => {
+    fs.mkdirSync(path.join(home, '.claude/sessions'), { recursive: true })
+    const one = { sessionId: CLAUDE, pid: other.pid, procStart, status }
+    fs.writeFileSync(path.join(home, `.claude/sessions/${other.pid}.json`), JSON.stringify(one))
+  }
+  listed([{ id: CLAUDE }])
+  const hub = await open()
+  await hub.readProjects()
+  const shown = () => rows(hub).map(({ is, elsewhere }) => [is, elsewhere])
+  let changes = 0
+  hub.change = () => void changes++
+  says('busy')
+  await hub.lookElsewhere()
+  await hub.lookElsewhere()
+  assert.deepEqual([shown(), changes], [[[null, 'working']], 1]) // the windows hear only what is new
+  const id = hub.openLog(CLAUDE)
+  await hub.chat(id)
+  assert.deepEqual(shown(), [['idle', 'working']])
+  says('waiting')
+  await hub.lookElsewhere()
+  assert.deepEqual(shown(), [['idle', 'waiting']])
+  await hub.send(id, 'long', { trusts: project, goesOn: true })
+  await until(() => rows(hub)[0].is === 'working')
+  assert.deepEqual(shown(), [['working', null]])
   other.kill()
 })
 
@@ -475,6 +504,40 @@ test('only the agent that is at work cannot be updated', async () => {
   await until(() => chat.state().is === 'idle')
   await hub.pressTool('codex')
   await until(() => !chat.isRunning) // the next message starts the new version
+})
+
+/** The folder after an option, and those that follow it. */
+const foldersIn = (said: string) => {
+  const given: string[] = JSON.parse(said)
+  const first = given.indexOf('--add-dir') + 1
+  return given.slice(first, given.indexOf('--allowedTools'))
+}
+
+test('the assistant has a folder of its own, and works in the projects that the owner trusts', async () => {
+  const [cups, lids] = ['cups', 'lids'].map(name => path.join(home, name))
+  fs.mkdirSync(cups)
+  fs.mkdirSync(lids)
+  listed([])
+  const hub = await open()
+  await begin(hub, 'hello') // which needs the trust of the owner
+  for (const folder of [project, cups]) {
+    await hub.addProject(folder)
+  }
+  const id = hub.openAssistant(false)
+  const { session, home: folder } = await hub.chat(id)
+  assert.equal(session.folder, path.join(home, 'agent-hub/assistant'))
+  const said = await answerOf(hub, id, 'arguments') // without a question, because Agent Hub made the folder
+  assert.deepEqual(foldersIn(said), [path.join(folder, 'files'), project])
+  assert.match(said, new RegExp(`The owner's projects[^"]*- ${project}[^"]*- ${cups}`)) // it can ask about this one
+  const other = hub.newSession(project)
+  assert.deepEqual(foldersIn(await answerOf(hub, other, 'arguments')).length, 1) // no other session gets them
+  const codex = await hub.choose(id, 'codex', null)
+  const heard: { config?: Record<string, string[]> }[] = JSON.parse(await answerOf(hub, codex, 'parameters')).flat()
+  const writable = heard.flatMap(one => one.config?.['sandbox_workspace_write.writable_roots'] ?? [])
+  assert.deepEqual(writable.slice(1), [project])
+  await hub.readProjects()
+  const listedIn = hub.state().projects!.map(({ sessions }) => sessions.map(one => one.id))
+  assert.ok(listedIn.flat().includes(other) && !listedIn.flat().includes(codex)) // it is in no project
 })
 
 test('there is one assistant, and a new one only when the old one is done', async () => {

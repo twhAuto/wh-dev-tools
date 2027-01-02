@@ -97,8 +97,9 @@ export type Row = {
   name: string | null
   folder: string
   last: number
-  isInUse: boolean
   is: Is | null
+  /** What the program in which it is open outside Agent Hub does with it, if anything. */
+  elsewhere: 'working' | 'waiting' | null
   hasNews: boolean
   /** Its sub-agents, newest first. */
   helpers: Helper[]

@@ -51,14 +51,20 @@ const helperNode = (session: string, helper: Helper, all: Helper[]): Node => ({
   inside: all.filter(({ parent }) => parent === helper.id).map(one => helperNode(session, one, all)),
 })
 
+/** What a session does in the program in which it is open outside Agent Hub. */
+export const doesElsewhere = ({ agent, elsewhere }: Row) =>
+  elsewhere && `${SESSION[elsewhere]} in ${agent === 'codex' ? 'Codex' : 'Claude Code'}`
+
 /** A session with everything that it started. */
-export const sessionNode = ({ runs }: HubState, { id, name, agent, from, is, hasNews, helpers }: Row): Node => {
+export const sessionNode = ({ runs }: HubState, row: Row): Node => {
+  const { id, name, agent, from, is, elsewhere, hasNews, helpers } = row
   const known = new Set(helpers.map(one => one.id))
-  const sign = hasNews && is !== 'waiting' ? 'news' : is === 'background' ? 'working' : (is ?? 'idle')
+  const isNew = hasNews && is !== 'waiting' && !elsewhere
+  const sign = isNew ? 'news' : is === 'background' ? 'working' : (elsewhere ?? is ?? 'idle')
   return {
     ...{ key: id!, name: name ?? 'New session', layer: 'Session', agent, sign, shown: { session: id! } },
     isOurs: !from,
-    about: `${hasNews && is !== 'waiting' ? 'new, ' : ''}${SESSION[is ?? 'idle']}`,
+    about: `${isNew ? 'new, ' : ''}${doesElsewhere(row) ?? SESSION[is ?? 'idle']}`,
     inside: [
       ...runs.filter(({ session }) => session === id).map(runNode),
       ...helpers.filter(({ parent }) => !parent || !known.has(parent)).map(helper => helperNode(id!, helper, helpers)),
@@ -79,9 +85,10 @@ const inOrder = (nodes: Node[]) => {
   return [...nodes].sort((a, b) => first(a) - first(b))
 }
 
+const IDLE = 'nothing is at work'
 const inAll = (nodes: Node[]) => {
   const busy = nodes.filter(isBusy).length
-  return busy ? `${busy} ${busy === 1 ? 'session' : 'sessions'} at work` : 'nothing is at work'
+  return busy ? `${busy} ${busy === 1 ? 'session' : 'sessions'} at work` : IDLE
 }
 
 /** How long ago something was. */
@@ -102,6 +109,20 @@ export const lastIn = (all: Project[], project: Project) =>
 export const outermost = (all: Project[]) =>
   all.filter(({ root }) => root === null).sort((a, b) => lastIn(all, b) - lastIn(all, a))
 
+/** A session that Agent Hub only knows from its log. */
+const logNode = (row: Row): Node => ({
+  ...{ key: row.log!, name: row.name ?? 'Without a name', layer: 'Session', agent: row.agent },
+  ...{ sign: row.elsewhere ?? 'idle', about: doesElsewhere(row) ?? `not at work, ${age(row.last)} ago` },
+  ...{ shown: null, log: row.log!, inside: [] },
+})
+
+/** What is at work in a project and in the repositories in it, or null. */
+export const workIn = (hub: HubState, project: Project) => {
+  const rows = [project, ...inside(hub.projects ?? [], project)].flatMap(({ sessions }) => sessions)
+  const nodes = rows.map(row => (row.id ? sessionNode(hub, row) : logNode(row)))
+  return nodes.some(isBusy) ? inAll(nodes) : null
+}
+
 /** A project with its sessions, also those that Agent Hub only knows from their logs, and the repositories in it. */
 export const projectNode = (hub: HubState, project: Project): Node => {
   const { folder, name, root } = project
@@ -110,16 +131,12 @@ export const projectNode = (hub: HubState, project: Project): Node => {
       const node = sessionNode(hub, row)
       return { ...node, about: node.sign === 'idle' ? `${node.about}, ${age(row.last)} ago` : node.about }
     }
-    const about = row.isInUse ? 'in use elsewhere' : `not at work, ${age(row.last)} ago`
-    return {
-      ...{ key: row.log!, name: row.name ?? 'Without a name', layer: 'Session', agent: row.agent, sign: 'idle', about },
-      ...{ shown: null, log: row.log!, inside: [] },
-    }
+    return logNode(row)
   })
   const others = inside(hub.projects ?? [], project).map(one => projectNode(hub, one))
   return {
     ...{ key: folder, name, layer: root ? 'Repository' : 'Project', agent: null, shown: { project: folder } },
-    ...{ sign: [...sessions, ...others].some(isBusy) ? 'working' : 'idle', about: inAll(sessions) },
+    ...{ sign: [...sessions, ...others].some(isBusy) ? 'working' : 'idle', about: workIn(hub, project) ?? IDLE },
     inside: [...inOrder(sessions), ...inOrder(others)],
   }
 }
@@ -138,6 +155,19 @@ export const hubNode = (hub: HubState): Node => {
     about: inAll(inside),
   }
 }
+
+/** The sessions at work that Agent Hub only knows from their logs. Nobody in the app started them. */
+export const outsideNodes = ({ projects, others }: HubState): Node[] => {
+  const all = [...(projects ?? []), { name: null, sessions: others }].flatMap(({ name, sessions }) =>
+    sessions
+      .filter(({ id, elsewhere }) => !id && elsewhere)
+      .map(row => ({ node: logNode(row), where: name ?? nameIn(row.folder) })),
+  )
+  return inOrder(all.map(({ node, where }) => ({ ...node, about: `${node.about}, in ${where}` })))
+}
+
+/** What is at work on this computer. */
+export const workOf = (hub: HubState) => inAll([...hubNode(hub).inside, ...outsideNodes(hub)])
 
 /** The tree around what is open: its session with all that it started, or the task of a worker without one. */
 export const treeOf = (hub: HubState, shown: Shown): Node | null => {

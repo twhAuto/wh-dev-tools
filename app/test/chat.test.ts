@@ -42,7 +42,7 @@ const make = ({ rest, patience, claude = [process.execPath, FAKE], number = chat
   }
   const chat = new ClaudeChat({
     ...{ session, home: path.join(home, `chat-${number}`), rules: () => 'Be kind', command: async () => claude },
-    ...{ limits: null, rest, patience },
+    ...{ limits: null, folders: () => [], rest, patience },
   })
   chats.push(chat)
   chat.on('state', () => told.set(chat, chat.state()))
