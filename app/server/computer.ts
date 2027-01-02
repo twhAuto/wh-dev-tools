@@ -98,27 +98,28 @@ export const userOf = ({ remoteAddress = '', remotePort = 0, localAddress = '', 
   return null
 }
 
-/** The programs that have a file open, without those that know the folder of our own program. */
-export const programsWithFile = (name: string, own: string) => {
-  const file = fs.existsSync(name) ? fs.realpathSync(name) : name
+/** The programs that have one of these files open, without those that know the folder given with that file. */
+export const programsWithFiles = (owns: Map<string, string>) => {
+  const names = new Map([...owns.keys()].map(name => [fs.existsSync(name) ? fs.realpathSync(name) : name, name]))
   return fs
     .readdirSync('/proc')
     .filter(name => /^\d+$/.test(name))
     .flatMap(pid => {
       const read = (what: string) => fs.readFileSync(`/proc/${pid}/${what}`, 'utf8')
-      const isIt = (descriptor: string) => {
+      const named = (descriptor: string) => {
         try {
-          return fs.readlinkSync(`/proc/${pid}/fd/${descriptor}`) === file
+          return names.get(fs.readlinkSync(`/proc/${pid}/fd/${descriptor}`)) ?? []
         } catch {
-          return false // it was closed since
+          return [] // it was closed since
         }
       }
       try {
-        if (
-          fs.readdirSync(`/proc/${pid}/fd`).some(isIt) &&
-          !read('environ').split('\0').includes(`AGENT_HUB_PROGRAM=${own}`)
-        ) {
-          return [`${pid} ${read('stat').split(') ').at(-1)!.split(' ')[19]}`] // a number can be used again
+        const open = [...new Set(fs.readdirSync(`/proc/${pid}/fd`).flatMap(named))]
+        if (open.length > 0) {
+          const about = read('environ').split('\0')
+          const start = Number(read('stat').split(') ').at(-1)!.split(' ')[19])
+          const others = open.filter(name => !about.includes(`AGENT_HUB_PROGRAM=${owns.get(name)}`))
+          return others.map(name => ({ name, pid, start }))
         }
       } catch {
         // It has ended, or belongs to somebody else.
@@ -126,6 +127,10 @@ export const programsWithFile = (name: string, own: string) => {
       return []
     })
 }
+
+/** The same for one file. A number of a program can be used again, but not with the same start. */
+export const programsWithFile = (name: string, own: string) =>
+  programsWithFiles(new Map([[name, own]])).map(({ pid, start }) => `${pid} ${start}`)
 
 const start = (file: string, args: string[]) => {
   const child = spawn(file, args, {

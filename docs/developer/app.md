@@ -54,8 +54,21 @@ are done, the older ones are folded away. Claude, Codex, Antigravity and Grok ea
 is the same everywhere and always stands beside the name. A session that you started in the app has the
 colour of Agent Hub at its edge, whichever agent answers in it.
 
-**On the left** are the assistant, which leads the work in all projects, and your projects with their
-sessions. **+** starts a session.
+Sessions that are at work in Claude Code or Codex itself, in a terminal or in VS Code, count as well and name
+that program. The app looks every five seconds while a window is open. Claude Code also says there when it
+needs your answer; Codex only says when a task starts and ends. A session that you started there a moment ago
+can take two minutes to get into the list. **Look again** finds it at once.
+
+**On the left** are the assistant and your projects with their sessions. **+** starts a session.
+
+The assistant leads the work in all projects, so it is in none of them. It works in a folder of its own,
+`~/agent-hub/assistant`, unless `assistantFolder` in the [settings](#what-it-costs-the-computer) names another
+one. An assistant session keeps the folder in which it started, and **+** starts a new one.
+
+It is told which projects you have added. Claude, Codex and Antigravity may also work in those whose folder
+you trust, which you are asked with the first message of a session there. In the others, and with Grok in all
+of them, it can do only what its mode allows outside its folder. When you change your projects or trust one
+more, it hears of it with the next message that you send while it is not at work.
 
 In each project and repository, the sessions stand under the name of the program in which they were started. The open
 session has that name next to its title. It stays the same when you go on with a session in the app:
@@ -314,6 +327,7 @@ plain text, runs no script but its own, and loads nothing from other addresses.
 | `app/server/program.ts` | the program of a session, which goes on without the app |
 | `app/server/workers.ts` | what the task runner wrote down |
 | `app/server/helpers.ts` | the sub-agents, from what Claude Code writes down about each |
+| `app/server/elsewhere.ts` | what Claude Code and Codex do outside the app |
 | `app/server/tools.ts`, `usage.ts` | the agents and services with their buttons, and the limits of the agents |
 | `app/server/services.ts`, `github.ts`, `tickets.ts` | what GitHub and Notion say about a project; another ticket system gets an entry in `SYSTEMS` in `tickets.ts` |
 | `app/page` | the page, in React; `tree.ts` says who started whom, and `places.ts` what is open |

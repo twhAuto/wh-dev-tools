@@ -16,7 +16,7 @@ let breakOff: () => void
 const KEY = 'agent-hub-key'
 const row = (more: Partial<Row>): Row => ({
   ...{ id: null, log: null, from: null, agent: more.from ?? 'claude', name: 'Old', folder: '/tea' },
-  ...{ last: Date.now() / 1000 - 7200, isInUse: false, is: null, hasNews: false, helpers: [], ...more },
+  ...{ last: Date.now() / 1000 - 7200, is: null, elsewhere: null, hasNews: false, helpers: [], ...more },
 })
 const HUB: HubState = {
   assistant: null,
@@ -1058,7 +1058,7 @@ test('a project shows its tree, with the sessions of other programs and the proj
   const [tea] = busy().projects!
   const sessions = [
     row({ log: 'c1', from: 'codex', name: 'Cup' }),
-    row({ log: 'c2', from: 'claude', name: null, isInUse: true }),
+    row({ log: 'c2', from: 'claude', name: null, elsewhere: 'waiting' }),
     ...tea.sessions,
   ]
   const pot = {
@@ -1076,6 +1076,7 @@ test('a project shows its tree, with the sessions of other programs and the proj
     [
       'tea',
       [
+        'Without a name', // it needs the owner
         [
           'Pot',
           [
@@ -1084,14 +1085,13 @@ test('a project shows its tree, with the sessions of other programs and the proj
           ],
         ],
         'Cup',
-        'Without a name',
         ['lid', [undefined]], // only how many are in it, because none of them is at work
       ],
     ],
   ])
   expect(main.getByRole('button', { name: /Cup.*Codex.*not at work, 2 h ago/ }).className).toBe('agent codex')
   expect(main.getByRole('button', { name: /^Pot.*Claude/ }).className).toBe('agent hub') // whoever answers in it
-  expect(main.getByRole('button', { name: /Without a name.*in use elsewhere/ })).toBeTruthy()
+  expect(main.getByRole('button', { name: /Without a name.*needs your answer in Claude Code/ })).toBeTruthy()
   answers.open = () => ({ body: { session: 's2' } })
   await user.click(main.getByRole('button', { name: /Cup/ }))
   expect(last()).toEqual({ action: 'open', body: { log: 'c1' } })
@@ -1120,6 +1120,55 @@ test('a task from outside is shown on its own, and sessions that do something co
   expect(treeIn(hub)).toEqual([['Agent Hub', ['Cup', 'Bag', 'Lid', 'Pot']]])
   expect(treeIn(others)).toEqual([['AH-5: tea', ['pot']]])
   expect(hub.textContent).toContain('needs your answer, in tea')
+})
+
+test('a session at work in another program is counted and shown, but not as one of Agent Hub', async () => {
+  const user = await start()
+  const overview = () => list().getByRole('button', { name: /^Overview/ }).textContent
+  expect(overview()).toBe('Overviewnothing is at work')
+  const at = (folder: string, root: string | null, sessions: Row[]) => ({ ...project(folder, root, 60), sessions })
+  const own = row({ id: 's1', from: 'claude', name: 'Pot', is: 'idle', elsewhere: 'working' })
+  const projects = [
+    at('/tea', null, [own, row({ log: 'c0', name: 'Lid' })]),
+    at('/tea/cup', '/tea', [row({ log: 'c1', from: 'codex', name: 'Cup', elsewhere: 'working' })]),
+    at('/tea/bag', '/tea', [row({ log: 'c2', name: 'Bag' })]),
+  ]
+  const others = [row({ log: 'c3', from: 'claude', name: 'Milk', folder: '/farm', elsewhere: 'waiting' })]
+  const hub = { ...HUB, runs: [], projects, others }
+  await say({ type: 'hub', hub })
+  expect(overview()).toBe('Overview3 sessions at work')
+  const card = within(screen.getByRole('region', { name: 'tea' }))
+  card.getByText(/^2 repositories · 2 sessions at work · used/)
+  card.getByRole('button', { name: /^cup *1 session at work, used/ })
+  card.getByRole('button', { name: /^bag *nothing is at work, used/ })
+  const main = screen.getByRole('main')
+  expect(treeIn(main.querySelector('.tree')!)).toEqual([['Agent Hub', ['Pot']], 'Milk', 'Cup'])
+  expect(main.textContent).toContain('at work in Claude Code, in tea')
+  expect(main.textContent).toContain('needs your answer in Claude Code, in farm')
+  expect(main.textContent).toContain('at work in Codex, in cup')
+  const cup = list().getByRole('button', { name: /^Cup *at work$/ }) // its project is unfolded
+  expect(cup.querySelector('.dot.working')).toBeTruthy()
+  expect(cup.title).toContain('Now at work in Codex')
+  expect(document.title).toBe('Agent Hub') // that program tells itself when it needs an answer
+  await user.click(list().getByRole('button', { name: 'tea' }))
+  within(screen.getByRole('main')).getByRole('button', { name: /^tea *Project · 2 sessions at work$/ })
+  answers.open = () => ({ body: { session: 's2' } })
+  await user.click(within(screen.getByRole('main')).getByRole('button', { name: /^Cup.*Session/ }))
+  expect(last()).toEqual({ action: 'open', body: { log: 'c1' } })
+})
+
+test('the assistant is in all projects, and not in one of them', async () => {
+  const user = await start()
+  const assistant = row({ id: 's1', name: 'Assistant', folder: '/home/agent-hub/assistant' })
+  answers.assistant = () => ({ body: { session: 's1' } })
+  await say({ type: 'hub', hub: { ...HUB, assistant } })
+  await user.click(list().getByRole('button', { name: /^Assistant/ }))
+  const state = { ...CHAT, name: 'Assistant', folder: assistant.folder }
+  await say({ type: 'all', items: [], state, files: FILES })
+  const main = within(screen.getByRole('main'))
+  expect(main.getByText('all projects').title).toBe('/home/agent-hub/assistant')
+  main.getByText(/leads the work in all your projects/)
+  expect(screen.getByRole('main').textContent).not.toContain('/home/agent-hub')
 })
 
 test('a split task is still shown when its session has left the list', async () => {

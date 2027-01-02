@@ -55,6 +55,7 @@ const make = (more: Partial<Session> & { rest?: number } = {}) => {
     rules: () => 'Be kind',
     command,
     limits: null,
+    folders: () => [],
     rest,
   })
   chats.push(chat)

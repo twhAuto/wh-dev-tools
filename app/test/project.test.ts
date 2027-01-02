@@ -30,7 +30,7 @@ const isAt = (address: string, folder = project) => {
 
 beforeEach(async () => {
   ;({ home, project } = makeHome())
-  const sessions = [{ agent: 'claude', id: 'x', name: 'Old', folder: project, log: '', last: 1, in_use: false }]
+  const sessions = [{ agent: 'claude', id: 'x', name: 'Old', folder: project, log: '', last: 1 }]
   write('projects.json', { projects: [{ name: 'tea', folder: project, last: 1, sessions }] })
   hub = new Hub()
   await hub.readProjects()

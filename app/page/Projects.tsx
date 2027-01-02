@@ -95,6 +95,7 @@ const One = ({ hub, project, show, start, remove }: Omit<Props, 'add'> & { proje
   const repositories = inside(all, project)
   const some = isAll ? repositories : repositories.slice(0, FEW)
   const last = lastIn(all, project)
+  const { sign, about: work } = projectNode(hub, project)
   const about = (one: Project) =>
     one.sessions.length > 0 ? `${projectNode(hub, one).about}, used ${age(one.last)} ago` : 'no sessions yet'
   return (
@@ -121,6 +122,7 @@ const One = ({ hub, project, show, start, remove }: Omit<Props, 'add'> & { proje
       <p className="hint">
         {repositories.length > 0 &&
           `${repositories.length} ${repositories.length === 1 ? 'repository' : 'repositories'} · `}
+        {sign === 'working' && `${work} · `}
         {last > 0 ? `used ${age(last)} ago` : 'no sessions yet'}
       </p>
       {some.map(one => (

@@ -16,8 +16,8 @@ type Kind = {
   name: string
   /** What follows the command that starts it. */
   start: (mode: Mode) => string[]
-  /** How it hears the rules of the session, and where it keeps its notes. */
-  more: (rules: string, own: string) => object
+  /** How it hears the rules of the session, and where it may work beside the folder in which it starts. */
+  more: (rules: string, folders: string[]) => object
   /** Its names for the modes, or null when it only hears the mode at its start. */
   modes: Partial<Record<Mode, string>> | null
 }
@@ -25,9 +25,9 @@ const KINDS: Partial<Record<Agent, Kind>> = {
   antigravity: {
     name: 'Antigravity',
     start: () => ['acp'],
-    more: (rules, own) => ({
+    more: (rules, folders) => ({
       _meta: { antigravity: { systemPrompt: { append: rules } } },
-      additionalDirectories: [own],
+      additionalDirectories: folders,
     }),
     modes: { manual: 'default', acceptEdits: 'accept-edits', plan: 'plan', auto: 'auto' },
   },
@@ -313,7 +313,7 @@ export class AcpChat extends RpcChat {
     const { folder: cwd, mode } = this.session
     const own = path.join(this.home, 'files')
     await fs.mkdir(own, { recursive: true, mode: 0o700 })
-    const session = { cwd, mcpServers: [], ...this.#kind.more(this.options.rules(), own) }
+    const session = { cwd, mcpServers: [], ...this.#kind.more(this.options.rules(), [own, ...this.options.folders()]) }
     this.start([...command, ...this.#kind.start(mode)])
     await this.request('initialize', hello(mode))
     await (this.#id
