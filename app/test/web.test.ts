@@ -10,7 +10,7 @@ import { userOf } from '../server/computer.ts'
 import { Hub } from '../server/hub.ts'
 import { Web } from '../server/web.ts'
 import type { Event } from '../shared/types.ts'
-import { makeHome, removeHome, until } from './world.ts'
+import { CLAUDE, makeHome, removeHome, until } from './world.ts'
 
 let home: string
 let project: string
@@ -250,6 +250,32 @@ test('a window that is gone before its session was read leaves nothing behind', 
   goOn()
   await wait(50)
   assert.deepEqual([hub.windows, hub.listenerCount('changed'), chat.listenerCount('item')], [0, ...before])
+})
+
+test('a window hears what another program does in the session, also what it did while no window was open', async () => {
+  const logs = path.join(home, '.claude/projects/tea')
+  fs.mkdirSync(logs, { recursive: true })
+  const write = (text: string) => {
+    const entry = { type: 'user', timestamp: new Date().toISOString(), message: { role: 'user', content: text } }
+    fs.appendFileSync(path.join(logs, `${CLAUDE}.jsonl`), `${JSON.stringify(entry)}\n`)
+  }
+  const session = hub.newSession(project)
+  const chat = await hub.chat(session)
+  chat.session.claude = CLAUDE
+  write('before')
+  const first = await listen({ session })
+  const texts = (events: Event[]) =>
+    events.flatMap(event => ('items' in event ? event.items.map(item => 'text' in item && item.text) : []))
+  await until(() => texts(first.heard).includes('before'))
+  write('while open')
+  await until(() => texts(first.heard).includes('while open'))
+  first.close()
+  await until(() => hub.windows === 0)
+  write('while closed')
+  const second = await listen({ session })
+  await until(() => second.heard.some(({ type }) => type === 'all'))
+  assert.deepEqual(texts(second.heard.filter(({ type }) => type === 'all')), ['before', 'while open', 'while closed'])
+  second.close()
 })
 
 test('files that cannot be read for a moment do no harm', async () => {

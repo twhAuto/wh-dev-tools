@@ -271,6 +271,7 @@ export class Web {
     const [session, run, part] = ['session', 'run', 'part'].map(name => shown.get(name))
     const chat = session ? await hub.chat(session).catch(() => null) : null
     const worker = run && part ? await hub.worker(run, part) : null
+    await chat?.follow().catch(() => {}) // it can have gone on in another program
     if (response.destroyed) {
       return // the window shows something else already
     }
@@ -296,7 +297,10 @@ export class Web {
     if (chat && session) {
       hub.seen(session, 1)
       stops.push(() => hub.seen(session, -1))
-      stops.push(this.#show(chat, say, () => hub.files(session)))
+      stops.push(
+        this.#show(chat, say, () => hub.files(session)),
+        this.#repeat(LOOK, () => chat.follow().catch(() => {})),
+      )
     } else if (worker) {
       stops.push(
         this.#show(worker, say),

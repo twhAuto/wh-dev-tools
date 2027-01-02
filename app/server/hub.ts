@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { readModels } from '../../extension/lib/chat.js'
-import { readHistory } from '../../extension/lib/history.js'
+import { openHistory } from '../../extension/lib/history.js'
 import {
   assistantRules,
   findLog,
@@ -315,7 +315,10 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     const log = await findLog(session.claude)
     const started = fs.statSync(path.join(this.#folder(id), 'program/process.json'), { throwIfNoEntry: false })
     // What came after its program started is in the log of the program.
-    chat.begin(log ? await readHistory(log, started ? started.mtimeMs : undefined).catch(() => []) : [])
+    if (log) {
+      const { items, end } = await openHistory(log, started?.mtimeMs).catch(() => ({ items: [], end: 0 }))
+      chat.begin(items, { file: log, end })
+    }
     if (chat.resume()) {
       this.#save(session) // it may have learned what the last Agent Hub did not hear any more
     }

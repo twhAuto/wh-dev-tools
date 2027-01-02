@@ -144,7 +144,7 @@ test('"default" is no model of its own, and earlier models are shown until the p
 test('a chat goes on with its session after the program has ended', async () => {
   const chat = make({ claude: [process.execPath, FAKE], name: 'Earlier' })
   chat.session.claude = 'earlier'
-  chat.begin([{ id: 'old', kind: 'you', text: 'before' }])
+  chat.begin([{ id: 'old', kind: 'you', text: 'before' }], { file: '/gone', end: 0 })
   assert.equal(after(await options(chat), '--resume'), 'earlier')
   chat.close()
   assert.equal(after(await options(chat), '--resume'), 'earlier') // sent while the old program was still ending
@@ -152,6 +152,53 @@ test('a chat goes on with its session after the program has ended', async () => 
   assert.equal(chat.items.length, 5)
   assert.ok(!chat.items.some(item => 'isError' in item))
   assert.equal(chat.session.name, 'Earlier')
+})
+
+test('what another program does in the session is shown, and what our own did only once', async () => {
+  const folder = path.join(home, '.claude/projects/tea')
+  const log = path.join(folder, `${CLAUDE}.jsonl`)
+  fs.mkdirSync(folder, { recursive: true })
+  const line = (type: string, content: unknown, time = Date.now(), more = {}) =>
+    `${JSON.stringify({ type, timestamp: new Date(time).toISOString(), message: { id: `m-${time}`, content }, ...more })}\n`
+  const shown = (chat: Chat) =>
+    chat.items.map(item => ('text' in item ? item.text : 'state' in item ? item.state : item.kind))
+  fs.writeFileSync(log, line('user', 'before'))
+  const chat = make()
+  await chat.follow() // it has no session yet
+  assert.equal(chat.items.length, 0)
+  chat.session.claude = CLAUDE
+  await chat.follow()
+  await chat.follow()
+  assert.deepEqual(shown(chat), ['before'])
+  const heard: Item[] = []
+  chat.on('item', item => heard.push(item))
+  const tool = line('assistant', [{ type: 'tool_use', id: 't', name: 'Bash', input: { command: 'ls' } }])
+  fs.appendFileSync(log, tool.slice(0, 50)) // it is still being written
+  await chat.follow()
+  assert.equal(heard.length, 0)
+  fs.appendFileSync(log, tool.slice(50))
+  await Promise.all([chat.follow(), chat.follow()]) // for two windows
+  assert.deepEqual(shown(chat), ['before', 'running'])
+  const result = [{ type: 'tool_result', tool_use_id: 't', content: 'pot' }]
+  fs.appendFileSync(log, line('user', result, Date.now(), { toolUseResult: 'pot' }))
+  await chat.follow()
+  assert.deepEqual(shown(chat), ['before', 'done'])
+  // Our own program goes on, and writes the same to the log.
+  await chat.send('write')
+  await until(() => chat.state().is === 'waiting')
+  fs.appendFileSync(log, line('user', 'write'))
+  await chat.follow()
+  const ask = chat.items.find(item => item.kind === 'ask')
+  await chat.answer(ask?.id ?? '', { allow: true })
+  await until(() => chat.state().is === 'idle')
+  const own = shown(chat)
+  await chat.follow()
+  assert.deepEqual(shown(chat), own)
+  // It still runs, and the owner goes on in VS Code.
+  assert.equal(chat.isRunning, true)
+  fs.appendFileSync(log, line('user', 'after', Date.now() + 5))
+  await chat.follow()
+  assert.deepEqual(shown(chat), [...own, 'after'])
 })
 
 test('a command in the background keeps the chat busy until Claude has said what came of it', async () => {

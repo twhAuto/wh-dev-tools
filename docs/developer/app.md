@@ -63,6 +63,9 @@ do. To change something, write to the session that started the task.
   short and current, and reads them when it goes on later. It may write there without asking.
 - When a session needs an answer, the title of the window says how many wait, and your computer tells
   you if you allowed that.
+- An open session also shows what VS Code or a terminal does in it, step by step and about a second
+  later. What that program asks is answered there. It does not show what the app does until you open
+  the session there again.
 - Two programs that go on with the same session can mix up their work. The app asks before it sends a
   message to a session that is open elsewhere.
 

@@ -8,6 +8,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { environment } from '../../extension/lib/chat.js'
+import { readLog, take } from '../../extension/lib/history.js'
+import { findLog } from '../../extension/lib/hub.js'
 import { Items, describe, nameOf, whyFailed } from '../../extension/lib/items.js'
 import type { Agent, Answer, ChatState, Item, Mode, Model, Rule } from '../shared/types.ts'
 import { type Limits, type Message, Program } from './program.ts'
@@ -90,6 +92,9 @@ export class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
   #others = new Set<string>() // what it asked that Agent Hub does not know
   #message = '' // the one that streams in
   #isUntouched: boolean
+  #log: { file: string; end: number } | null = null // of Claude Code, and up to where its entries are shown
+  #lastWork = 0 // when our own program was last at work
+  #following: Promise<void> | null = null
 
   constructor(options: Options) {
     super()
@@ -126,9 +131,34 @@ export class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
     }
   }
 
-  /** Put the earlier messages before what happens next. */
-  begin(items: Item[]) {
+  /** Put the earlier messages from the log of Claude Code before what happens next. */
+  begin(items: Item[], log: { file: string; end: number }) {
     this.#items.list.unshift(...items)
+    this.#log = log
+  }
+
+  /** Show what another program did in the session, such as VS Code. What our own did is shown already. */
+  follow() {
+    this.#following ??= this.#readOn().finally(() => {
+      this.#following = null
+    })
+    return this.#following
+  }
+
+  async #readOn() {
+    const isBusy = () => this.state().is !== 'idle' // then all is read when it is done
+    const file = this.#log?.file ?? (await findLog(this.session.claude))
+    if (!file || isBusy()) {
+      return
+    }
+    const { entries, end } = await readLog(file, this.#log?.end)
+    if (isBusy()) {
+      return
+    }
+    this.#log = { file, end }
+    for (const entry of entries.filter(({ timestamp }: Any) => Date.parse(timestamp) > this.#lastWork)) {
+      take(this.#items, entry)
+    }
   }
 
   /** Go on with the program that an earlier Agent Hub left, and say whether there was one. */
@@ -315,6 +345,9 @@ export class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
   }
 
   #work(isWorking: boolean) {
+    if (this.#isWorking && !isWorking) {
+      this.#lastWork = Date.now()
+    }
     this.#isWorking = isWorking
     clearTimeout(this.#rest)
     clearTimeout(this.#news)
