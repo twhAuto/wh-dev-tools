@@ -600,7 +600,11 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     }
     const command = () => this.#command(session.agent)
     // The settings and skills in a folder count as well, so only those that the owner trusts.
-    const folders = () => (session.isAssistant ? this.settings.roots.filter(one => this.#trusts(one)) : [])
+    const folders = () => {
+      const roots = session.isAssistant ? this.settings.roots.filter(isFolder) : []
+      // A name can lead somewhere else since the owner added it.
+      return roots.map(one => fs.realpathSync(one)).filter(one => this.#trusts(one))
+    }
     const options: Options = { session, home: this.#folder(id), rules, limits: this.#limits, command, folders }
     const Kind = { claude: ClaudeChat, codex: CodexChat, antigravity: AcpChat, grok: AcpChat }[session.agent]
     const chat: Chat = new Kind(options)
@@ -843,8 +847,8 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
   /** Whether the owner trusts a folder: they said so here, or in Claude Code's own question. */
   #trusts(folder: string) {
     const own = path.join(root(), ASSISTANT)
-    if (isFolder(own) && folder === fs.realpathSync(own)) {
-      return true // Agent Hub made it
+    if (fs.lstatSync(own, { throwIfNoEntry: false })?.isDirectory() && folder === fs.realpathSync(own)) {
+      return true // Agent Hub made it. A link there can lead to any folder.
     }
     let claude: string[] = []
     try {

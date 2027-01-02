@@ -85,10 +85,9 @@ const inOrder = (nodes: Node[]) => {
   return [...nodes].sort((a, b) => first(a) - first(b))
 }
 
-const IDLE = 'nothing is at work'
 const inAll = (nodes: Node[]) => {
   const busy = nodes.filter(isBusy).length
-  return busy ? `${busy} ${busy === 1 ? 'session' : 'sessions'} at work` : IDLE
+  return busy ? `${busy} ${busy === 1 ? 'session' : 'sessions'} at work` : 'nothing is at work'
 }
 
 /** How long ago something was. */
@@ -116,14 +115,10 @@ const logNode = (row: Row): Node => ({
   ...{ shown: null, log: row.log!, inside: [] },
 })
 
-/** What is at work in a project and in the repositories in it, or null. */
-export const workIn = (hub: HubState, project: Project) => {
-  const rows = [project, ...inside(hub.projects ?? [], project)].flatMap(({ sessions }) => sessions)
-  const nodes = rows.map(row => (row.id ? sessionNode(hub, row) : logNode(row)))
-  return nodes.some(isBusy) ? inAll(nodes) : null
-}
-
-/** A project with its sessions, also those that Agent Hub only knows from their logs, and the repositories in it. */
+/**
+ * A project with its sessions, also those that Agent Hub only knows from their logs, and the repositories in it.
+ * What is at work in those counts for it.
+ */
 export const projectNode = (hub: HubState, project: Project): Node => {
   const { folder, name, root } = project
   const sessions = project.sessions.map((row): Node => {
@@ -134,9 +129,10 @@ export const projectNode = (hub: HubState, project: Project): Node => {
     return logNode(row)
   })
   const others = inside(hub.projects ?? [], project).map(one => projectNode(hub, one))
+  const all = [...sessions, ...others.flatMap(one => one.inside)]
   return {
     ...{ key: folder, name, layer: root ? 'Repository' : 'Project', agent: null, shown: { project: folder } },
-    ...{ sign: [...sessions, ...others].some(isBusy) ? 'working' : 'idle', about: workIn(hub, project) ?? IDLE },
+    ...{ sign: all.some(isBusy) ? 'working' : 'idle', about: inAll(all) },
     inside: [...inOrder(sessions), ...inOrder(others)],
   }
 }

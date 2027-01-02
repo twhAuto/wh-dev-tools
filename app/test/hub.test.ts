@@ -540,6 +540,43 @@ test('the assistant has a folder of its own, and works in the projects that the 
   assert.ok(listedIn.flat().includes(other) && !listedIn.flat().includes(codex)) // it is in no project
 })
 
+test('the assistant hears with the next message which projects there are now', async () => {
+  const cups = path.join(home, 'cups')
+  fs.mkdirSync(cups)
+  const hub = await open()
+  await begin(hub, 'hello')
+  await hub.addProject(project)
+  const id = hub.openAssistant(false)
+  const given = async () => foldersIn(await answerOf(hub, id, 'arguments')).slice(1)
+  assert.deepEqual(await given(), [project])
+  const { pid } = JSON.parse(fs.readFileSync(path.join(hub.chats.get(id)!.home, 'program/process.json'), 'utf8'))
+  assert.deepEqual(await given(), [project])
+  const same = JSON.parse(fs.readFileSync(path.join(hub.chats.get(id)!.home, 'program/process.json'), 'utf8'))
+  assert.equal(same.pid, pid) // nothing has changed
+  await hub.addProject(cups)
+  await begin(hub, 'hello', cups)
+  assert.deepEqual(await given(), [project, cups])
+  hub.removeProject(project)
+  assert.deepEqual(await given(), [cups])
+  // The name of a project leads to another folder now.
+  const lids = path.join(home, 'lids')
+  fs.mkdirSync(lids)
+  fs.renameSync(cups, `${cups}-old`)
+  fs.symlinkSync(lids, cups)
+  assert.deepEqual(await given(), [])
+  fs.rmSync(cups)
+  assert.deepEqual(await given(), [])
+})
+
+test('a link in the place of the folder of the assistant is trusted by nobody', async () => {
+  fs.mkdirSync(path.join(home, 'agent-hub'))
+  fs.symlinkSync(project, path.join(home, 'agent-hub/assistant'))
+  const hub = await open()
+  for (const id of [hub.openAssistant(false), hub.newSession(project)]) {
+    assert.deepEqual(await hub.send(id, 'hello', {}), { ask: 'trust', folder: project })
+  }
+})
+
 test('there is one assistant, and a new one only when the old one is done', async () => {
   fs.mkdirSync(path.join(home, 'agent-hub'))
   fs.writeFileSync(path.join(home, 'agent-hub/app.json'), JSON.stringify({ assistantFolder: project }))

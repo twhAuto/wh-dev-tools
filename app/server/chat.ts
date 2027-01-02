@@ -16,6 +16,7 @@ import { type Limits, type Message, Program } from './program.ts'
 
 const REST = 20 * 60 * 1000 // without work for this long, the program ends; the next message resumes it
 const TITLE = 60
+const HEARD = 'heard.json' // beside the program
 
 /** What is kept of a session, in `session.json` in its folder. */
 export type Session = {
@@ -230,7 +231,9 @@ export abstract class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
     const { id: name, folder: cwd } = this.session
     const { limits } = this.options
     const env = { ...environment(), AGENT_HUB_SESSION: name } // the task runner writes it down
-    this.#follow(Program.start({ folder: this.folder, name, command, cwd, env, limits }))
+    const program = Program.start({ folder: this.folder, name, command, cwd, env, limits })
+    fs.writeFileSync(path.join(this.folder, HEARD), this.#toHear(), { mode: 0o600 })
+    this.#follow(program)
   }
 
   #follow(program: Program) {
@@ -248,6 +251,9 @@ export abstract class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
   /** Send a message, and start the program for it if none runs. */
   protected write(message: () => Message) {
     const sent = this.#starting.then(async () => {
+      if (this.program && this.isDone && this.#heard() !== this.#toHear()) {
+        this.close() // the next one hears what has changed
+      }
       await this.#closing // a message to a program that is ending would be lost
       if (!this.program) {
         await this.#open()
@@ -256,6 +262,17 @@ export abstract class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
     })
     this.#starting = sent.catch(() => {})
     return sent
+  }
+
+  /** The rules and folders for the next program. */
+  #toHear() {
+    return JSON.stringify([this.options.rules(), this.options.folders()])
+  }
+
+  /** Those with which the program was started, maybe by an earlier Agent Hub. */
+  #heard() {
+    const file = path.join(this.folder, HEARD)
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
   }
 
   async #open() {

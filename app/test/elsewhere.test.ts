@@ -1,6 +1,7 @@
 // What other programs do with their sessions. Small programs stand for them here.
 import assert from 'node:assert/strict'
 import { type ChildProcess, spawn } from 'node:child_process'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
@@ -23,7 +24,9 @@ afterEach(() => {
 
 /** A program that runs, with a file open if there is one. */
 const run = (file?: string) => {
-  const program = spawn('sleep', ['60'], { stdio: [file ? fs.openSync(file, 'r') : 'ignore', 'ignore', 'ignore'] })
+  const open = file ? fs.openSync(file, 'r') : null
+  const program = spawn('sleep', ['60'], { stdio: [open ?? 'ignore', 'ignore', 'ignore'] })
+  open !== null && fs.closeSync(open) // or this program has it open as well
   programs.push(program)
   return program
 }
@@ -49,8 +52,11 @@ test('a session of Claude Code says itself what it does, as long as its program 
 })
 
 test('a session of Codex is at work from the start of a task to its end', async () => {
-  const say = (type: string) => `${JSON.stringify({ type: 'event_msg', payload: { type } })}\n`
-  const words = `${JSON.stringify({ type: 'response_item', payload: { type: 'message', text: 'task_complete' } })}\n`
+  const entry = (more: object, ago = -1) =>
+    `${JSON.stringify({ timestamp: new Date(Date.now() - ago * 1000), ...more })}\n`
+  const say = (type: string, ago?: number) => entry({ type: 'event_msg', payload: { type } }, ago)
+  const words = entry({ type: 'response_item', payload: { type: 'message', text: 'task_complete' } })
+  const old = entry({ type: 'response_item', payload: { type: 'message', text: 'pot' } }, 3600)
   const thread = (id: string, text: string, { isOpen = true, age = 0 } = {}) => {
     const log = path.join(home, `${id}.jsonl`)
     fs.writeFileSync(log, text)
@@ -66,8 +72,14 @@ test('a session of Codex is at work from the start of a task to its end', async 
     thread('done', started + say('task_complete') + words),
     thread('stopped', started + say('turn_aborted')),
     thread('crashed', started, { isOpen: false }),
-    thread('quiet', started, { age: 11 * 60 }),
+    thread('quiet', started, { age: 11 * 60 }), // a long command of this program
+    thread('quiet and long', started + words.repeat(4000), { age: 11 * 60 }),
+    thread('opened again', say('task_started', 3600), { age: 11 * 60 }), // after a crash, by another program
+    thread('opened again and long', say('task_started', 3600) + old.repeat(4000), { age: 11 * 60 }),
     { id: 'gone', log: path.join(home, 'none'), own: '' },
   ]
-  assert.deepEqual([...(await lookElsewhere(threads)).keys()], ['first', 'next', 'long'])
+  const found = async () => [...(await lookElsewhere(threads)).keys()]
+  assert.deepEqual(await found(), ['first', 'next', 'long', 'quiet', 'quiet and long'])
+  await Promise.all(programs.map(one => one.kill() && once(one, 'exit')))
+  assert.deepEqual(await found(), [])
 })
