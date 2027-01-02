@@ -201,6 +201,21 @@ test('what another program does in the session is shown, and what our own did on
   assert.deepEqual(shown(chat), [...own, 'after'])
 })
 
+test('a message of pictures alone has no empty words, and the session gets a name', async () => {
+  const chat = make()
+  await chat.send('', ['data:image/png;base64,AAAA', 'data:image/jpeg;base64,BBBB'])
+  const sent = fs
+    .readFileSync(path.join(chat.home, 'program/sent'), 'utf8')
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line))
+  const source = (media_type: string, data: string) => ({ type: 'image', source: { type: 'base64', media_type, data } })
+  const message = { role: 'user', content: [source('image/png', 'AAAA'), source('image/jpeg', 'BBBB')] }
+  assert.deepEqual(sent.at(-1).message, { type: 'user', message })
+  assert.equal(chat.session.name, 'Picture')
+  await until(() => chat.state().is === 'idle')
+})
+
 test('a command in the background keeps the chat busy until Claude has said what came of it', async () => {
   const chat = make()
   const states = statesOf(chat)

@@ -31,7 +31,8 @@ type Asked = {
   answer?: Answer
 }
 export type Item =
-  | { id: string; kind: 'you'; text: string }
+  /** The pictures are addresses that hold the whole picture. */
+  | { id: string; kind: 'you'; text: string; pictures?: string[] }
   | { id: string; kind: 'text'; text: string; isLive?: boolean; message?: string }
   | { id: string; kind: 'note'; text: string; isError?: boolean }
   | {

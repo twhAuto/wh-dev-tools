@@ -48,9 +48,11 @@ session has that name next to its title. It stays the same when you go on with a
 | **Claude Code** | in the terminal or VS Code | goes on in that same session, which knows all that was said; you can still open it in the terminal or VS Code |
 | **Codex** | in Codex | starts a new session under **Agent Hub**, which reads the Codex log first; the Codex session stays as it is |
 
-**In the middle** is the chat. Below it you choose the model and how often the session asks before it
-changes a file or runs a command. **Allow for this chat** is forgotten when the session's program
-ends, and is never written to the settings of a project.
+**In the middle** is the chat. To add pictures to a message, paste them, drop them on the window or
+use **Add picture**. Claude sees them and gets them as files, so it can also use one in the project.
+Large ones are made smaller first. Below the message you choose the model and how often the session
+asks before it changes a file or runs a command. **Allow for this chat** is forgotten when the
+session's program ends, and is never written to the settings of a project.
 
 **On the right** are the notes of the session, its files, and the workers of tasks that the
 [task runner](task-runner.md) split. A worker takes no messages, because its brief holds all it may

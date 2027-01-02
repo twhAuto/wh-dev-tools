@@ -36,6 +36,8 @@ const SOON = 200 // changes that come together are told together
 const NOTES = 50_000
 const FILES = 200
 
+/** What comes with a message: what the owner answered before it, and pictures. */
+type Said = { trusts?: string; goesOn?: boolean; pictures?: string[] }
 type Log = { agent: Agent; id: string; name: string | null; folder: string; log: string; last: number; in_use: boolean }
 type Found = { name: string; folder: string; last: number; sessions: Log[] }
 
@@ -419,7 +421,7 @@ export class Hub extends EventEmitter<{ changed: [] }> {
   }
 
   /** Send a message, or say what the owner has to answer first. Messages go out in the order they came. */
-  send(id: string, text: string, said: { trusts?: string; goesOn?: boolean }) {
+  send(id: string, text: string, said: Said) {
     const sent = (this.#sending.get(id) ?? Promise.resolve()).then(() => this.#send(id, text, said))
     this.#sending.set(
       id,
@@ -428,11 +430,7 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     return sent
   }
 
-  async #send(
-    id: string,
-    text: string,
-    { trusts, goesOn = false }: { trusts?: string; goesOn?: boolean },
-  ): Promise<Ask | null> {
+  async #send(id: string, text: string, { trusts, goesOn = false, pictures }: Said): Promise<Ask | null> {
     const chat = await this.chat(id)
     const { session } = chat
     if (!chat.isRunning) {
@@ -453,7 +451,7 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     session.last = now()
     fs.mkdirSync(this.#folder(id), { recursive: true, mode: 0o700 })
     this.#save(session)
-    await chat.send(text)
+    await chat.send(text, pictures)
     return null
   }
 

@@ -2,7 +2,7 @@
 // The earlier messages of a session, from the end of its log.
 const fs = require('node:fs/promises')
 
-const { Items, textOf } = require('./items')
+const { Items, sentIn, textOf } = require('./items')
 
 const TAIL = 4 * 1024 * 1024 // a log can hold weeks of work
 const SHOWN = 80
@@ -50,7 +50,8 @@ const readLog = async (log, from = 0) => {
 const take = (items, entry) => {
   const { attachment } = entry
   if (attachment?.type === 'queued_command' && attachment.origin?.kind === 'human') {
-    items.add('you', { text: typed(attachment.prompt) }) // sent while Claude was working
+    const { text, ...more } = sentIn(attachment.prompt)
+    items.add('you', { text: typed(text), ...more }) // sent while Claude was working
   }
   if (entry.isSidechain || !entry.message) {
     return
@@ -59,9 +60,10 @@ const take = (items, entry) => {
     items.assistant(entry.message)
   } else if (entry.type === 'user') {
     items.results(entry.message)
-    const text = isHuman(entry) && !entry.toolUseResult ? typed(entry.message.content) : ''
-    if (text && !text.startsWith('[Request interrupted')) {
-      items.add('you', { text })
+    const { text: all, ...more } = isHuman(entry) && !entry.toolUseResult ? sentIn(entry.message.content) : { text: '' }
+    const text = typed(all)
+    if ((text || more.pictures) && !text.startsWith('[Request interrupted')) {
+      items.add('you', { text, ...more })
     }
   }
 }

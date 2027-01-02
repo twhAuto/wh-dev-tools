@@ -10,7 +10,7 @@ import path from 'node:path'
 import { environment } from '../../extension/lib/chat.js'
 import { readLog, take } from '../../extension/lib/history.js'
 import { findLog } from '../../extension/lib/hub.js'
-import { Items, describe, nameOf, whyFailed } from '../../extension/lib/items.js'
+import { Items, describe, nameOf, sentIn, whyFailed } from '../../extension/lib/items.js'
 import type { Agent, Answer, ChatState, Item, Mode, Model, Rule } from '../shared/types.ts'
 import { type Limits, type Message, Program } from './program.ts'
 
@@ -170,8 +170,15 @@ export class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
     return program !== null
   }
 
-  send(text: string) {
-    return this.#write({ type: 'user', message: { role: 'user', content: text } })
+  /** Send a message. The pictures are addresses that hold the whole picture. */
+  send(text: string, pictures: string[] = []) {
+    const blocks = pictures.map(picture => {
+      const [, type, data] = /^data:(.*?);base64,(.*)$/.exec(picture) ?? []
+      return { type: 'image', source: { type: 'base64', media_type: type, data } }
+    })
+    const words = text ? [{ type: 'text', text }] : []
+    const content = blocks.length > 0 ? [...blocks, ...words] : text
+    return this.#write({ type: 'user', message: { role: 'user', content } })
   }
 
   /** Answer a question about a tool, unless it was answered already or the program no longer waits for it. */
@@ -325,8 +332,9 @@ export class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
   /** What was sent to the program, now or before a restart. */
   #sent({ type, message, response, request, request_id: id }: Any) {
     if (type === 'user') {
-      this.session.name ??= message.content.trim().split('\n')[0].slice(0, TITLE)
-      this.#items.add('you', { text: message.content })
+      const sent = sentIn(message.content)
+      this.session.name ??= sent.text.trim().split('\n')[0].slice(0, TITLE) || 'Picture'
+      this.#items.add('you', sent)
       this.#work(true)
     }
     if (type === 'control_request') {

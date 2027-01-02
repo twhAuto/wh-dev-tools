@@ -17,7 +17,8 @@ const FLUSH = 50 // milliseconds between updates of the page while an answer str
 const LOOK = 1000
 const ALIVE = 15 * 1000
 const FULL = 64 * 1024 * 1024 // a window that does not read any more
-const LONG = 8 * 1024 * 1024
+const LONG = 32 * 1024 * 1024 // as much as Claude takes in one message, pictures included
+const PICTURE = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/ // what Claude can read
 const MODES = ['manual', 'acceptEdits', 'plan', 'auto']
 
 const TYPES: Record<string, string> = {
@@ -27,8 +28,9 @@ const TYPES: Record<string, string> = {
   '.svg': 'image/svg+xml',
 }
 const SAFE = {
+  // A picture in a chat is inside its address, and is not loaded from anywhere.
   'Content-Security-Policy':
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'Cache-Control': 'no-store',
@@ -204,8 +206,13 @@ export class Web {
     open: body => ({ session: this.#hub.openLog(text(body, 'project'), text(body, 'log')) }),
     assistant: body => ({ session: this.#hub.openAssistant(body.isNew === true) }),
     send: body => {
-      const said = { trusts: body.trusts as string | undefined, goesOn: body.goesOn === true }
-      return this.#hub.send(text(body, 'session'), text(body, 'text'), said)
+      const pictures = (body.pictures ?? []) as string[]
+      if (!Array.isArray(pictures) || !pictures.every(one => typeof one === 'string' && PICTURE.test(one))) {
+        throw new Refused(400, 'This is not a picture that Claude can read.')
+      }
+      const said = { trusts: body.trusts as string | undefined, goesOn: body.goesOn === true, pictures }
+      const words = pictures.length > 0 && body.text === '' ? '' : text(body, 'text')
+      return this.#hub.send(text(body, 'session'), words, said)
     },
     answer: async body => {
       const { allow, always, message, answers } = body.answer as Record<string, unknown>

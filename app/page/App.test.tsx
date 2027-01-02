@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
@@ -245,6 +245,93 @@ test('a message that could not be sent comes back with the reason', async () => 
   await user.type(screen.getByLabelText('Message'), 'hello{Enter}')
   expect((await screen.findByRole('alert')).textContent).toContain('There is no folder /tea.')
   expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('hello')
+})
+
+/** The page draws pictures again that are too large. Nothing here can draw, so this only says what was asked for. */
+const canDraw = (width: number, height: number) => {
+  const drawn: number[][] = []
+  vi.stubGlobal('createImageBitmap', async (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      throw new Error('no picture')
+    }
+    return { width, height }
+  })
+  vi.stubGlobal(
+    'OffscreenCanvas',
+    class {
+      constructor(...size: number[]) {
+        drawn.push(size)
+      }
+      getContext = () => ({ drawImage: () => {} })
+      convertToBlob = async ({ type }: { type: string }) => new Blob(['small'], { type })
+    },
+  )
+  return drawn
+}
+const PNG = new File(['tea'], 'tea.png', { type: 'image/png' })
+const ADDRESS = 'data:image/png;base64,dGVh'
+const added = () => screen.queryAllByRole('img', { name: /^Number/ }).map(one => one.getAttribute('src'))
+
+test('pictures are pasted, dropped or picked, can be removed, and go out with the message', async () => {
+  const drawn = canDraw(800, 600)
+  const user = await openChat()
+  const field = screen.getByLabelText('Message')
+  const paste = (files: File[], text = '') => fireEvent.paste(field, { clipboardData: { files, getData: () => text } })
+  paste([PNG])
+  await waitFor(() => expect(added()).toEqual([ADDRESS]))
+  paste([PNG], 'a table from an office program')
+  const drop = createEvent.drop(window, {
+    dataTransfer: { files: [new File(['pot'], 'p.webp', { type: 'image/webp' })] },
+  })
+  fireEvent(window, drop)
+  expect(drop.defaultPrevented).toBe(true) // or the browser would show the picture instead of this page
+  await waitFor(() => expect(added()).toHaveLength(2))
+  await user.upload(screen.getByLabelText('Pictures'), [PNG])
+  await waitFor(() => expect(added()).toHaveLength(3))
+  await user.click(screen.getByRole('button', { name: 'Remove picture 2' }))
+  expect(added()).toEqual([ADDRESS, ADDRESS])
+  await user.type(field, 'look{Enter}')
+  expect(last()).toEqual({ action: 'send', body: { session: 's1', text: 'look', pictures: [ADDRESS, ADDRESS] } })
+  expect(added()).toEqual([])
+  expect(drawn).toEqual([])
+  await say({ type: 'items', items: [{ id: 'y', kind: 'you', text: 'look', pictures: [ADDRESS] }] })
+  const shown = screen.getByRole('img', { name: 'From you' })
+  expect(shown.getAttribute('src')).toBe(ADDRESS)
+  await user.click(shown)
+  expect(shown.className).toBe('large')
+})
+
+test('a picture can go out alone, and comes back when it was not sent', async () => {
+  canDraw(800, 600)
+  const user = await openChat()
+  answers.send = () => ({ body: { ask: 'trust', folder: '/tea' } })
+  await user.upload(screen.getByLabelText('Pictures'), [PNG])
+  await waitFor(() => expect(added()).toEqual([ADDRESS]))
+  await user.click(screen.getByRole('button', { name: 'Send' }))
+  await user.click(await screen.findByRole('button', { name: 'Do not send' }))
+  expect(added()).toEqual([ADDRESS])
+  answers.send = () => ({ status: 413, body: { error: 'This is too long.' } })
+  await user.click(screen.getByRole('button', { name: 'Send' }))
+  expect((await screen.findByRole('alert')).textContent).toContain('This is too long.')
+  expect(added()).toEqual([ADDRESS])
+  await user.click(screen.getByRole('button', { name: 'Remove picture 1' }))
+  const sent = calls.length
+  await user.click(screen.getByRole('button', { name: 'Send' }))
+  expect(calls).toHaveLength(sent) // there is nothing to send
+})
+
+test('a picture that Claude could not read is made into one that it can, and another file is refused', async () => {
+  const drawn = canDraw(4000, 1000)
+  const user = userEvent.setup({ applyAccept: false })
+  await openChat()
+  await user.upload(screen.getByLabelText('Pictures'), [PNG, new File(['x'], 'list.txt', { type: 'text/plain' })])
+  await waitFor(() => expect(added()).toEqual(['data:image/webp;base64,c21hbGw=']))
+  expect(drawn).toEqual([[2000, 500]])
+  expect((await screen.findByRole('alert')).textContent).toContain('list.txt is not a picture')
+  const again = canDraw(800, 600)
+  await user.upload(screen.getByLabelText('Pictures'), [new File(['x'], 'old.bmp', { type: 'image/bmp' })])
+  await waitFor(() => expect(added()).toHaveLength(2))
+  expect(again).toEqual([[800, 600]])
 })
 
 test('an answer grows in its place, and its text never becomes part of the page', async () => {

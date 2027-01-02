@@ -22,6 +22,15 @@ const Lines = ({ sign, text }: { sign: '+' | '-'; text: string }) =>
     </div>
   ))
 
+const Picture = ({ address }: { address: string }) => {
+  const [isLarge, setLarge] = useState(false)
+  return (
+    <button type="button" className="picture" title={isLarge ? 'Smaller' : 'Larger'} onClick={() => setLarge(!isLarge)}>
+      <img src={address} alt="From you" className={isLarge ? 'large' : ''} />
+    </button>
+  )
+}
+
 type Edit = { old_string?: string; new_string?: string; replace_all?: boolean }
 const Change = ({ old_string: before = '', new_string: after = '', replace_all: isAll }: Edit) => (
   <pre>
@@ -246,7 +255,15 @@ const ToolLine = ({ item }: { item: Extract<Item, { kind: 'tool' }> }) => {
 export const ItemView = memo(({ item, reply }: { item: Item; reply: Reply }) => {
   switch (item.kind) {
     case 'you':
-      return <div className="you">{item.text}</div>
+      return (
+        <div className="you">
+          {item.pictures?.map((address, number) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the pictures of a message never change
+            <Picture key={number} address={address} />
+          ))}
+          <div>{item.text}</div>
+        </div>
+      )
     case 'text':
       return <Markdown text={item.text} />
     case 'note':

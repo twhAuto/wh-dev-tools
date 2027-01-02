@@ -157,7 +157,7 @@ test('wrong requests are refused in words', async () => {
   assert.equal((await post('send', { session: 'x' })).status, 400)
   assert.equal((await post('new', { project: 7 })).status, 400)
   assert.equal((await request('POST', '/api/new', signed(), 'null')).status, 400)
-  assert.equal((await request('POST', '/api/new', signed(), `"${'x'.repeat(9 * 1024 * 1024)}"`)).status, 413)
+  assert.equal((await request('POST', '/api/new', signed(), `"${'x'.repeat(33 * 1024 * 1024)}"`)).status, 413)
   assert.equal((await request('POST', '/api/new', signed(), 'oh no')).status, 400)
   const { session } = JSON.parse((await post('new', { project })).text)
   assert.equal((await post('mode', { session, mode: 'bypassPermissions' })).status, 400)
@@ -189,6 +189,24 @@ test('a window hears the list, the chat and what changes in it', async () => {
   await until(() => heard.some(event => event.type === 'files' && event.files.notes === 'Buy milk'))
   close()
   await until(() => hub.windows === 0)
+})
+
+test('a picture goes to Claude with the words, and comes back to the window', async () => {
+  const { session } = JSON.parse((await post('new', { project })).text)
+  const { heard } = await listen({ session })
+  const picture = `data:image/png;base64,${'iVBO'.repeat(3_000_000)}` // 9 MB
+  const send = (pictures: unknown, words = '') => post('send', { session, text: words, trusts: project, pictures })
+  for (const wrong of ['x', [1], ['data:image/svg+xml;base64,PHN2Zz4='], ['https://a.b/c.png'], [`${picture}"`]]) {
+    assert.equal((await send(wrong)).status, 400)
+  }
+  assert.equal((await send([])).status, 400) // neither words nor pictures
+  assert.equal((await send([picture], 'hello')).status, 200)
+  const mine = () => heard.flatMap(one => (one.type === 'items' ? one.items.filter(({ kind }) => kind === 'you') : []))
+  await until(() => mine().length === 1)
+  assert.deepEqual(mine()[0], { id: mine()[0].id, kind: 'you', text: 'hello', pictures: [picture] })
+  const chat = await hub.chat(session)
+  await until(() => chat.state().is === 'idle' && chat.items.some(({ kind }) => kind === 'text')) // it arrived whole
+  assert.equal((await send([picture, picture, picture, picture])).status, 413)
 })
 
 test('an approval for the whole chat is passed on, and only when it was given', async () => {

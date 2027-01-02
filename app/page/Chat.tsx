@@ -1,10 +1,11 @@
 // The middle of the window: a chat, or what a worker does.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import type { Answer, Ask, ChatState, Item, Mode, ShownState } from '../shared/types.ts'
 import { type Shown, call } from './api.ts'
 import { ItemView, MODES } from './Items.tsx'
 import { KINDS } from './List.tsx'
+import { copied, readPicture } from './pictures.ts'
 
 const STATES = {
   idle: '',
@@ -17,6 +18,7 @@ const FROM = {
     'Your message goes on in this same Claude Code session, which knows all that was said. For something new, start a session with + instead.',
   codex: 'Your message starts a new session in Agent Hub, which reads the log of this Codex session first.',
 }
+const pictureDrafts = new Map<string, string[]>() // by session; too large for sessionStorage
 const NEAR = 80 // pixels from the end that still count as the end
 
 type Props = { shown: Shown; items: Item[]; state: ShownState; act: (doing: Promise<unknown>) => void }
@@ -49,16 +51,56 @@ const Question = ({ ask, answer }: { ask: Ask; answer: (yes: boolean) => void })
 const Composer = ({ session, state, act }: { session: string; state: ChatState; act: Props['act'] }) => {
   const draft = `agent-hub-draft-${session}`
   const [text, setText] = useState(() => sessionStorage.getItem(draft) ?? '')
+  const [pictures, setPictures] = useState(() => pictureDrafts.get(session) ?? [])
   const [asked, setAsked] = useState<{ ask: Ask; said: object } | null>(null)
+  const picker = useRef<HTMLInputElement>(null)
   const write = (value: string) => {
     setText(value)
     sessionStorage.setItem(draft, value)
   }
-  const send = async (message: string, said: object) => {
+  const keep = useCallback(
+    (change: (before: string[]) => string[]) => {
+      pictureDrafts.set(session, change(pictureDrafts.get(session) ?? []))
+      setPictures(pictureDrafts.get(session) ?? [])
+    },
+    [session],
+  )
+  const add = useCallback(
+    (files: File[]) => {
+      // Those that can be read are added, also when another one cannot.
+      const reading = files.map(async file => {
+        const picture = await readPicture(file)
+        keep(before => [...before, picture])
+      })
+      act(Promise.all(reading))
+    },
+    [act, keep],
+  )
+  useEffect(() => {
+    // In the whole window, because a browser would open a picture that is dropped beside the field.
+    const over = (event: DragEvent) => event.preventDefault()
+    const drop = (event: DragEvent) => {
+      event.preventDefault()
+      add([...(event.dataTransfer?.files ?? [])])
+    }
+    window.addEventListener('dragover', over)
+    window.addEventListener('drop', drop)
+    return () => {
+      window.removeEventListener('dragover', over)
+      window.removeEventListener('drop', drop)
+    }
+  }, [add])
+  const send = async (message: string, sent: string[], said: object) => {
     // What was not sent goes back, also when another session is shown by now.
-    const back = () => write([message, sessionStorage.getItem(draft)].filter(Boolean).join('\n'))
+    const back = () => {
+      write([message, sessionStorage.getItem(draft)].filter(Boolean).join('\n'))
+      keep(before => [...sent, ...before])
+    }
     try {
-      const reply = await call<Partial<Ask>>('send', { session, text: message, ...said })
+      const reply = await call<Partial<Ask>>('send', {
+        ...{ session, text: message, ...(sent.length > 0 && { pictures: sent }) },
+        ...said,
+      })
       if (reply.ask) {
         back()
         setAsked({ ask: reply as Ask, said })
@@ -70,9 +112,10 @@ const Composer = ({ session, state, act }: { session: string; state: ChatState; 
   }
   const submit = (said = {}) => {
     const message = text.trim()
-    if (message) {
+    if (message || pictures.length > 0) {
       write('')
-      act(send(message, said))
+      keep(() => [])
+      act(send(message, pictures, said))
     }
   }
   const answer = (isYes: boolean) => {
@@ -90,12 +133,37 @@ const Composer = ({ session, state, act }: { session: string; state: ChatState; 
     <footer>
       {asked && <Question ask={asked.ask} answer={answer} />}
       {state.from && state.isUntouched && <p className="hint">{FROM[state.from]}</p>}
+      {pictures.length > 0 && (
+        <ul className="pictures" aria-label="Pictures for this message">
+          {pictures.map((picture, number) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the same picture can be there twice
+            <li key={number}>
+              <img src={picture} alt={`Number ${number + 1}`} />
+              <button
+                type="button"
+                aria-label={`Remove picture ${number + 1}`}
+                title="Remove"
+                onClick={() => keep(before => before.filter((_, one) => one !== number))}
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       <textarea
         rows={3}
         aria-label="Message"
-        placeholder="What do you want done?"
+        placeholder="What do you want done? You can paste pictures or drop them here."
         value={text}
         onChange={event => write(event.target.value)}
+        onPaste={event => {
+          const files = copied(event.clipboardData)
+          if (files.length > 0) {
+            event.preventDefault()
+            add(files)
+          }
+        }}
         onKeyDown={event => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault()
@@ -107,6 +175,21 @@ const Composer = ({ session, state, act }: { session: string; state: ChatState; 
         <button type="button" className="primary" disabled={asked !== null} onClick={() => submit()}>
           Send
         </button>
+        <button type="button" onClick={() => picker.current?.click()}>
+          Add picture
+        </button>
+        <input
+          ref={picker}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          aria-label="Pictures"
+          onChange={event => {
+            add([...(event.target.files ?? [])])
+            event.target.value = '' // the same file can be picked again
+          }}
+        />
         {state.is !== 'idle' && (
           <button type="button" onClick={() => act(call('stop', { session }))}>
             Stop
