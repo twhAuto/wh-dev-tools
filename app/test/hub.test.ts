@@ -277,9 +277,9 @@ test('a session of another program goes on here as a new one, and stays as it is
   const hub = await open()
   await hub.readProjects()
   const old = hub.openLog(project, earlier)
-  const id = hub.continueHere(old)
+  const id = await hub.continueHere(old)
   assert.notEqual(id, old)
-  assert.equal(hub.continueHere(old), id) // nothing was sent in it yet
+  assert.equal(await hub.continueHere(old), id) // nothing was sent in it yet
   assert.deepEqual(
     rows(hub)
       .map(row => [row.id, row.from, row.name])
@@ -295,9 +295,8 @@ test('a session of another program goes on here as a new one, and stays as it is
   const chat = await hub.chat(id)
   await until(() => chat.state().is === 'idle' && chat.items.length === 2)
   assert.match(texts(chat.items)[1], new RegExp(`--resume.*${earlier}.*--fork-session`))
-  assert.notEqual(hub.continueHere(old), id)
-  assert.throws(() => hub.continueHere(id), /Only a session of/)
-  assert.throws(() => hub.continueHere('unknown'), /Only a session of/)
+  assert.notEqual(await hub.continueHere(old), id)
+  await assert.rejects(hub.continueHere('unknown'), /no such session/)
 })
 
 test('a Codex session stays one of Codex, and can also go on as a new one of Agent Hub', async () => {
@@ -332,7 +331,7 @@ test('a Codex session stays one of Codex, and can also go on as a new one of Age
   assert.deepEqual(await hub.send(id, 'hello', {}), { ask: 'elsewhere' })
   other.kill()
   // What is new is one of Agent Hub, with Claude. It is told where the log is.
-  const next = hub.continueHere(id)
+  const next = await hub.continueHere(id, 'claude')
   await hub.send(next, 'arguments', {})
   const claude = await hub.chat(next)
   await until(() => claude.state().is === 'idle' && claude.items.length === 2)
@@ -350,6 +349,90 @@ test('a Codex session stays one of Codex, and can also go on as a new one of Age
       ].sort(),
     ],
   )
+})
+
+/** Answer the questions of a session until it is done, and return the last words of its agent. */
+const answerOf = async (hub: Hub, id: string, text: string) => {
+  await hub.send(id, text, { trusts: project })
+  const chat = await hub.chat(id)
+  await until(() => chat.state().is === 'idle')
+  return texts(chat.items).at(-1)!
+}
+
+test('any agent can answer in a session of Agent Hub, and a new session asks by itself only when needed', async () => {
+  process.env.PATH = `${path.join(import.meta.dirname, 'stubs/acp')}:${process.env.PATH}`
+  const hub = await open()
+  const first = hub.newSession(project)
+  const state = async (id: string) => (await hub.chat(id)).state()
+  assert.equal((await state(first)).mode, 'auto')
+  assert.equal(await hub.choose(first, 'claude', 'small'), first)
+  // Nothing was said yet, so the new one takes its place.
+  const second = await hub.choose(first, 'antigravity', 'small')
+  await assert.rejects(hub.chat(first), /no such session/)
+  ;(await hub.chat(second)).setMode('plan')
+  const third = await hub.choose(second, 'grok', null)
+  assert.deepEqual([(await state(third)).agent, (await state(third)).mode], ['grok', 'manual']) // it knows no plan
+  assert.match(await answerOf(hub, third, 'parameters'), /This session has a folder of its own/)
+  await hub.readProjects()
+  assert.deepEqual(
+    rows(hub).map(({ id, from, agent }) => [id, from, agent]),
+    [[third, null, 'grok']],
+  )
+  await hub.send(third, 'long', {})
+  await assert.rejects(hub.choose(third, 'codex', null), /still at work/)
+  ;(await hub.chat(third)).stop()
+  await until(async () => (await state(third)).is === 'idle')
+})
+
+test('another agent goes on in a new session, and is told where to read what was said', async () => {
+  process.env.PATH = `${path.join(import.meta.dirname, 'stubs/acp')}:${process.env.PATH}`
+  const hub = await open()
+  const grok = await hub.choose(hub.newSession(project), 'grok', null)
+  await answerOf(hub, grok, 'hello')
+  const codex = await hub.choose(grok, 'codex', 'small')
+  const { goesOn, isCopy, name, agent, model } = (await hub.chat(codex)).state()
+  assert.deepEqual([goesOn, isCopy, name, agent, model], ['grok', false, 'hello', 'codex', 'small'])
+  const [[, { developerInstructions: rules }]] = JSON.parse(await answerOf(hub, codex, 'parameters'))
+  const log = /an earlier Grok session.* its log is "([^"]+)"/.exec(rules)![1]
+  assert.equal(fs.readFileSync(log, 'utf8'), '## The owner\n\nhello\n\n## The agent\n\nHello')
+  // The same agent again starts from a copy, and another one reads the log of Codex.
+  assert.equal((await hub.chat(await hub.continueHere(codex))).state().isCopy, true)
+  const claude = await hub.choose(codex, 'claude', null)
+  assert.match(await answerOf(hub, claude, 'arguments'), /an earlier Codex session.*new-pot\.jsonl/)
+  assert.equal(hub.state().projects?.length ?? 0, 0)
+  await hub.readProjects()
+  assert.equal(rows(hub).length, 4)
+})
+
+test('a session of another program stays with its agent', async () => {
+  listed([{ id: 'pot', agent: 'codex', name: 'Pot', log: '/logs/pot' }])
+  const hub = await open()
+  await hub.readProjects()
+  const id = hub.openLog(project, 'pot')
+  await assert.rejects(hub.choose(id, 'claude', null), /stays one/)
+  assert.equal(await hub.choose(id, 'codex', 'small'), id)
+})
+
+test('the assistant stays the assistant with another agent', async () => {
+  fs.mkdirSync(path.join(home, 'agent-hub'))
+  fs.writeFileSync(path.join(home, 'agent-hub/app.json'), JSON.stringify({ assistantFolder: project }))
+  const hub = await open()
+  const id = hub.openAssistant(false)
+  const next = await hub.choose(id, 'codex', null)
+  assert.equal(hub.openAssistant(false), next)
+  assert.match(await answerOf(hub, next, 'parameters'), /You are the assistant of Agent Hub/)
+  const last = await hub.choose(next, 'claude', null)
+  assert.deepEqual([hub.openAssistant(false), rows(hub)], [last, []])
+})
+
+test('an agent that is not installed says so, and the message and its files come back', async () => {
+  hideAgents(home)
+  const hub = await open()
+  const id = await hub.choose(hub.newSession(project), 'grok', null)
+  const files = [{ name: 'list.txt', data: 'dGVh' }]
+  await assert.rejects(hub.send(id, 'hello', { trusts: project, files }), /Grok is not installed/)
+  const { items, home: folder } = await hub.chat(id)
+  assert.deepEqual([items, fs.readdirSync(path.join(folder, 'files/attached'))], [[], []])
 })
 
 test('only the agent that is at work cannot be updated', async () => {
@@ -452,6 +535,8 @@ test('it looks by itself at the agents, their use, their models and the split ta
   const tool = (id: string) => hub.state().tools.find(one => one.id === id)
   await until(() => !hub.isAtWork && hub.state().usage.length === 1 && hub.state().runs.length === 1)
   await until(() => chat.models.length === 2)
+  await until(() => hub.state().models.codex?.length === 2)
+  assert.deepEqual(Object.keys(hub.state().models).sort(), ['claude', 'codex']) // those that are installed
   assert.deepEqual(
     [hub.state().usage[0].agent, tool('codex')?.version, tool('grok')?.version],
     ['Codex', '0.100.0', null],
@@ -477,6 +562,7 @@ test('split tasks and sub-agents belong to the session that started them', async
     ['20270102-120000-ah-5', CLAUDE],
     ['20270102-110000-ah-4', 'another session'],
     ['20270102-100000-ah-3', null],
+    ['20270102-090000-ah-2', id], // how the session of another agent is named
   ] as const) {
     const run = path.join(home, 'agent-hub/runs', name)
     fs.mkdirSync(run, { recursive: true })
@@ -491,7 +577,7 @@ test('split tasks and sub-agents belong to the session that started them', async
   await hub.lookAtAgents()
   assert.deepEqual(
     hub.state().runs.map(({ session }) => session),
-    [id, null, null],
+    [id, null, null, id],
   )
   assert.deepEqual([rows(hub)[0].id, rows(hub)[0].helpers[0].name], [id, 'Look'])
   assert.equal((await hub.subAgent(id, 'a'))?.state().name, 'Look')

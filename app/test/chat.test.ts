@@ -38,7 +38,7 @@ afterEach(() => {
 const make = ({ rest, patience, claude = [process.execPath, FAKE], number = chats.length, ...more }: More = {}) => {
   const session: Session = {
     ...{ id: `chat-${number}`, agent: 'claude', claude: null, thread: null, name: null, folder: project, project },
-    ...{ mode: 'manual', model: null, from: null, fork: null, codex: null, isAssistant: false, last: 0, ...more },
+    ...{ mode: 'manual', model: null, from: null, before: null, isAssistant: false, last: 0, ...more },
   }
   const chat = new ClaudeChat({
     ...{ session, home: path.join(home, `chat-${number}`), rules: () => 'Be kind', command: async () => claude },
@@ -97,7 +97,7 @@ test('an answer streams in and is shown once', async () => {
   assert.deepEqual(chat.state(), {
     ...{
       kind: 'chat',
-      ...{ agent: 'claude', from: null, goesOn: null, isUntouched: false },
+      ...{ agent: 'claude', from: null, goesOn: null, isCopy: false, isUntouched: false },
       is: 'idle',
       name: 'hello',
       folder: project,
@@ -170,9 +170,10 @@ test('a chat goes on with its session after the program has ended', async () => 
 
 test('a copy of a session knows what was said, and leaves the session alone', async () => {
   const log = earlier('before')
-  const chat = make({ fork: EARLIER })
+  const before = { agent: 'claude' as const, id: EARLIER, name: 'Earlier', folder: project, log }
+  const chat = make({ before })
   await chat.load()
-  assert.equal(chat.state().goesOn, 'claude')
+  assert.deepEqual([chat.state().goesOn, chat.state().isCopy], ['claude', true])
   fs.appendFileSync(log, fs.readFileSync(log)) // the owner goes on with the first one somewhere else
   await chat.follow()
   assert.equal(chat.items.length, 1)

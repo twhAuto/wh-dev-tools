@@ -1,0 +1,136 @@
+#!/usr/bin/env node
+// Stands for the agy and grok commands. Over the Agent Client Protocol it answers each message by what it
+// says, as the real ones did when they were tried.
+import fs from 'node:fs'
+import path from 'node:path'
+import readline from 'node:readline'
+
+const isGrok = path.basename(process.argv[1]) === 'grok'
+const args = process.argv.slice(2)
+const say = value => console.log(JSON.stringify({ jsonrpc: '2.0', ...value }))
+const inHome = name => path.join(process.env.HOME, name)
+const MODELS = [{ modelId: 'large', name: 'Large', description: 'Slow' }, { modelId: 'small', name: 'Small' }]
+const file = inHome('acp-session') // what was said, a line for each update
+const got = [] // the requests so far, without the messages
+const waiting = new Map() // what follows the answer to a question
+let session = null
+const prompts = [] // those without an answer
+let count = 0 // all of them, so that each step has a name of its own
+let sleeping = null // the step that goes on
+let model = 'large'
+
+const serve = ({ id, method, params = {}, result, error }) => {
+  const reply = value => say({ id, result: value })
+  const fail = (message, data) => say({ id, error: { code: -32602, message, data } })
+  const tell = update => {
+    fs.appendFileSync(file, `${JSON.stringify(update)}\n`)
+    say({ method: 'session/update', params: { sessionId: session, update } })
+  }
+  if (!method) {
+    waiting.get(id)?.(result ?? error)
+    return
+  }
+  const speak = (...parts) => parts.forEach(text => tell({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }))
+  const end = (stopReason = 'end_turn') => say({ id: prompts.shift(), result: { stopReason } })
+  const step = (name, more, isNew = false) => tell({ sessionUpdate: isNew ? 'tool_call' : 'tool_call_update', toolCallId: `call-${name}`, ...more })
+  const sleep = command => step((sleeping = `sleep-${count}`), { kind: 'execute', status: 'in_progress', rawInput: { command } }, true)
+  const ask = (name, options, then) => {
+    const number = isGrok ? waiting.size : `${waiting.size + 1}`
+    waiting.set(number, then)
+    say({ id: number, method: 'session/request_permission', params: { sessionId: session, toolCall: { toolCallId: `call-${name}` }, options } })
+  }
+  const ONCE = [{ optionId: 'allow', name: 'Yes', kind: 'allow_once' }, { optionId: 'deny', name: 'No', kind: 'reject_once' }]
+  const answered = ({ outcome }) => (speak(JSON.stringify(outcome)), end())
+  const change = { type: 'diff', path: `${process.cwd()}/a.txt`, oldText: 'tea\n', newText: 'pot\n' }
+  const scenes = {
+    hello: () => (speak('Hel', 'lo'), end()),
+    parameters: () => (speak(JSON.stringify({ args, got })), end()),
+    write: () => {
+      step('write', { title: 'write', rawInput: { file_path: change.path, content: 'pot\n' } }, true)
+      step('write', { kind: 'edit', title: 'Write', content: [change], locations: [{ path: change.path }] })
+      const all = [{ optionId: 'allow-edits-session', name: 'Yes, allow edits here for this session', kind: 'allow_always' }]
+      ask('write', [...all, ...ONCE], value => {
+        if (value.outcome.outcome === 'cancelled') {
+          return // the end of the work follows by itself
+        }
+        const isNo = value.outcome.optionId === 'deny'
+        setTimeout(() => {
+          step('write', { status: isNo ? 'failed' : 'completed' })
+          isNo ? end('cancelled') : answered(value)
+        }, 30)
+      })
+    },
+    command: () => {
+      step('run', { kind: 'execute', status: 'in_progress', title: 'ls', rawInput: { CommandLine: 'ls /x', toolSummary: 'List x', WaitMsBeforeAsync: 5, Cwd: '/x' } }, true)
+      ask('run', [{ optionId: 'forever', name: 'Always', kind: 'allow_always' }, ...ONCE], value => {
+        step('run', { status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'a b' } }], rawOutput: { exit_code: 2 } })
+        answered(value)
+      })
+    },
+    long: () => sleep('sleep 99'),
+    background: () => {
+      sleep('sleep 1')
+      end()
+      setTimeout(step, 200, sleeping, { status: 'completed' })
+    },
+    other: () => {
+      say({ id: 'q', method: '_x.ai/something', params: {} })
+      waiting.set('q', value => (speak(value.message), end()))
+    },
+    refuse: () => end('refusal'),
+    limit: () => say({ id: prompts.shift(), error: { code: -1, message: 'Internal error', data: 'No more tokens' } }),
+    crash: () => (process.stderr.write('out of memory'), process.exit(3)),
+  }
+  switch (method) {
+    case 'initialize':
+      return fs.existsSync(inHome('acp-broken')) ? process.exit(4) : reply({ _meta: { modelState: { availableModels: MODELS } } })
+    case 'session/new':
+      session = 'pot'
+      got.push([method, params])
+      return fs.existsSync(inHome('acp-signed-out')) ? fail('Authentication required') : reply({ sessionId: session, models: { currentModelId: model } })
+    case 'session/resume':
+      session = params.sessionId
+      got.push([method, params])
+      return reply({ models: { currentModelId: model } })
+    case 'session/load': {
+      session = params.sessionId
+      if (!fs.existsSync(file)) {
+        return fail('Session not found')
+      }
+      const updates = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)
+      updates.forEach(update => say({ method: 'session/update', params: { sessionId: session, update: JSON.parse(update) } }))
+      return reply({ models: { currentModelId: model } })
+    }
+    case 'session/set_mode':
+      got.push([method, params.modeId])
+      return reply({})
+    case 'session/set_model':
+      got.push([method, params.modelId])
+      return MODELS.some(({ modelId }) => modelId === params.modelId) ? reply({}) : fail('Invalid params', 'unknown model id')
+    case 'session/cancel':
+      if (sleeping) {
+        step(sleeping, { status: 'failed' })
+      }
+      return end('cancelled')
+    case 'session/prompt': {
+      prompts.push(id)
+      count++
+      params.prompt.forEach(content => fs.appendFileSync(file, `${JSON.stringify({ sessionUpdate: 'user_message_chunk', content })}\n`))
+      const words = params.prompt.find(({ type }) => type === 'text')?.text
+      if (prompts.length > 1) { // a message during the work joins it
+        end()
+        step(sleeping, { status: 'completed' })
+        return speak(`Also ${words}`), end()
+      }
+      return (scenes[words] ?? scenes.hello)()
+    }
+  }
+}
+
+if (args[0] === '--version') {
+  console.log('1.0.0')
+} else if (args[0] === 'models') {
+  console.log('Fetching available models...\nlarge\tLarge (High)\nsmall\tSmall (Low)')
+} else if (args.includes('acp') || args.includes('stdio')) {
+  readline.createInterface({ input: process.stdin }).on('line', line => serve(JSON.parse(line)))
+}

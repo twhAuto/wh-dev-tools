@@ -2,7 +2,8 @@
 
 export type Mode = 'manual' | 'acceptEdits' | 'plan' | 'auto'
 export type Is = 'idle' | 'working' | 'background' | 'waiting'
-export type Model = { value: string; name: string; about: string }
+/** `effort` says how long it thinks if nobody chose that, when its agent has to be told. */
+export type Model = { value: string; name: string; about: string; effort?: string }
 
 /** What an approval for the whole chat covers, as Claude Code suggests it. */
 export type Rule = {
@@ -52,9 +53,11 @@ export type ChatState = {
   /** Who answers in it. */
   agent: Agent
   /** Where the session was started, like in the list. */
-  from: Agent | null
-  /** The program of an earlier session that this one of Agent Hub goes on with, or null. */
+  from: From | null
+  /** Who answered in the earlier session that this one of Agent Hub goes on with, or null. */
   goesOn: Agent | null
+  /** Whether it starts as a copy of that one. Otherwise its agent reads first what was said there. */
+  isCopy: boolean
   /** Whether nothing was sent to it from here yet. */
   isUntouched: boolean
   is: Is
@@ -76,13 +79,15 @@ export type ShownState = ChatState | WorkerState
 /** The folder of a session: its notes, and its other files with their sizes. */
 export type Files = { folder: string; notes: string; files: { name: string; size: number }[] }
 
-export type Agent = 'claude' | 'codex'
+export type Agent = 'claude' | 'codex' | 'antigravity' | 'grok'
+/** The programs whose own sessions are in the list. */
+export type From = 'claude' | 'codex'
 /** A session in the list. Agent Hub knows one that was opened here by `id`, and the others by `log`. */
 export type Row = {
   id: string | null
   log: string | null
   /** Where the session was started, or null for Agent Hub. It stays the same when the session is used here. */
-  from: Agent | null
+  from: From | null
   /** Who answers in it. */
   agent: Agent
   name: string | null
@@ -119,7 +124,7 @@ export type Run = {
 }
 
 export type Tool = {
-  id: 'claude' | 'codex' | 'antigravity' | 'grok'
+  id: Agent
   name: string
   version: string | null
   newest: string | null
@@ -145,6 +150,8 @@ export type HubState = {
   runs: Run[]
   tools: Tool[]
   usage: Usage[]
+  /** The models that each agent offers, once it has named them. */
+  models: Partial<Record<Agent, Model[]>>
 }
 
 /** The lines of the event stream. */
@@ -154,7 +161,7 @@ export type Event =
   | { type: 'items'; items: Item[] }
   | { type: 'state'; state: ShownState }
   | { type: 'files'; files: Files }
-  | { type: 'gone' }
+  | { type: 'gone'; instead?: string } // the session that took its place, if one did
   | { type: 'alive' }
 
 /** What has to be asked before a message is sent. */

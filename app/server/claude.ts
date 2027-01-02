@@ -6,7 +6,7 @@ import { openHistory, readLog, take } from '../../extension/lib/history.js'
 import { findLog } from '../../extension/lib/hub.js'
 import { describe, nameOf, sentIn, whyFailed } from '../../extension/lib/items.js'
 import type { Answer, Mode, Model, Rule } from '../shared/types.ts'
-import { type Any, Chat } from './chat.ts'
+import { type Any, Chat, copied } from './chat.ts'
 import type { Message } from './program.ts'
 
 const PATIENCE = 30 * 1000 // after a command in the background, how long Claude has to say what came of it
@@ -51,8 +51,8 @@ export class ClaudeChat extends Chat {
   }
 
   async load(started?: number) {
-    const { claude, fork } = this.session
-    const file = await findLog(claude ?? fork)
+    const { claude } = this.session
+    const file = await findLog(claude ?? copied(this.session)?.id)
     if (file) {
       // What came after the program started is in the log of the program.
       const { items, end } = await openHistory(file, started).catch(() => ({ items: [], end: 0 }))
@@ -155,7 +155,8 @@ export class ClaudeChat extends Chat {
   }
 
   protected async open() {
-    const { mode, model, claude, fork } = this.session
+    const { mode, model, claude } = this.session
+    const fork = copied(this.session)?.id
     const own = path.join(this.home, 'files')
     fs.mkdirSync(own, { recursive: true, mode: 0o700 })
     this.start([

@@ -6,6 +6,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 
 import { readModels } from '../../extension/lib/chat.js'
 import type { Tool } from '../shared/types.ts'
+import { readAntigravityModels, readGrokModels } from './acp.ts'
 import { ask, openTerminal, which } from './computer.ts'
 import { readCodex } from './usage.ts'
 
@@ -88,7 +89,7 @@ const KINDS: Kind[] = [
     newest: async () =>
       JSON.parse(await get('https://api.github.com/repos/google-antigravity/antigravity-cli/releases/latest')).tag_name,
     isSignedIn: file => works(file, 'usage', '--json'),
-    talks: file => ask([file, '--version']),
+    talks: readAntigravityModels,
   },
   {
     id: 'grok',
@@ -101,7 +102,7 @@ const KINDS: Kind[] = [
     // It says so only in words for people. Whether it keeps a login is enough, and the login itself is not read.
     isSignedIn: async () =>
       Boolean(process.env.XAI_API_KEY) || fs.existsSync(path.join(os.homedir(), '.grok/auth.json')),
-    talks: file => ask([file, '--version']),
+    talks: readGrokModels,
   },
 ]
 
@@ -125,10 +126,13 @@ export class Tools {
     ...{ isBusy: true, said: null },
   }))
   #changed: () => void
+  #ready: (id: Tool['id']) => void
   #pressed = new Set<string>()
 
-  constructor(changed: () => void) {
+  /** `ready` is called with an agent that was installed, updated or signed in. */
+  constructor(changed: () => void, ready: (id: Tool['id']) => void = () => {}) {
     this.#changed = changed
+    this.#ready = ready
   }
 
   /** Look at all agents again. */
@@ -170,6 +174,9 @@ export class Tools {
     const isSignedIn = this.list.find(({ id }) => id === kind.id)?.isSignedIn
     const text = isSignedIn ? 'You are signed in.' : 'The sign-in did not finish. Press Sign in to try again.'
     this.#put(kind.id, { said: typeof isSignedIn === 'boolean' ? { isError: !isSignedIn, text } : null })
+    if (isSignedIn) {
+      this.#ready(kind.id)
+    }
   }
 
   /** Do what the button of an agent says. */
@@ -203,5 +210,8 @@ export class Tools {
     }
     this.#put(id, { said })
     await this.#check(kind, true)
+    if (!said.isError) {
+      this.#ready(kind.id)
+    }
   }
 }

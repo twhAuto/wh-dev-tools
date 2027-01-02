@@ -18,7 +18,7 @@ type Props = {
 }
 
 const Agent = ({ node, shown, open }: { node: Node } & Pick<Props, 'shown' | 'open'>) => {
-  const { name, layer, agent, sign, about, reason, shown: own, log } = node
+  const { name, layer, agent, isOurs, sign, about, reason, shown: own, log } = node
   const text = (
     <>
       <span className="name">
@@ -36,7 +36,7 @@ const Agent = ({ node, shown, open }: { node: Node } & Pick<Props, 'shown' | 'op
     </>
   )
   const title = [name, reason].filter(Boolean).join('\n')
-  const look = `agent ${agent ?? 'task'}`
+  const look = `agent ${isOurs ? 'hub' : (agent ?? 'task')}`
   return own || log ? (
     <button type="button" className={look} title={title} aria-current={isSame(own, shown)} onClick={() => open(node)}>
       {text}

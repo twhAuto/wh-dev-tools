@@ -176,14 +176,18 @@ run = pathlib.Path('../..')
 (home / 'log').write_text((run / 'page/stdout.log').read_text())
 pid = json.loads((home / 'run.json').read_text())['process']['pid']
 (home / 'started').write_text(pathlib.Path(f'/proc/{pid}/stat').read_text())'''
-        self.env['CLAUDE_CODE_SESSION_ID'] = 'the chat'
-        self.start(self.code(does=look))
-        during = json.loads((self.home / 'run.json').read_text())
-        self.assertEqual('running', during['result'])
-        self.assertEqual(during['process']['start'], (self.home / 'started').read_text().rsplit(') ', 1)[1].split()[19])
-        self.assertIn('I start.', (self.home / 'log').read_text())  # while the worker is still at work
-        self.assertNotIn('process', self.summary())
-        self.assertEqual(['the chat'] * 2, [during['session'], self.summary()['session']])  # who started it
+        for name in ('CLAUDE_CODE_SESSION_ID', 'AGENT_HUB_SESSION'):  # by Claude Code, and by Agent Hub for the others
+            with self.subTest(name):
+                self.setUp()
+                self.env[name] = 'the chat'
+                self.start(self.code(does=look))
+                during = json.loads((self.home / 'run.json').read_text())
+                self.assertEqual('running', during['result'])
+                started = (self.home / 'started').read_text().rsplit(') ', 1)[1].split()[19]
+                self.assertEqual(during['process']['start'], started)
+                self.assertIn('I start.', (self.home / 'log').read_text())  # while the worker is still at work
+                self.assertNotIn('process', self.summary())
+                self.assertEqual(['the chat'] * 2, [during['session'], self.summary()['session']])  # who started it
 
     def test_stopped_worker_is_recorded_as_stopped(self):
         half = "write('page.css', 'picture'); write('../../page/stopped'); "

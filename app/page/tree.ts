@@ -1,15 +1,16 @@
 // Who started whom: Agent Hub, its sessions, their workers and sub-agents, and the sub-agents of those.
-import type { Helper, HubState, Project, Row, Run } from '../shared/types.ts'
+import type { Agent, Helper, HubState, Project, Row, Run } from '../shared/types.ts'
 import type { Shown } from './api.ts'
-import type { Provider } from './Mark.tsx'
 
 export type Sign = 'working' | 'waiting' | 'news' | 'done' | 'failed' | 'stopped' | 'next' | 'idle'
 export type Node = {
   key: string
   name: string
   layer: 'Agent Hub' | 'Project' | 'Session' | 'Split task' | 'Worker' | 'Sub-agent'
-  /** Null for a project and a split task, which only hold others. */
-  agent: Provider | 'hub' | null
+  /** Who answers or works. Null for a project and a split task, which only hold others. */
+  agent: Agent | 'hub' | null
+  /** Whether Agent Hub started it for the owner, whoever answers in it. It has the colour of Agent Hub then. */
+  isOurs?: boolean
   sign: Sign
   about: string
   reason?: string
@@ -44,11 +45,12 @@ const helperNode = (session: string, helper: Helper, all: Helper[]): Node => ({
 })
 
 /** A session with everything that it started. */
-export const sessionNode = ({ runs }: HubState, { id, name, agent, is, hasNews, helpers }: Row): Node => {
+export const sessionNode = ({ runs }: HubState, { id, name, agent, from, is, hasNews, helpers }: Row): Node => {
   const known = new Set(helpers.map(one => one.id))
   const sign = hasNews && is !== 'waiting' ? 'news' : is === 'background' ? 'working' : (is ?? 'idle')
   return {
     ...{ key: id!, name: name ?? 'New session', layer: 'Session', agent, sign, shown: { session: id! } },
+    isOurs: !from,
     about: `${hasNews && is !== 'waiting' ? 'new, ' : ''}${SESSION[is ?? 'idle']}`,
     inside: [
       ...runs.filter(({ session }) => session === id).map(runNode),

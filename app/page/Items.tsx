@@ -1,17 +1,10 @@
 // What happened in a chat: messages, tools, and the questions that the owner answers.
 import { createContext, memo, useContext, useState } from 'react'
 
+import { apart } from '../shared/attached.ts'
+import { MODE_NAMES } from '../shared/modes.ts'
 import type { Answer, Input, Item, Mode, Question, Rule } from '../shared/types.ts'
-import { Markdown } from './Markdown.tsx'
-
-export const MODES: Record<Mode, string> = {
-  manual: 'Ask every time',
-  acceptEdits: 'Edit without asking',
-  plan: 'Plan first',
-  auto: 'Ask when risky',
-}
-/** Codex only knows these two. */
-export const CODEX_MODES: Partial<Record<Mode, string>> = { manual: MODES.manual, auto: 'Ask outside the project' }
+import { Markdown, OpenFile } from './Markdown.tsx'
 
 /** The sub-agents that are known, by the step that started each, and how to open them. */
 export const Started = createContext(new Map<string, () => void>())
@@ -33,6 +26,26 @@ const Picture = ({ address }: { address: string }) => {
     <button type="button" className="picture" title={isLarge ? 'Smaller' : 'Larger'} onClick={() => setLarge(!isLarge)}>
       <img src={address} alt="From you" className={isLarge ? 'large' : ''} />
     </button>
+  )
+}
+
+/** What the owner sent. */
+const You = ({ text: message, pictures }: Extract<Item, { kind: 'you' }>) => {
+  const open = useContext(OpenFile)
+  const { text, files } = apart(message)
+  return (
+    <div className="you">
+      {pictures?.map((address, number) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: the pictures of a message never change
+        <Picture key={number} address={address} />
+      ))}
+      <div>{text}</div>
+      {files.map(file => (
+        <button type="button" className="file" key={file} title={file} onClick={() => open(encodeURI(file))}>
+          {file.split('/').at(-1)}
+        </button>
+      ))}
+    </div>
   )
 }
 
@@ -121,7 +134,11 @@ const covers = (always: Rule[]) =>
       if (rules) {
         return rules.map(({ toolName, ruleContent: of }) => (of ? `${toolName}(${of})` : toolName)).join(', ')
       }
-      return mode ? `mode: ${MODES[mode as Mode] ?? mode}` : directories ? `folder ${directories.join(', ')}` : type
+      return mode
+        ? `mode: ${MODE_NAMES[mode as Mode] ?? mode}`
+        : directories
+          ? `folder ${directories.join(', ')}`
+          : type
     })
     .join('; ')
 
@@ -310,15 +327,7 @@ const ToolLine = ({ item }: { item: Extract<Item, { kind: 'tool' }> }) => {
 export const ItemView = memo(({ item, reply }: { item: Item; reply: Reply }) => {
   switch (item.kind) {
     case 'you':
-      return (
-        <div className="you">
-          {item.pictures?.map((address, number) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: the pictures of a message never change
-            <Picture key={number} address={address} />
-          ))}
-          <div>{item.text}</div>
-        </div>
-      )
+      return <You {...item} />
     case 'text':
       return <Markdown text={item.text} />
     case 'note':

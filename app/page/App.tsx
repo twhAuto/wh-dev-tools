@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { Event, Files, HubState, Item, ShownState } from '../shared/types.ts'
 import { NoKey, type Shown, call, follow } from './api.ts'
+import { moveDraft } from './attachments.ts'
 import { Chat } from './Chat.tsx'
 import { Started } from './Items.tsx'
 import { List } from './List.tsx'
@@ -78,7 +79,11 @@ export const App = () => {
         if (event.type === 'hub') {
           setHub(event.hub)
         } else if (event.type === 'gone') {
-          go(null, true)
+          const { instead } = event
+          if (instead && followed && 'session' in followed) {
+            moveDraft(followed.session, instead)
+          }
+          go(instead ? { session: instead } : null, true)
         } else {
           setMiddle(before => next(before, event))
         }
@@ -134,9 +139,12 @@ export const App = () => {
               key={JSON.stringify(shown)}
               shown={shown}
               {...middle}
+              hub={hub}
               tree={tree}
               open={open}
               continueHere={() => start('continue', { session })}
+              move={(to, isInstead) => go({ session: to }, isInstead)}
+              showTools={() => setTools(true)}
               act={act}
             />
           </Started>

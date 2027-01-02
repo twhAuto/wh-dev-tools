@@ -5,10 +5,12 @@ import path from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 
 import type { Session } from '../server/chat.ts'
-import { CodexChat, itemOf } from '../server/codex.ts'
+import { CodexChat, itemOf, readCodexModels } from '../server/codex.ts'
 import { programsWithFile } from '../server/computer.ts'
 import type { Answer, Is, Item } from '../shared/types.ts'
 import { makeHome, removeHome, until } from './world.ts'
+
+const CODEX = path.join(import.meta.dirname, 'stubs/codex')
 
 let home: string
 let project: string
@@ -44,10 +46,17 @@ const make = (more: Partial<Session> & { rest?: number } = {}) => {
   const { rest, ...fields } = more
   const session: Session = {
     ...{ id: 'chat', agent: 'codex', claude: null, thread: { id: 'pot', log }, name: 'Pot', folder: project, project },
-    ...{ mode: 'manual', model: null, from: 'codex', fork: null, codex: null, isAssistant: false, last: 0, ...fields },
+    ...{ mode: 'manual', model: null, from: 'codex', before: null, isAssistant: false, last: 0, ...fields },
   }
-  const command = async () => [path.join(import.meta.dirname, 'stubs/codex')]
-  const chat = new CodexChat({ session, home: path.join(home, 'chat'), rules: () => '', command, limits: null, rest })
+  const command = async () => [CODEX]
+  const chat = new CodexChat({
+    session,
+    home: path.join(home, 'chat'),
+    rules: () => 'Be kind',
+    command,
+    limits: null,
+    rest,
+  })
   chats.push(chat)
   return chat
 }
@@ -73,13 +82,11 @@ test('an answer streams in and is shown once, and so is what the owner sent', as
   await ask(chat, 'hello')
   assert.deepEqual(seen, ['Hel', 'Hello', 'Hello'])
   assert.deepEqual(shown(chat), ['hello', 'Hello'])
-  const { models, ...state } = chat.state()
+  const state = chat.state()
   assert.deepEqual(state, {
-    ...{ kind: 'chat', agent: 'codex', from: 'codex', goesOn: null, isUntouched: false },
-    ...{ is: 'idle', name: 'Pot', folder: project, mode: 'manual', model: 'astra' },
+    ...{ kind: 'chat', agent: 'codex', from: 'codex', goesOn: null, isCopy: false, isUntouched: false },
+    ...{ is: 'idle', name: 'Pot', folder: project, mode: 'manual', model: 'astra', models: [] },
   })
-  assert.deepEqual(models[1], { value: 'small', name: 'SMALL', about: 'About small' })
-  assert.equal(models.length, 2) // not the hidden one
 })
 
 test('the same session goes on, and the owner gets every question', async () => {
@@ -90,8 +97,46 @@ test('the same session goes on, and the owner gets every question', async () => 
   assert.deepEqual(second, { threadId: 'pot', approvalPolicy: 'untrusted' })
 })
 
+test('a session of Agent Hub starts with its rules, and stays the same one', async () => {
+  const chat = make({ from: null, thread: null, name: null })
+  await chat.load()
+  assert.deepEqual(chat.items, [])
+  chat.setModel('small')
+  const [[method, first], second] = await told(chat)
+  const rights = { approvalPolicy: 'untrusted', approvalsReviewer: 'user', sandbox: 'workspace-write' }
+  const own = { 'sandbox_workspace_write.writable_roots': [path.join(home, 'chat/files')] }
+  const more = { ...rights, developerInstructions: 'Be kind', config: own }
+  assert.deepEqual([method, first], ['thread/start', { cwd: project, ...more }])
+  assert.deepEqual(second, { threadId: 'new-pot', approvalPolicy: 'untrusted', model: 'small' })
+  assert.deepEqual(chat.session.thread, { id: 'new-pot', log: path.join(home, 'new-pot.jsonl') })
+  chat.close()
+  assert.deepEqual((await told(chat))[0], { threadId: 'new-pot', excludeTurns: true, cwd: project, ...more })
+})
+
+test('a copy of a session shows what was said, and leaves the session alone', async () => {
+  turns(turn('t1', [you('before')]))
+  const before = { agent: 'codex' as const, id: 'pot', name: 'Pot', folder: project, log }
+  const chat = make({ from: null, thread: null, before })
+  await chat.load()
+  assert.deepEqual([shown(chat), chat.state().isCopy], [['before'], true])
+  const [[method, { threadId }]] = await told(chat)
+  assert.deepEqual([method, threadId, chat.session.thread?.id], ['thread/fork', 'pot', 'new-pot'])
+})
+
+test('a session that cannot start gives the message back', async () => {
+  fs.writeFileSync(path.join(home, 'codex-lost'), '')
+  const chat = make({ from: null, thread: null })
+  await assert.rejects(chat.send('hello'), /no rollout found/)
+  await until(() => !chat.isRunning)
+  assert.deepEqual([chat.items, chat.state().is], [[], 'idle'])
+})
+
 test('a new mode and model come with the next message, and the model only once', async () => {
   const chat = make()
+  const models = await readCodexModels([CODEX])
+  assert.deepEqual(models[1], { value: 'small', name: 'SMALL', about: 'About small', effort: 'low' })
+  assert.equal(models.length, 2) // not the hidden one
+  chat.offer(models)
   await chat.load()
   await ask(chat, 'hello')
   chat.setMode('auto')

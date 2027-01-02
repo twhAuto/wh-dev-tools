@@ -114,6 +114,14 @@ const serve = ({ id, method, params = {}, result, error }) => {
       thread = threadId
       got.push(params)
       return fs.existsSync(inHome('codex-lost')) ? fail('no rollout found') : reply({ thread: { id: threadId }, model: 'astra' })
+    case 'thread/start':
+    case 'thread/fork':
+      got.push([method, params])
+      if (fs.existsSync(inHome('codex-lost'))) {
+        return fail('no rollout found')
+      }
+      thread = 'new-pot'
+      return reply({ thread: { id: thread, path: inHome('new-pot.jsonl') }, model: 'astra' })
     case 'turn/interrupt':
       reply({})
       return end('interrupted')

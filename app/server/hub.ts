@@ -16,14 +16,17 @@ import {
   programsWith,
   readProjects,
 } from '../../extension/lib/hub.js'
-import type { Agent, Ask, Files, HubState, Model, Project, Row } from '../shared/types.ts'
-import type { Chat, Session } from './chat.ts'
+import { withFiles } from '../shared/attached.ts'
+import { modeFor } from '../shared/modes.ts'
+import type { Agent, Ask, Files, From, HubState, Item, Model, Project, Row } from '../shared/types.ts'
+import { AcpChat, readAntigravityModels, readGrokModels } from './acp.ts'
+import { type Chat, type Options, type Session, copied } from './chat.ts'
 import { ClaudeChat } from './claude.ts'
-import { CodexChat } from './codex.ts'
+import { CodexChat, readCodexModels } from './codex.ts'
 import { ask, programsWithFile, which } from './computer.ts'
 import { Helpers, SubAgent } from './helpers.ts'
 import { type Limits, SLICE } from './program.ts'
-import { type Settings, keep, readSettings, root, writeJson } from './settings.ts'
+import { type Settings, keep, readSettings, root, writeJson, writeWhole } from './settings.ts'
 import { Tools } from './tools.ts'
 import { keepReadings, readAntigravity, readClaude, readCodex, readings, usageOf } from './usage.ts'
 import { Worker, listRuns } from './workers.ts'
@@ -38,14 +41,61 @@ const SOON = 200 // changes that come together are told together
 const NOTES = 50_000
 const FILES = 200
 
-/** What comes with a message: what the owner answered before it, and pictures. */
-type Said = { trusts?: string; goesOn?: boolean; pictures?: string[] }
-type Log = { agent: Agent; id: string; name: string | null; folder: string; log: string; last: number; in_use: boolean }
+/** What comes with a message: what the owner answered before it, pictures, and other files in base64. */
+type Said = { trusts?: string; goesOn?: boolean; pictures?: string[]; files?: { name: string; data: string }[] }
+type Log = { agent: From; id: string; name: string | null; folder: string; log: string; last: number; in_use: boolean }
 type Found = { name: string; folder: string; last: number; sessions: Log[] }
 
 const home = path.join(import.meta.dirname, '../..') // the clone
 const isFolder = (folder: string) => fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory() ?? false
 const now = () => Date.now() / 1000
+
+const MODELS: Record<Agent, (command: string) => Promise<Model[]>> = {
+  claude: claude => readModels({ claude, folder: os.homedir(), limits: { memory: 2, cores: 2 } }),
+  codex: codex => readCodexModels([codex]),
+  antigravity: readAntigravityModels,
+  grok: readGrokModels,
+}
+const COMMANDS = { codex: 'codex', antigravity: 'agy', grok: 'grok' }
+const NAMES: Record<Agent, string> = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', grok: 'Grok' }
+
+/** Save a file that came with a message, and return where it is. It never takes the place of another one. */
+const saveFile = (folder: string, { name, data }: { name: string; data: string }) => {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: a name with a line break could look like two files
+  const plain = path.basename(name.replaceAll('\\', '/')).replace(/[\x00-\x1f]/g, '')
+  const { name: stem, ext } = path.parse(/^\.{0,2}$/.test(plain) ? 'file' : plain)
+  fs.mkdirSync(folder, { recursive: true, mode: 0o700 })
+  for (let number = 1; ; number++) {
+    const file = path.join(folder, `${stem.slice(0, 100)}${number > 1 ? `-${number}` : ''}${ext.slice(0, 20)}`)
+    try {
+      fs.writeFileSync(file, data, { encoding: 'base64', mode: 0o600, flag: 'wx' })
+      return file
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+        throw error
+      }
+    }
+  }
+}
+
+/** A chat as text, for an agent that cannot open it itself. */
+const inWords = (items: Item[]) =>
+  items
+    .flatMap(item => {
+      switch (item.kind) {
+        case 'you':
+          return [`## The owner\n\n${item.text}`]
+        case 'text':
+          return [`## The agent\n\n${item.text}`]
+        case 'tool':
+          return [`- ${item.tool}, ${item.state}: ${item.about}`]
+        case 'note':
+          return [`- ${item.text}`]
+        default:
+          return []
+      }
+    })
+    .join('\n\n')
 
 /** The newest Claude Code of VS Code on this computer, as its extension describes itself. */
 const claudeOfCode = () => {
@@ -65,7 +115,7 @@ const ownRules = (folder: string) => `This session has a folder of its own: ${fo
 - Put your own scratch files there. What the owner asks for belongs in the project, unless they say otherwise. They see this folder beside the chat.`
 
 /** Event: `changed` when something in the list is different. */
-export class Hub extends EventEmitter<{ changed: [] }> {
+export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, made: string] }> {
   settings: Settings = readSettings()
   readonly chats = new Map<string, Chat>()
   /** How many windows show a session. */
@@ -78,9 +128,12 @@ export class Hub extends EventEmitter<{ changed: [] }> {
   #problem: string | null = null
   #runs: HubState['runs'] = []
   #helpers = new Map<string, Helpers>() // by session
-  #tools = new Tools(() => this.change())
+  #tools = new Tools(
+    () => this.change(),
+    agent => this.readModels([agent]),
+  )
   #readings = readings()
-  #models: Model[] = []
+  #models: HubState['models'] = {}
   #timers: (NodeJS.Timeout | undefined)[] = []
   #hasEnded = false
   #telling: NodeJS.Timeout | undefined
@@ -96,8 +149,8 @@ export class Hub extends EventEmitter<{ changed: [] }> {
   }
 
   /** Where a session was started that was saved without it. The log of one that only went on here is older. */
-  async #origin({ id, claude, codex }: Session): Promise<Session['from']> {
-    const log = codex ? null : await findLog(claude)
+  async #origin({ id, claude }: Session): Promise<Session['from']> {
+    const log = await findLog(claude)
     const made = (file: string) => fs.statSync(file).birthtimeMs
     return log && made(log) < made(this.#folder(id)) ? 'claude' : null
   }
@@ -109,7 +162,7 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     for (const id of fs.readdirSync(folder)) {
       try {
         const session = JSON.parse(fs.readFileSync(path.join(folder, id, 'session.json'), 'utf8'))
-        const more = { agent: 'claude', thread: null, fork: null, from: await this.#origin(session) }
+        const more = { agent: 'claude', thread: null, before: null, from: await this.#origin(session) }
         this.#sessions.set(id, { ...more, ...session })
       } catch {
         continue // nothing was sent in it
@@ -198,6 +251,7 @@ export class Hub extends EventEmitter<{ changed: [] }> {
       runs: this.#runs.map(run => ({ ...run, session: run.session && this.#withLog(run.session) })),
       tools: this.#tools.list,
       usage: usageOf(this.#readings),
+      models: this.#models,
     }
   }
 
@@ -209,9 +263,9 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     return { id, log: null, from, agent, name, folder, last, isInUse: false, is, hasNews, helpers }
   }
 
-  /** The session that goes on with one of Claude Code. */
-  #withLog(claude: string) {
-    return [...this.#sessions.values()].find(one => one.claude === claude)?.id ?? null
+  /** The session that started a split task, which the task runner knows by the name that its agent gave it. */
+  #withLog(name: string) {
+    return [...this.#sessions.values()].find(one => one.claude === name || one.id === name)?.id ?? null
   }
 
   /** The projects, latest first, with the folders in which a session was only started here. */
@@ -277,11 +331,18 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     this.change()
   }
 
-  /** The models for the menus of the chats that have not started yet. */
-  async readModels() {
-    const [claude] = await this.#claude()
-    this.#models = await readModels({ claude, folder: os.homedir(), limits: { memory: 2, cores: 2 } })
-    this.chats.forEach(chat => chat.session.agent === 'claude' && chat.offer(this.#models))
+  /** The models for the menus. No model is asked for this. */
+  async readModels(agents = Object.keys(NAMES) as Agent[]) {
+    const read = async (agent: Agent) => {
+      const [command] = await this.#command(agent)
+      const models = await MODELS[agent](command)
+      this.#models = { ...this.#models, [agent]: models }
+      this.chats.forEach(chat => chat.session.agent === agent && chat.offer(models))
+      this.change()
+    }
+    const isHere = (agent: Agent) => agent === 'claude' || which(COMMANDS[agent]) !== null
+    const done = await Promise.allSettled(agents.filter(isHere).map(read))
+    done.forEach(one => one.status === 'rejected' && console.error(one.reason))
   }
 
   checkTools() {
@@ -303,12 +364,15 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     return [this.settings.claude || (await newestClaude(claudeOfCode(), which('claude') ?? 'claude'))]
   }
 
-  async #codex(): Promise<string[]> {
-    const codex = which('codex')
-    if (!codex) {
-      throw new Error('Codex is not installed.')
+  async #command(agent: Agent): Promise<string[]> {
+    if (agent === 'claude') {
+      return this.#claude()
     }
-    return [codex]
+    const command = which(COMMANDS[agent])
+    if (!command) {
+      throw new Error(`${NAMES[agent]} is not installed.`)
+    }
+    return [command]
   }
 
   #folder(id: string) {
@@ -329,24 +393,24 @@ export class Hub extends EventEmitter<{ changed: [] }> {
       throw new Error('There is no such session.')
     }
     const rules = () => {
-      const { isAssistant, codex } = session
-      const lead = isAssistant ? assistantRules(home) : codex ? goOnRules(codex) : ''
-      return [lead, ownRules(path.join(this.#folder(id), 'files'))].filter(Boolean).join('\n\n')
+      const { isAssistant, before } = session
+      return [
+        ...(isAssistant ? [assistantRules(home)] : []),
+        ...(before && !copied(session) ? [goOnRules({ ...before, agent: NAMES[before.agent] })] : []),
+        ownRules(path.join(this.#folder(id), 'files')),
+      ].join('\n\n')
     }
-    const options = { session, home: this.#folder(id), rules, limits: this.#limits }
-    const isCodex = session.agent === 'codex'
-    const chat: Chat = isCodex
-      ? new CodexChat({ ...options, command: () => this.#codex() })
-      : new ClaudeChat({ ...options, command: () => this.#claude() })
+    const command = () => this.#command(session.agent)
+    const options: Options = { session, home: this.#folder(id), rules, limits: this.#limits, command }
+    const Kind = { claude: ClaudeChat, codex: CodexChat, antigravity: AcpChat, grok: AcpChat }[session.agent]
+    const chat: Chat = new Kind(options)
     const started = fs.statSync(path.join(this.#folder(id), 'program/process.json'), { throwIfNoEntry: false })
     const isResumed = chat.resume()
     await chat.load(started?.mtimeMs)
     if (isResumed) {
       this.#save(session) // it may have learned what the last Agent Hub did not hear any more
     }
-    if (!isCodex) {
-      chat.offer(this.#models)
-    }
+    chat.offer(this.#models[session.agent] ?? [])
     let before = chat.state().is
     chat.on('state', () => {
       const { is } = chat.state()
@@ -385,9 +449,10 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     }
     const session: Session = {
       ...{ id: randomUUID(), agent: 'claude', claude: null, thread: null, name: null, mode: this.settings.mode },
-      ...{ model: null, from: null, fork: null, codex: null, isAssistant: false, last: now() },
+      ...{ model: null, from: null, before: null, isAssistant: false, last: now() },
       ...fields,
     }
+    session.mode = modeFor(session.agent, session.mode)
     this.#sessions.set(session.id, session)
     this.change()
     return session.id
@@ -413,20 +478,82 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     // The worktree of a finished task may be gone. The session can go on in the project itself.
     const all = { agent, from: agent, folder: isFolder(folder) ? folder : project, project, name, last }
     return agent === 'codex'
-      ? this.#make({ ...all, thread: { id, log: found.log }, mode: this.settings.mode === 'auto' ? 'auto' : 'manual' })
+      ? this.#make({ ...all, thread: { id, log: found.log } })
       : this.#make({ ...all, claude: isSessionId(id) ? id : null })
   }
 
-  /** A new session of Agent Hub that knows what was said in one of another program. That one stays as it is. */
-  continueHere(id: string) {
-    const { from, folder, project, name, claude, thread } = this.#sessions.get(id) ?? {}
-    if (!from || !folder || !project) {
-      throw new Error('Only a session of Claude Code or Codex can be continued as one of Agent Hub.')
+  /**
+   * A new session of Agent Hub that knows what was said in another one. That one stays as it is. The same
+   * agent answers in both, unless another one is named.
+   */
+  async continueHere(id: string, agent?: Agent) {
+    const old = this.#sessions.get(id)
+    if (!old) {
+      throw new Error('There is no such session.')
     }
-    const isIt = (one: Session) => (thread ? one.codex?.log === thread.log : claude !== null && one.fork === claude)
-    const unused = [...this.#sessions.values()].find(one => isIt(one) && !fs.existsSync(this.#folder(one.id)))
-    const before = thread ? { codex: { name: name ?? null, folder, log: thread.log } } : { fork: claude }
-    return unused?.id ?? this.#make({ folder, project, name, ...before })
+    const { folder, project, name, mode, isAssistant } = old
+    const next = { agent: agent ?? old.agent, before: await this.#past(old) }
+    const isIt = (one: Session) => one.agent === next.agent && one.before?.id === next.before?.id
+    const unused = [...this.#sessions.values()].find(one => one.before && isIt(one) && this.#isUnused(one.id))
+    const made = unused?.id ?? this.#make({ folder, project, name, mode, isAssistant, ...next })
+    if (isAssistant) {
+      this.#keep({ assistant: made })
+    }
+    return made
+  }
+
+  #isUnused(id: string) {
+    return !fs.existsSync(this.#folder(id))
+  }
+
+  /** What was said in a session, for the one that goes on with it. */
+  async #past({ id: own, agent, claude, thread, name, folder }: Session): Promise<Session['before']> {
+    const id = claude ?? thread?.id
+    if (!id) {
+      return null
+    }
+    const about = { agent, id, name, folder }
+    if (agent === 'claude' || agent === 'codex') {
+      return { ...about, log: agent === 'claude' ? await findLog(id) : thread!.log }
+    }
+    // The others keep it in files that only they can read.
+    const log = path.join(this.#folder(own), 'chat.md')
+    writeWhole(log, inWords((await this.chat(own)).items))
+    return { ...about, log }
+  }
+
+  /** Let an agent answer with one of its models. Returns the session in which it does. */
+  async choose(id: string, agent: Agent, model: string | null) {
+    const old = this.#sessions.get(id)
+    if (!old) {
+      throw new Error('There is no such session.')
+    }
+    if (old.agent !== agent && old.from) {
+      throw new Error(`A session of ${NAMES[old.from]} stays one. Continue it as an Agent Hub session first.`)
+    }
+    const made = old.agent === agent ? id : await this.#change(old, agent)
+    ;(await this.chat(made)).setModel(model)
+    return made
+  }
+
+  /** The same session with another agent. Once something was said in it, that is a new one. */
+  async #change(old: Session, agent: Agent) {
+    if (!this.#isUnused(old.id)) {
+      if ((this.chats.get(old.id)?.state().is ?? 'idle') !== 'idle') {
+        throw new Error('It is still at work. Stop it first, or wait until it is done.')
+      }
+      return this.continueHere(old.id, agent)
+    }
+    const { folder, project, name, mode, isAssistant, before } = old
+    const made = this.#make({ agent, folder, project, name, mode, isAssistant, before })
+    if (isAssistant) {
+      this.#keep({ assistant: made })
+    }
+    for (const all of [this.#sessions, this.#loading, this.chats, this.#helpers, this.#news]) {
+      all.delete(old.id)
+    }
+    this.emit('replaced', old.id, made)
+    return made
   }
 
   openAssistant(isNew: boolean) {
@@ -466,7 +593,7 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     return sent
   }
 
-  async #send(id: string, text: string, { trusts, goesOn = false, pictures }: Said): Promise<Ask | null> {
+  async #send(id: string, text: string, { trusts, goesOn = false, pictures, files = [] }: Said): Promise<Ask | null> {
     const chat = await this.chat(id)
     const { session } = chat
     if (!chat.isRunning) {
@@ -481,7 +608,7 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     }
     const { claude, thread } = session
     const own = path.join(this.#folder(id), 'program')
-    const others: string[] = thread ? programsWithFile(thread.log, own) : claude ? await programsWith(claude) : []
+    const others: string[] = thread?.log ? programsWithFile(thread.log, own) : claude ? await programsWith(claude) : []
     if (!goesOn && others.some(one => !this.#known.get(id)?.includes(one))) {
       return { ask: 'elsewhere' }
     }
@@ -489,7 +616,13 @@ export class Hub extends EventEmitter<{ changed: [] }> {
     session.last = now()
     fs.mkdirSync(this.#folder(id), { recursive: true, mode: 0o700 })
     this.#save(session)
-    await chat.send(text, pictures)
+    const attached = files.map(file => saveFile(path.join(this.#folder(id), 'files/attached'), file))
+    try {
+      await chat.send(withFiles(text, attached), pictures)
+    } catch (error) {
+      attached.forEach(file => fs.rmSync(file)) // the message goes back to the owner, with its files
+      throw error
+    }
     return null
   }
 

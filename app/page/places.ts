@@ -14,10 +14,8 @@ export const usePlaces = () => {
   const [place, setPlace] = useState(here)
   const go = useCallback((shown: Shown | null, isInstead = false) => {
     const { shown: before, steps } = here()
-    if (isInstead) {
-      history.replaceState({ shown, steps }, '')
-    } else if (!isSame(shown, before)) {
-      history.pushState({ shown, steps: steps + 1 }, '')
+    if (!isSame(shown, before)) {
+      isInstead ? history.replaceState({ shown, steps }, '') : history.pushState({ shown, steps: steps + 1 }, '')
     }
     setPlace(here())
   }, [])

@@ -6,7 +6,8 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 
-import type { Answer, Event, Files, Item, Mode } from '../shared/types.ts'
+import type { Agent, Answer, Event, Files, Item, Mode } from '../shared/types.ts'
+import { MODES, MODE_NAMES } from '../shared/modes.ts'
 import type { Chat } from './chat.ts'
 import { openFile, userOf } from './computer.ts'
 import type { SubAgent } from './helpers.ts'
@@ -18,9 +19,9 @@ const FLUSH = 50 // milliseconds between updates of the page while an answer str
 const LOOK = 1000
 const ALIVE = 15 * 1000
 const FULL = 64 * 1024 * 1024 // a window that does not read any more
-const LONG = 32 * 1024 * 1024 // as much as Claude takes in one message, pictures included
+const LONG = 32 * 1024 * 1024 // as much as Claude takes in one message, with its pictures and files
 const PICTURE = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/ // what Claude can read
-const MODES = ['manual', 'acceptEdits', 'plan', 'auto']
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -205,15 +206,21 @@ export class Web {
   #actions: Record<string, (body: Body) => Promise<object | undefined | null> | object | undefined> = {
     new: body => ({ session: this.#hub.newSession(text(body, 'project')) }),
     open: body => ({ session: this.#hub.openLog(text(body, 'project'), text(body, 'log')) }),
-    continue: body => ({ session: this.#hub.continueHere(text(body, 'session')) }),
+    continue: async body => ({ session: await this.#hub.continueHere(text(body, 'session')) }),
     assistant: body => ({ session: this.#hub.openAssistant(body.isNew === true) }),
     send: body => {
       const pictures = (body.pictures ?? []) as string[]
       if (!Array.isArray(pictures) || !pictures.every(one => typeof one === 'string' && PICTURE.test(one))) {
         throw new Refused(400, 'This is not a picture that Claude can read.')
       }
-      const said = { trusts: body.trusts as string | undefined, goesOn: body.goesOn === true, pictures }
-      const words = pictures.length > 0 && body.text === '' ? '' : text(body, 'text')
+      const files = (body.files ?? []) as { name: string; data: string }[]
+      const isFile = (one: (typeof files)[number]) =>
+        typeof one?.name === 'string' && typeof one.data === 'string' && BASE64.test(one.data)
+      if (!Array.isArray(files) || !files.every(isFile)) {
+        throw new Refused(400, 'This is not a file.')
+      }
+      const said = { trusts: body.trusts as string | undefined, goesOn: body.goesOn === true, pictures, files }
+      const words = pictures.length + files.length > 0 && body.text === '' ? '' : text(body, 'text')
       return this.#hub.send(text(body, 'session'), words, said)
     },
     answer: async body => {
@@ -233,15 +240,19 @@ export class Web {
     },
     mode: async body => {
       const mode = text(body, 'mode')
-      if (!MODES.includes(mode)) {
+      if (!Object.hasOwn(MODE_NAMES, mode)) {
         throw new Refused(400, 'There is no such mode.')
       }
       ;(await this.#chat(body)).setMode(mode as Mode)
       return undefined
     },
     model: async body => {
-      ;(await this.#chat(body)).setModel(body.model ? text(body, 'model') : null)
-      return undefined
+      const agent = text(body, 'agent')
+      if (!Object.hasOwn(MODES, agent)) {
+        throw new Refused(400, 'There is no such agent.')
+      }
+      const model = body.model ? text(body, 'model') : null
+      return { session: await this.#hub.choose(text(body, 'session'), agent as Agent, model) }
     },
     file: async body => {
       const href = text(body, 'href')
@@ -311,9 +322,12 @@ export class Web {
     if (chat && session) {
       hub.seen(session, 1)
       stops.push(() => hub.seen(session, -1))
+      const replaced = (old: string, instead: string) => old === session && say({ type: 'gone', instead })
+      hub.on('replaced', replaced)
+      stops.push(() => hub.off('replaced', replaced))
       stops.push(
-        // Codex remembers everything by itself, and keeps nothing in the folder of the session.
-        this.#show(chat, say, chat.session.agent === 'codex' ? undefined : () => hub.files(session)),
+        // Codex knows nothing of that folder in a session that was started elsewhere.
+        this.#show(chat, say, chat.session.from === 'codex' ? undefined : () => hub.files(session)),
         this.#repeat(LOOK, () => chat.follow().catch(() => {})),
       )
     } else if (worker) {

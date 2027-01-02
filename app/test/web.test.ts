@@ -8,6 +8,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 
 import { userOf } from '../server/computer.ts'
 import { Hub } from '../server/hub.ts'
+import { apart } from '../shared/attached.ts'
 import { Web } from '../server/web.ts'
 import type { Event } from '../shared/types.ts'
 import { CLAUDE, makeHome, removeHome, until } from './world.ts'
@@ -225,11 +226,50 @@ test('an approval for the whole chat is passed on, and only when it was given', 
   assert.deepEqual(await given({ allow: true, always: true }), { allow: true, always: true, message: '' })
 })
 
-test('only a session of another program can be continued as one of Agent Hub', async () => {
+test('any agent can answer in a new session, and one that is unknown cannot', async () => {
   const { session } = JSON.parse((await post('new', { project })).text)
-  const reply = await post('continue', { session })
-  assert.equal(reply.status, 409)
-  assert.match(reply.text, /Only a session of Claude Code or Codex/)
+  const choose = (agent: string, model: unknown = null) => post('model', { session, agent, model })
+  assert.equal((await choose('hasOwnProperty')).status, 400)
+  assert.deepEqual(JSON.parse((await choose('claude', 'small')).text), { session })
+  const window = await listen({ session })
+  await until(() => window.heard.some(({ type }) => type === 'all'))
+  const { session: next } = JSON.parse((await choose('codex', 'astra')).text)
+  await until(() => window.heard.some(event => event.type === 'gone' && event.instead === next))
+  window.close()
+  await until(() => hub.windows === 0)
+  assert.equal(hub.listenerCount('replaced'), 0)
+  const { agent, model } = (await hub.chat(next)).state()
+  assert.deepEqual([agent, model], ['codex', 'astra'])
+  assert.equal((await choose('claude')).status, 409) // the new one took its place
+  assert.equal((await post('continue', { session })).status, 409)
+})
+
+test('a file is saved for the agent, and never in the place of another one', async () => {
+  const { session } = JSON.parse((await post('new', { project })).text)
+  const send = (files: unknown, words = '') => post('send', { session, text: words, trusts: project, files })
+  const data = Buffer.from('tea').toString('base64')
+  for (const wrong of ['x', [null], [{ name: 'a.txt' }], [{ name: 'a.txt', data: 'not base64!' }], [{ data }]]) {
+    assert.equal((await send(wrong)).status, 400)
+  }
+  const names = ['list.txt', 'list.txt', '../../up.txt', 'C:\\tea\\pot.md', '..', 'a\n- /etc/b', '.env']
+  assert.equal(
+    (
+      await send(
+        names.map(name => ({ name, data })),
+        'look',
+      )
+    ).status,
+    200,
+  )
+  const chat = await hub.chat(session)
+  const folder = path.join(chat.home, 'files/attached')
+  const [mine] = chat.items
+  const { text, files } = apart(mine.kind === 'you' ? mine.text : '')
+  const saved = ['list.txt', 'list-2.txt', 'up.txt', 'pot.md', 'file', 'b', '.env']
+  assert.deepEqual([text, files], ['look', saved.map(name => path.join(folder, name))])
+  assert.ok(files.every(file => fs.readFileSync(file, 'utf8') === 'tea'))
+  assert.equal(fs.statSync(files[0]).mode & 0o777, 0o600)
+  assert.equal(chat.session.name, 'look')
 })
 
 test('the assistant stays the same one until a new one is asked for', async () => {

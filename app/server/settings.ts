@@ -14,7 +14,7 @@ const DEFAULTS = {
   allMemory: 12,
   allCores: 16,
   /** When a new session asks for approval. */
-  mode: 'manual' as Mode,
+  mode: 'auto' as Mode,
   /** Where the assistant starts. Empty: the folder around this clone. */
   assistantFolder: '',
   /** The Claude Code program. Empty: the newest one on this computer. */

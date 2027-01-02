@@ -1,6 +1,7 @@
 // The right side: the open session with the agents it started, and what it keeps in its folder.
 import type { Files } from '../shared/types.ts'
 import type { Shown } from './api.ts'
+import { NAMES } from './Mark.tsx'
 import { Markdown } from './Markdown.tsx'
 import type { Node } from './tree.ts'
 import { Tree } from './Tree.tsx'
@@ -23,9 +24,11 @@ export const Side = ({ files, tree, shown, open, openFile }: Props) => (
         <Tree key={tree.key} nodes={[tree]} shown={shown} open={open} />
         {tree.inside.length === 0 && (
           <p className="hint">
-            {tree.agent === 'codex'
-              ? 'What Codex starts by itself is only shown as a step in the chat.'
-              : 'The agents that this session starts are shown here.'}
+            The agents that this session starts are shown here.
+            {tree.agent &&
+              tree.agent !== 'claude' &&
+              tree.agent !== 'hub' &&
+              ` Helpers inside ${NAMES[tree.agent]} are only steps in the chat.`}
           </p>
         )}
       </section>

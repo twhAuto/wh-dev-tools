@@ -1,11 +1,13 @@
-// A chat with Codex, which speaks JSON-RPC in lines as `codex app-server`. The session stays one of Codex:
-// it knows all that was said, keeps it in its own log, and can open it again in a terminal.
+// A chat with Codex, which speaks JSON-RPC in lines as `codex app-server`. Codex knows all that was said in
+// the session, keeps it in its own log, and can open it again in a terminal.
 import fs from 'node:fs/promises'
+import path from 'node:path'
 
 import { cut, describe, textOf, withoutShell } from '../../extension/lib/items.js'
 import type { Answer, Input, Item, Mode, Model } from '../shared/types.ts'
-import { type Any, Chat } from './chat.ts'
+import { type Any, copied } from './chat.ts'
 import { programsWithFile, talk } from './computer.ts'
+import { type Asked, RpcChat, given } from './rpc.ts'
 
 /** How every talk with Codex starts. */
 export const HELLO = { method: 'initialize', params: { clientInfo: { name: 'agent-hub', version: '1' } } }
@@ -14,12 +16,34 @@ const SHOWN = 80
 const AGAIN = 5000 // milliseconds between two looks at what another program does; each starts Codex for a moment
 /** When Codex asks. Either way, its commands can only change files in the project without an approval. */
 const ASKS: Partial<Record<Mode, string>> = { manual: 'untrusted', auto: 'on-request' }
+const WRITABLE = 'sandbox_workspace_write.writable_roots' // the setting that names more folders
 const REQUEST = '## My request for Codex:' // VS Code puts what is open there before this line
 
-type Asked = { id: number | string; method: string; params: Any }
+/** Ask Codex several things at once, without a message to a model. */
+const askAll = async (command: string[], asks: Record<string, [string, object]>) => {
+  const found: Record<string, Any> = {}
+  await talk([...command, 'app-server'], { id: 'hello', ...HELLO }, (line, say) => {
+    const message = JSON.parse(line)
+    if (message.id === 'hello') {
+      say({ method: 'initialized' })
+      Object.entries(asks).forEach(([id, [method, params]]) => say({ id, method, params }))
+    } else if (message.id in asks) {
+      found[message.id] = message
+    }
+    return Object.keys(found).length === Object.keys(asks).length || undefined
+  })
+  return found
+}
 
-/** Without what has no value. */
-const given = (all: Input) => Object.fromEntries(Object.entries(all).filter(([, one]) => one != null))
+export const readCodexModels = async (command: string[]): Promise<Model[]> => {
+  const { models } = await askAll(command, { models: ['model/list', {}] })
+  return models.result.data
+    .filter(({ hidden }: Any) => !hidden)
+    .map((one: Any) => ({
+      ...{ value: one.model, name: one.displayName, about: one.description ?? '' },
+      effort: one.defaultReasoningEffort,
+    }))
+}
 
 /** What the owner sent: the words, and the pictures that the page can show. */
 const sentTo = (content: Any[]) => {
@@ -75,60 +99,28 @@ export const itemOf = (step: Any, folder: string, isRunning = false): Item | nul
   }
 }
 
-/** What Codex is told when the owner has answered, and the other way round. */
-const resultOf = ({ method, params }: Asked, { allow, always, answers = {} }: Answer) => {
-  switch (method) {
-    case 'item/tool/requestUserInput': {
-      const said = params.questions.filter(({ question }: Any) => answers[question])
-      return { answers: Object.fromEntries(said.map((one: Any) => [one.id, { answers: [answers[one.question]] }])) }
-    }
-    case 'item/permissions/requestApproval':
-      return { permissions: allow ? given(params.permissions) : {}, scope: always ? 'session' : 'turn' }
-    case 'mcpServer/elicitation/request':
-      return { action: allow ? 'accept' : 'decline', content: allow ? {} : null, _meta: null }
-    default:
-      return { decision: !allow ? 'decline' : always ? 'acceptForSession' : 'accept' }
-  }
-}
-const answerOf = ({ params }: Asked, { decision, action, permissions, scope, answers }: Any): Answer => {
-  if (answers) {
-    const said = params.questions.filter(({ id }: Any) => answers[id])
-    const all = Object.fromEntries(said.map(({ id, question }: Any) => [question, answers[id].answers.join(', ')]))
-    return { allow: said.length > 0, answers: all }
-  }
-  const allow = /^accept/.test(decision ?? action ?? '') || Object.keys(permissions ?? {}).length > 0
-  return { allow, always: decision === 'acceptForSession' || (allow && scope === 'session') }
-}
-
-export class CodexChat extends Chat {
+export class CodexChat extends RpcChat {
   protected readonly agent = 'Codex'
-  #requests = 0
-  #calls = new Map<string, string>() // what we asked the program, by the name of the request
-  #asked = new Map<string, Asked>() // what the program asked the owner, by the item that shows it
-  #others = new Set<Asked['id']>() // what it asked that Agent Hub does not know
-  #running = new Set<string>() // the steps that are not done
   #changes = new Map<string, Any[]>() // what each step wants to change in files, also those of sub-agents
   #turn: string | null = null // the one at work
   #own = new Set<string>() // the turns of our own programs, which are shown from what those said
   #seen = new Set<string>() // the items of the other turns
   #used: string | null = null // the model of the last message
-  #efforts = new Map<string, string>() // how long each model thinks, if nobody chose it
-  #isLost = false // the program could not open the session
   #read = { changed: 0, at: 0 } // how new the log was when it was last read, and when that was
 
+  /** The session with what was said before: this one, or until its first message the one that it copies. */
   get #thread() {
-    return this.session.thread!
+    return this.session.thread ?? copied(this.session)
   }
 
   protected get model() {
     return this.session.model ?? this.#used
   }
 
-  protected get hasBackground() {
-    return this.#running.size > 0
-  }
-
   async load() {
+    if (!this.#thread) {
+      return // nothing was said yet
+    }
     try {
       const items = await this.#readLog()
       items.forEach((item: Item) => this.#seen.add(item.id))
@@ -140,7 +132,7 @@ export class CodexChat extends Chat {
   }
 
   protected async readOn() {
-    const changed = (await fs.stat(this.#thread.log).catch(() => null))?.mtimeMs ?? 0
+    const changed = (await fs.stat(this.session.thread?.log ?? '').catch(() => null))?.mtimeMs ?? 0
     const isNew = changed > this.#read.changed && Date.now() - this.#read.at > AGAIN
     if (!isNew || this.state().is !== 'idle') {
       return false
@@ -163,39 +155,19 @@ export class CodexChat extends Chat {
 
   /** What was said in the turns of other programs. Codex reads its own log for this, and asks no model. */
   async #readLog() {
-    const { id: threadId, log } = this.#thread
-    this.#read = { changed: (await fs.stat(log).catch(() => null))?.mtimeMs ?? 0, at: Date.now() }
-    const asks: Record<string, [string, object]> = {
-      ...(this.models.length === 0 && { models: ['model/list', {}] }),
+    const { id: threadId, log } = this.#thread!
+    this.#read = { changed: (await fs.stat(log ?? '').catch(() => null))?.mtimeMs ?? 0, at: Date.now() }
+    const { thread, turns } = await askAll(await this.options.command(), {
       thread: ['thread/read', { threadId }],
       turns: ['thread/turns/list', { threadId, limit: TURNS, itemsView: 'full' }],
-    }
-    const found: Record<string, Any> = {}
-    const command = [...(await this.options.command()), 'app-server']
-    await talk(command, { id: 'hello', ...HELLO }, (line, say) => {
-      const message = JSON.parse(line)
-      if (message.id === 'hello') {
-        say({ method: 'initialized' })
-        Object.entries(asks).forEach(([id, [method, params]]) => say({ id, method, params }))
-      } else if (message.id in asks) {
-        found[message.id] = message
-      }
-      return Object.keys(found).length === Object.keys(asks).length || undefined
     })
-    const { models, thread, turns } = found
-    if (models?.result) {
-      const all = models.result.data.filter(({ hidden }: Any) => !hidden)
-      all.forEach((one: Any) => this.#efforts.set(one.model, one.defaultReasoningEffort))
-      const named = (one: Any): Model => ({ value: one.model, name: one.displayName, about: one.description ?? '' })
-      this.offer(all.map(named))
-    }
     if (!turns.result) {
       throw new Error(turns.error.message)
     }
     if (!this.program) {
       this.#used = thread.result?.thread.model ?? this.#used
     }
-    const isOpen = programsWithFile(log, this.folder).length > 0
+    const isOpen = log !== null && programsWithFile(log, this.folder).length > 0
     return turns.result.data.reverse().flatMap((turn: Any) => this.#itemsOf(turn, isOpen))
   }
 
@@ -214,7 +186,7 @@ export class CodexChat extends Chat {
   }
 
   send(text: string, pictures: string[] = []) {
-    if (this.#isLost) {
+    if (this.isLost) {
       this.close() // the next program tries again
     }
     const input = [
@@ -223,28 +195,17 @@ export class CodexChat extends Chat {
     ]
     return this.write(() => {
       const { mode, model } = this.session
-      const other = model && model !== this.#used ? { model, effort: this.#efforts.get(model) } : {}
+      const effort = this.models.find(({ value }) => value === model)?.effort // the last one may not suit it
+      const other = model && model !== this.#used ? given({ model, effort }) : {}
       const asks = { approvalPolicy: ASKS[mode] }
       this.session.model = null // Codex remembers it from now on
-      return this.#call('turn/start', { threadId: this.#thread.id, input, ...asks, ...other })
+      return this.call('turn/start', { threadId: this.#thread!.id, input, ...asks, ...other })
     })
-  }
-
-  async answer(id: string, answer: Answer) {
-    const asked = this.#asked.get(id)
-    const item = this.all.get(id)
-    if (!asked || !item?.isOpen) {
-      return
-    }
-    this.tell({ id: asked.id, result: resultOf(asked, answer) })
-    if (!answer.allow && answer.message && item.kind === 'ask') {
-      await this.send(answer.message) // a refusal has no words of its own, but a message joins the work
-    }
   }
 
   stop() {
     if (this.#turn) {
-      this.tell(this.#call('turn/interrupt', { threadId: this.#thread.id, turnId: this.#turn }))
+      this.tell(this.call('turn/interrupt', { threadId: this.#thread!.id, turnId: this.#turn }))
     } else if (this.isWorking) {
       this.isStopping = true // it has not begun, and the program is all there is to stop
       this.close()
@@ -270,24 +231,26 @@ export class CodexChat extends Chat {
 
   protected async open() {
     const command = await this.options.command()
-    const { folder: cwd, mode } = this.session
-    this.start([...command, 'app-server'])
-    this.tell(this.#call(HELLO.method, HELLO.params))
-    this.tell({ method: 'initialized' })
+    const { folder: cwd, mode, from, thread } = this.session
+    const own = path.join(this.home, 'files')
+    await fs.mkdir(own, { recursive: true, mode: 0o700 })
     // The owner gets every question, whatever the settings of Codex say.
     const rights = { approvalPolicy: ASKS[mode], approvalsReviewer: 'user', sandbox: 'workspace-write' }
-    this.tell(this.#call('thread/resume', { threadId: this.#thread.id, excludeTurns: true, cwd, ...rights }))
-  }
-
-  #call(method: string, params: object) {
-    return { id: `hub-${this.#requests}`, method, params }
-  }
-
-  protected sent({ id, method, params, result }: Any) {
-    if (method && id !== undefined) {
-      this.#requests++
-      this.#calls.set(id, method)
+    const more = from ? {} : { developerInstructions: this.options.rules(), config: { [WRITABLE]: [own] } }
+    this.start([...command, 'app-server'])
+    this.tell(this.call(HELLO.method, HELLO.params))
+    this.tell({ method: 'initialized' })
+    if (thread) {
+      this.tell(this.call('thread/resume', { threadId: thread.id, excludeTurns: true, cwd, ...rights, ...more }))
+      return // a message can follow at once
     }
+    const before = copied(this.session)
+    await (before
+      ? this.request('thread/fork', { threadId: before.id, excludeTurns: true, cwd, ...rights, ...more })
+      : this.request('thread/start', { cwd, ...rights, ...more }))
+  }
+
+  protected asks(method: string, params: Any) {
     if (method === 'turn/start') {
       this.#used = params.model ?? this.#used
       this.said(sentTo(params.input))
@@ -295,47 +258,22 @@ export class CodexChat extends Chat {
     if (method === 'turn/interrupt') {
       this.isStopping = true
     }
-    if (!method) {
-      this.#others.delete(id)
-      const item = this.#itemFor(id)
-      if (item && result) {
-        const answer = answerOf(this.#asked.get(item)!, result)
-        this.all.put({ ...this.all.get(item), isOpen: false, answer })
-        this.emit('state')
-      }
-    }
   }
 
-  #itemFor(request: Asked['id']) {
-    return [...this.#asked].find(([, { id }]) => id === request)?.[0]
-  }
-
-  protected forget() {
-    this.#requests = 0
+  protected forget(why: string) {
+    super.forget(why)
     this.#turn = null
-    this.#isLost = false
-    this.#calls.clear()
-    this.#asked.clear()
-    this.#others.clear()
-    this.#running.clear()
     this.#changes.clear()
   }
 
-  protected line(message: Any) {
-    const { id, method, params } = message
-    if (!method) {
-      return this.#reply(message)
-    }
-    if (id !== undefined) {
-      return this.#question(message)
-    }
+  protected heard(method: string, params: Any) {
     if (method === 'serverRequest/resolved') {
-      return this.withdraw(this.#itemFor(params.requestId) ?? '')
+      return this.withdraw(this.itemFor(params.requestId) ?? '')
     }
     if (method === 'item/started' && params.item.type === 'fileChange') {
       this.#changes.set(params.item.id, params.item.changes)
     }
-    if (params?.threadId !== this.#thread.id) {
+    if (params?.threadId !== this.#thread?.id) {
       return // what a sub-agent does is for the agent that started it
     }
     switch (method) {
@@ -362,9 +300,9 @@ export class CodexChat extends Chat {
       return // what the owner sent is shown already
     }
     if (isRunning && item.kind === 'tool') {
-      this.#running.add(item.id)
+      this.running.add(item.id)
     } else {
-      this.#running.delete(item.id)
+      this.running.delete(item.id)
     }
     this.all.put(item)
     if (!this.isWorking) {
@@ -375,7 +313,7 @@ export class CodexChat extends Chat {
   #completed({ status, error }: Any) {
     this.#turn = null
     if (status !== 'completed') {
-      this.#running.clear()
+      this.running.clear()
       this.all.stop()
       const isFailed = status === 'failed'
       const text = isFailed ? (error?.message ?? 'Codex ended before it was done.') : 'Stopped.'
@@ -385,11 +323,14 @@ export class CodexChat extends Chat {
     this.work(false)
   }
 
-  #reply({ id, result, error }: Any) {
-    const method = this.#calls.get(id)
-    this.#calls.delete(id)
+  protected replied(method: string, _params: Any, result: Any, error: Any) {
+    if (/^thread\/(start|fork)$/.test(method) && result) {
+      this.session.thread = { id: result.thread.id, log: result.thread.path }
+      this.#used = result.model
+      this.emit('state')
+    }
     if (method === 'thread/resume') {
-      this.#isLost = Boolean(error)
+      this.isLost = Boolean(error)
       if (error) {
         this.session.model ??= this.#used // it did not hear which one the owner chose
         this.#used = null
@@ -398,31 +339,17 @@ export class CodexChat extends Chat {
     }
     if (method === 'turn/interrupt' && error) {
       this.isStopping = false // it was done already
-    } else if (error) {
-      if (method !== 'turn/start' || !this.#isLost) {
+    } else if (error && this.session.thread) {
+      if (method !== 'turn/start' || !this.isLost) {
         this.all.add('note', { isError: true, text: error.message })
       }
       this.work(this.#turn !== null)
     }
   }
 
-  #question({ id, method, params }: Any) {
-    const shown = this.#show(method, params)
-    if (!shown) {
-      this.#others.add(id)
-      this.answerOthers()
-      return
-    }
-    // Each program counts its questions from zero.
-    const item = `ask-${params.itemId ?? params.turnId}-${id}`
-    this.#asked.set(item, { id, method, params })
-    const reason = params.reason ?? undefined
-    this.all.put({ id: item, kind: 'ask', request: String(id), reason, always: [], isOpen: true, ...shown })
-    this.emit('state')
-  }
-
   /** What the owner sees of a question. They must see everything that they allow. */
-  #show(method: string, params: Any) {
+  protected show({ method, params }: Asked) {
+    const reason = params.reason ?? undefined
     switch (method) {
       case 'item/commandExecution/requestApproval': {
         const { command, cwd, kind, networkApprovalContext: network, additionalPermissions: access } = params
@@ -431,7 +358,8 @@ export class CodexChat extends Chat {
         const net = network ? `${network.protocol}://${network.host}` : 'Codex did not say which command.'
         const about = command ? withoutShell(command) : net
         return {
-          ...{ tool: 'Bash', about: describe('Bash', { command: about }), always: [{ type: 'this command' }] },
+          ...{ tool: 'Bash', about: describe('Bash', { command: about }), reason },
+          always: [{ type: 'this command' }],
           input: { command: command ?? '', ...given({ cwd: place, kind: other, network, access }) },
         }
       }
@@ -439,13 +367,15 @@ export class CodexChat extends Chat {
         const changes = this.#changes.get(params.itemId)
         const unknown = changes ? null : 'Codex did not say which files it wants to change.'
         const input = given({ changes, 'May then change everything in': params.grantRoot, unknown })
-        return { tool: 'Edit', about: '', input, always: [{ type: 'these files' }] } // the change names its files
+        return { tool: 'Edit', about: '', reason, input, always: [{ type: 'these files' }] } // it names its files
       }
-      case 'item/permissions/requestApproval':
-        return { tool: 'more access', about: '', input: given(params.permissions), always: [{ type: 'this access' }] }
+      case 'item/permissions/requestApproval': {
+        const input = given(params.permissions)
+        return { tool: 'more access', about: '', reason, input, always: [{ type: 'this access' }] }
+      }
       case 'item/tool/requestUserInput': {
         const questions = params.questions.map(({ question, options }: Any) => ({ question, options: options ?? [] }))
-        return { kind: 'question', tool: 'question', about: '', input: { questions } }
+        return { kind: 'question' as const, tool: 'question', about: '', input: { questions } }
       }
       case 'mcpServer/elicitation/request': {
         const { serverName: tool, message: about, url, _meta: more, requestedSchema } = params
@@ -457,12 +387,28 @@ export class CodexChat extends Chat {
     }
   }
 
-  protected answerOthers() {
-    if (this.program?.isReplaying) {
-      return
+  protected resultOf({ method, params }: Asked, { allow, always, answers = {} }: Answer) {
+    switch (method) {
+      case 'item/tool/requestUserInput': {
+        const said = params.questions.filter(({ question }: Any) => answers[question])
+        return { answers: Object.fromEntries(said.map((one: Any) => [one.id, { answers: [answers[one.question]] }])) }
+      }
+      case 'item/permissions/requestApproval':
+        return { permissions: allow ? given(params.permissions) : {}, scope: always ? 'session' : 'turn' }
+      case 'mcpServer/elicitation/request':
+        return { action: allow ? 'accept' : 'decline', content: allow ? {} : null, _meta: null }
+      default:
+        return { decision: !allow ? 'decline' : always ? 'acceptForSession' : 'accept' }
     }
-    for (const id of [...this.#others]) {
-      this.tell({ id, error: { code: -32601, message: 'Agent Hub does not know this request' } })
+  }
+
+  protected answerOf({ params }: Asked, { decision, action, permissions, scope, answers }: Any): Answer {
+    if (answers) {
+      const said = params.questions.filter(({ id }: Any) => answers[id])
+      const all = Object.fromEntries(said.map(({ id, question }: Any) => [question, answers[id].answers.join(', ')]))
+      return { allow: said.length > 0, answers: all }
     }
+    const allow = /^accept/.test(decision ?? action ?? '') || Object.keys(permissions ?? {}).length > 0
+    return { allow, always: decision === 'acceptForSession' || (allow && scope === 'session') }
   }
 }

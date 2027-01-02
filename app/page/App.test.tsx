@@ -2,6 +2,7 @@ import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within }
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+import { withFiles } from '../shared/attached.ts'
 import type { ChatState, Event, Files, Helper, HubState, Item, Row } from '../shared/types.ts'
 import { App } from './App.tsx'
 
@@ -48,6 +49,7 @@ const HUB: HubState = {
       pace: { used: 60, per: 'day', atReset: 110 },
     },
   ],
+  models: { codex: [{ value: 'astra', name: 'Astra', about: 'Large' }] },
 }
 const CHAT: ChatState = {
   ...{
@@ -55,6 +57,7 @@ const CHAT: ChatState = {
     agent: 'claude',
     from: null,
     goesOn: null,
+    isCopy: false,
     isUntouched: true,
     is: 'idle',
     name: 'Pot',
@@ -281,9 +284,14 @@ const canDraw = (width: number, height: number) => {
 }
 const PNG = new File(['tea'], 'tea.png', { type: 'image/png' })
 const ADDRESS = 'data:image/png;base64,dGVh'
-const added = () => screen.queryAllByRole('img', { name: /^Number/ }).map(one => one.getAttribute('src'))
+const LIST = new File(['tea'], 'list.txt', { type: 'text/plain' })
+/** What is attached and not sent yet: the address of a picture, or the name of another file. */
+const added = () =>
+  [...(screen.queryByRole('list', { name: 'Attached to this message' })?.children ?? [])].map(
+    one => one.querySelector('img')?.getAttribute('src') ?? one.querySelector('.file')?.textContent,
+  )
 
-test('pictures are pasted, dropped or picked, can be removed, and go out with the message', async () => {
+test('files of any kind are pasted, dropped or picked, can be removed, and go out with the message', async () => {
   const drawn = canDraw(800, 600)
   const user = await openChat()
   const field = screen.getByLabelText('Message')
@@ -297,50 +305,57 @@ test('pictures are pasted, dropped or picked, can be removed, and go out with th
   fireEvent(window, drop)
   expect(drop.defaultPrevented).toBe(true) // or the browser would show the picture instead of this page
   await waitFor(() => expect(added()).toHaveLength(2))
-  await user.upload(screen.getByLabelText('Pictures'), [PNG])
+  await user.upload(screen.getByLabelText('Files'), [LIST])
   await waitFor(() => expect(added()).toHaveLength(3))
-  await user.click(screen.getByRole('button', { name: 'Remove picture 2' }))
-  expect(added()).toEqual([ADDRESS, ADDRESS])
+  await user.click(screen.getByRole('button', { name: 'Remove p.webp' }))
+  expect(added()).toEqual([ADDRESS, 'list.txt'])
   await user.type(field, 'look{Enter}')
-  expect(last()).toEqual({ action: 'send', body: { session: 's1', text: 'look', pictures: [ADDRESS, ADDRESS] } })
+  const files = [{ name: 'list.txt', data: 'dGVh' }]
+  expect(last()).toEqual({ action: 'send', body: { session: 's1', text: 'look', pictures: [ADDRESS], files } })
   expect(added()).toEqual([])
   expect(drawn).toEqual([])
-  await say({ type: 'items', items: [{ id: 'y', kind: 'you', text: 'look', pictures: [ADDRESS] }] })
+  const text = withFiles('look', ['/home/files/attached/my list.txt'])
+  await say({ type: 'items', items: [{ id: 'y', kind: 'you', text, pictures: [ADDRESS] }] })
+  expect(screen.getByRole('log').textContent).toBe('lookmy list.txt')
+  await user.click(screen.getByRole('button', { name: 'my list.txt' }))
+  expect(last()?.body).toEqual({ session: 's1', href: '/home/files/attached/my%20list.txt' })
   const shown = screen.getByRole('img', { name: 'From you' })
   expect(shown.getAttribute('src')).toBe(ADDRESS)
   await user.click(shown)
   expect(shown.className).toBe('large')
 })
 
-test('a picture can go out alone, and comes back when it was not sent', async () => {
+test('files can go out alone, and come back when they were not sent', async () => {
   canDraw(800, 600)
   const user = await openChat()
   answers.send = () => ({ body: { ask: 'trust', folder: '/tea' } })
-  await user.upload(screen.getByLabelText('Pictures'), [PNG])
-  await waitFor(() => expect(added()).toEqual([ADDRESS]))
+  await user.upload(screen.getByLabelText('Files'), [PNG, LIST])
+  await waitFor(() => expect(added()).toEqual([ADDRESS, 'list.txt']))
   await user.click(screen.getByRole('button', { name: 'Send' }))
   await user.click(await screen.findByRole('button', { name: 'Do not send' }))
-  expect(added()).toEqual([ADDRESS])
+  expect(added()).toEqual([ADDRESS, 'list.txt'])
   answers.send = () => ({ status: 413, body: { error: 'This is too long.' } })
   await user.click(screen.getByRole('button', { name: 'Send' }))
   expect((await screen.findByRole('alert')).textContent).toContain('This is too long.')
-  expect(added()).toEqual([ADDRESS])
-  await user.click(screen.getByRole('button', { name: 'Remove picture 1' }))
+  expect(added()).toEqual([ADDRESS, 'list.txt'])
+  await user.click(screen.getByRole('button', { name: 'Remove tea.png' }))
+  await user.click(screen.getByRole('button', { name: 'Remove list.txt' }))
   const sent = calls.length
   await user.click(screen.getByRole('button', { name: 'Send' }))
   expect(calls).toHaveLength(sent) // there is nothing to send
 })
 
-test('a picture that Claude could not read is made into one that it can, and another file is refused', async () => {
+test('a picture that the agents could not read is made into one that they can, and a file can be too large', async () => {
   const drawn = canDraw(4000, 1000)
-  const user = userEvent.setup({ applyAccept: false })
-  await openChat()
-  await user.upload(screen.getByLabelText('Pictures'), [PNG, new File(['x'], 'list.txt', { type: 'text/plain' })])
+  const user = await openChat()
+  const film = new File(['x'], 'film.mp4', { type: 'video/mp4' })
+  Object.defineProperty(film, 'size', { value: 21 * 1024 * 1024 })
+  await user.upload(screen.getByLabelText('Files'), [PNG, film])
   await waitFor(() => expect(added()).toEqual(['data:image/webp;base64,c21hbGw=']))
   expect(drawn).toEqual([[2000, 500]])
-  expect((await screen.findByRole('alert')).textContent).toContain('list.txt is not a picture')
+  expect((await screen.findByRole('alert')).textContent).toContain('film.mp4 is too large to attach')
   const again = canDraw(800, 600)
-  await user.upload(screen.getByLabelText('Pictures'), [new File(['x'], 'old.bmp', { type: 'image/bmp' })])
+  await user.upload(screen.getByLabelText('Files'), [new File(['x'], 'old.bmp', { type: 'image/bmp' })])
   await waitFor(() => expect(added()).toHaveLength(2))
   expect(again).toEqual([[800, 600]])
 })
@@ -426,17 +441,97 @@ test('a plan is started or changed', async () => {
   expect(last()?.body.answer).toEqual({ allow: true })
 })
 
+/** Open a menu, and return what is in it. */
+const menu = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+  await user.click(screen.getByRole('button', { name }))
+  return within(screen.getByRole('dialog', { name }))
+}
+const names = (inside: ReturnType<typeof within>) =>
+  [...inside.queryAllByRole('button', { pressed: true }), ...inside.queryAllByRole('button', { pressed: false })].map(
+    one => `${one.getAttribute('aria-pressed') === 'true' ? '✓ ' : ''}${one.querySelector('strong')?.textContent}`,
+  )
+
 test('mode, model and stop', async () => {
   const user = await openChat([], { is: 'working' })
-  await user.selectOptions(screen.getByLabelText('Model'), 'small')
-  expect(last()).toEqual({ action: 'model', body: { session: 's1', model: 'small' } })
-  await user.selectOptions(screen.getByLabelText('When it asks for your approval'), 'plan')
+  answers.model = () => ({ body: { session: 's1' } })
+  const model = await menu(user, 'Model')
+  expect(names(model)).toEqual(['✓ Default', 'Small'])
+  await user.click(model.getByRole('button', { name: /^Small.*Fast/ }))
+  expect(last()).toEqual({ action: 'model', body: { session: 's1', agent: 'claude', model: 'small' } })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('Default') // until Agent Hub says so
+  const mode = await menu(user, 'Mode')
+  expect(names(mode)).toEqual(['✓ Manual', 'Accept edits', 'Plan', 'Auto'])
+  await user.click(mode.getByRole('button', { name: /^Plan.*presents a plan before editing/ }))
   expect(last()).toEqual({ action: 'mode', body: { session: 's1', mode: 'plan' } })
-  expect((screen.getByLabelText('Model') as HTMLSelectElement).value).toBe('default') // until Agent Hub says so
   await user.click(screen.getByRole('button', { name: 'Stop' }))
   expect(last()).toEqual({ action: 'stop', body: { session: 's1' } })
-  await say({ type: 'state', state: CHAT })
+  await say({ type: 'state', state: { ...CHAT, mode: 'auto', model: 'small' } })
   expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Mode' }).textContent).toBe('Auto')
+  expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('Small')
+})
+
+test('a menu closes with Escape and with a click beside it', async () => {
+  const user = await openChat()
+  await menu(user, 'Mode')
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Mode' }))
+  await menu(user, 'Mode')
+  await user.click(screen.getByRole('log'))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(calls).toEqual([])
+})
+
+test('each agent has a tab with its models and how much of its limits is used', async () => {
+  const user = await openChat([], { isUntouched: false })
+  const codex = { ...HUB.tools[0], id: 'codex', name: 'Codex', next: null } as const
+  await say({ type: 'hub', hub: { ...HUB, tools: [...HUB.tools, codex] } })
+  const inside = await menu(user, 'Model')
+  const tabs = inside.getAllByRole('tab')
+  expect(tabs.map(one => one.textContent)).toEqual(['Claude', 'Codex50% used', 'Antigravity', 'Grok'])
+  expect(tabs[0].getAttribute('aria-selected')).toBe('true')
+  await user.click(tabs[3])
+  expect(inside.getByText(/Grok is not installed/)).toBeTruthy()
+  await user.click(tabs[1])
+  expect(names(inside)).toEqual(['Default model', 'Astra'])
+  expect(inside.getByText(/Codex goes on in a new session/)).toBeTruthy()
+  // The message that was written for this session goes along.
+  await user.type(screen.getByLabelText('Message'), 'hello')
+  const again = await menu(user, 'Model')
+  await user.click(again.getByRole('tab', { name: /Codex/ }))
+  answers.model = () => ({ body: { session: 's2' } })
+  await user.click(again.getByRole('button', { name: /Astra/ }))
+  expect(last()).toEqual({ action: 'model', body: { session: 's1', agent: 'codex', model: 'astra' } })
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s2'))
+  const state: ChatState = { ...CHAT, agent: 'codex', goesOn: 'claude', models: [] }
+  await say({ type: 'hub', hub: HUB }, { type: 'all', items: [], state, files: FILES })
+  expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('hello')
+  const header = screen.getByRole('main').querySelector('h1')!.parentElement
+  expect(header?.textContent).toContain('Agent Hub sessionCodex')
+})
+
+test('from the menu the owner gets to where an agent is installed', async () => {
+  const user = await openChat()
+  const inside = await menu(user, 'Model')
+  await user.click(inside.getByRole('tab', { name: /Grok/ }))
+  await user.click(inside.getByRole('button', { name: 'Agents and limits' }))
+  expect(within(screen.getByRole('dialog')).getByText('curl x | bash')).toBeTruthy()
+})
+
+test('another agent before the first message takes the place of the session', async () => {
+  const user = await openChat()
+  const inside = await menu(user, 'Model')
+  await user.click(inside.getByRole('tab', { name: /Codex/ }))
+  expect(inside.queryByText(/goes on in a new session/)).toBeNull()
+  answers.model = () => ({ body: { session: 's2' } })
+  await user.click(inside.getByRole('button', { name: 'Default model' }))
+  expect(last()?.body).toEqual({ session: 's1', agent: 'codex', model: null })
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s2'))
+  await say({ type: 'hub', hub: HUB }, { type: 'all', items: [], state: CHAT, files: FILES })
+  await moved(() => user.click(screen.getByRole('button', { name: 'Back' })))
+  expect(screen.getByRole('heading', { name: 'Overview' })).toBeTruthy() // the first session is gone
 })
 
 test('a worker can be watched and stopped, but takes no messages', async () => {
@@ -492,17 +587,17 @@ test('the sessions of Agent Hub, Claude Code and Codex are apart, and the open o
 test('before the first message, the page says what it goes on with', async () => {
   await openChat()
   const box = () => screen.getByLabelText('Message').closest('footer')!.textContent
-  expect(box()).not.toMatch(/goes on|starts with|reads the log/)
+  expect(box()).not.toMatch(/goes on|starts with|reads/)
   await say({ type: 'state', state: { ...CHAT, from: 'claude' } })
   expect(box()).toContain('Your message goes on in this same Claude Code session')
   await say({ type: 'state', state: { ...CHAT, agent: 'codex', from: 'codex' } })
   expect(box()).toContain('Your message goes on in this same Codex session')
-  await say({ type: 'state', state: { ...CHAT, goesOn: 'claude' } })
-  expect(box()).toContain('starts with all that was said in the Claude Code session, which stays as it is')
+  await say({ type: 'state', state: { ...CHAT, goesOn: 'claude', isCopy: true } })
+  expect(box()).toContain('starts with all of what was said in the earlier session with Claude. That session stays')
   await say({ type: 'state', state: { ...CHAT, goesOn: 'codex' } })
-  expect(box()).toContain('reads the log of the Codex session first')
+  expect(box()).toContain('Claude first reads what was said in the earlier session with Codex')
   await say({ type: 'state', state: { ...CHAT, goesOn: 'codex', isUntouched: false } })
-  expect(box()).not.toContain('reads the log')
+  expect(box()).not.toContain('first reads')
 })
 
 test('a session of another program can be continued as one of Agent Hub', async () => {
@@ -521,13 +616,16 @@ test('a Codex session has the modes and models of Codex, and no notes', async ()
   const models = [{ value: 'astra', name: 'Astra', about: 'Large' }]
   const state: ChatState = { ...CHAT, agent: 'codex', from: 'codex', model: 'old', models }
   await say({ type: 'all', items: [], state, files: null })
-  const choices = (name: string) => [...(screen.getByLabelText(name) as HTMLSelectElement).options].map(one => one.text)
-  expect(choices('When it asks for your approval')).toEqual(['Ask every time', 'Ask outside the project'])
-  expect(choices('Model')).toEqual(['old', 'Astra: Large']) // it goes on with the one that it had
-  await user.selectOptions(screen.getByLabelText('Model'), 'astra')
-  expect(last()).toEqual({ action: 'model', body: { session: 's1', model: 'astra' } })
+  answers.model = () => ({ body: { session: 's1' } })
+  const mode = await menu(user, 'Mode')
+  expect(names(mode)).toEqual(['✓ Manual', 'Auto'])
+  const inside = await menu(user, 'Model')
+  expect(inside.queryByRole('tab')).toBeNull() // it stays one of Codex
+  expect(names(inside)).toEqual(['✓ old', 'Astra']) // it goes on with the one that it had
+  await user.click(inside.getByRole('button', { name: /Astra/ }))
+  expect(last()).toEqual({ action: 'model', body: { session: 's1', agent: 'codex', model: 'astra' } })
   await say({ type: 'state', state: { ...state, model: 'astra' } })
-  expect(choices('Model')).toEqual(['Astra: Large'])
+  expect(names(await menu(user, 'Model'))).toEqual(['✓ Astra'])
   expect(screen.queryByRole('heading', { name: 'Notes' })).toBeNull()
 })
 
@@ -628,6 +726,15 @@ test('a session that is gone leaves the window', async () => {
   await say({ type: 'gone' })
   expect(screen.getByRole('heading', { name: 'Overview' })).toBeTruthy()
   await waitFor(() => expect(streams).toHaveLength(2))
+})
+
+test('when another window chose another agent, this one shows the new session, with what was written here', async () => {
+  const user = await openChat()
+  await user.type(screen.getByLabelText('Message'), 'hello')
+  await say({ type: 'gone', instead: 's2' })
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s2'))
+  await say({ type: 'hub', hub: HUB }, { type: 'all', items: [], state: { ...CHAT, agent: 'codex' }, files: FILES })
+  expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('hello')
 })
 
 /** The browser says a little later that it went back. */
@@ -740,6 +847,7 @@ test('a project shows its tree, with the sessions of other programs and the proj
     ],
   ])
   expect(main.getByRole('button', { name: /Cup.*Codex.*not at work, 2 h ago/ }).className).toBe('agent codex')
+  expect(main.getByRole('button', { name: /^Pot.*Claude/ }).className).toBe('agent hub') // whoever answers in it
   expect(main.getByRole('button', { name: /Without a name.*in use elsewhere/ })).toBeTruthy()
   answers.open = () => ({ body: { session: 's2' } })
   await user.click(main.getByRole('button', { name: /Cup/ }))

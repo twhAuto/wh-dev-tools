@@ -1,5 +1,5 @@
 // One chat with an agent. Its program starts with the first message, and ends when nothing happened for a
-// while. What the program says and understands is in `claude.ts` and `codex.ts`.
+// while. What the program says and understands is in `claude.ts`, `codex.ts` and `acp.ts`.
 //
 // Everything a chat shows follows from the lines of the program and from what was sent to it. After a
 // restart of Agent Hub, both are read again, so `line` and `sent` must not do anything else.
@@ -9,7 +9,8 @@ import path from 'node:path'
 
 import { environment } from '../../extension/lib/chat.js'
 import { Items } from '../../extension/lib/items.js'
-import type { Agent, Answer, ChatState, Item, Mode, Model } from '../shared/types.ts'
+import { apart } from '../shared/attached.ts'
+import type { Agent, Answer, ChatState, From, Item, Mode, Model } from '../shared/types.ts'
 import { type Limits, type Message, Program } from './program.ts'
 
 const REST = 20 * 60 * 1000 // without work for this long, the program ends; the next message resumes it
@@ -22,8 +23,8 @@ export type Session = {
   agent: Agent
   /** The name that Claude Code gave the session, once it has one. */
   claude: string | null
-  /** The session of Codex that this is, and its log. */
-  thread: { id: string; log: string } | null
+  /** The same for the other agents, and the log if it is known. */
+  thread: { id: string; log: string | null } | null
   name: string | null
   folder: string
   /** The project that it is listed under. */
@@ -31,14 +32,16 @@ export type Session = {
   mode: Mode
   model: string | null
   /** Where it was started, or null for Agent Hub. */
-  from: Agent | null
-  /** An earlier session of Claude Code that this one starts as a copy of. */
-  fork: string | null
-  /** An earlier session of Codex whose log this one reads first. */
-  codex: { name: string | null; folder: string; log: string } | null
+  from: From | null
+  /** The earlier session that this one goes on with, and the file that says what happened in it. */
+  before: { agent: Agent; id: string; name: string | null; folder: string; log: string | null } | null
   isAssistant: boolean
   last: number
 }
+
+/** The earlier session that this one starts as a copy of. Without one, the agent reads what was said there. */
+export const copied = ({ agent, before }: Session) =>
+  before?.agent === agent && ['claude', 'codex'].includes(agent) ? before : null
 
 export type Options = {
   session: Session
@@ -72,6 +75,7 @@ export abstract class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
   #closing: Promise<void> | null = null
   #rest: NodeJS.Timeout | undefined
   #isUntouched: boolean
+  #isOpening = false // the program runs, and does not take messages yet
   #following: Promise<void> | null = null
 
   constructor(options: Options) {
@@ -101,8 +105,8 @@ export abstract class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
   protected abstract sent(message: Any): void
   /** Answer what the program asked and Agent Hub does not know, but not while the log is read again. */
   protected abstract answerOthers(): void
-  /** Forget what belonged to the program, which has ended. */
-  protected abstract forget(): void
+  /** Forget what belonged to the program, which has ended, and tell this to those who wait for it. */
+  protected abstract forget(why: string): void
   /** Show what another program did in the session, and say whether there was something. */
   protected abstract readOn(): Promise<boolean>
   /** Whether a command goes on after the answer. */
@@ -130,13 +134,14 @@ export abstract class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
   }
 
   state(): ChatState {
-    const { agent, from, fork, codex, name, folder } = this.session
+    const { agent, from, before, name, folder } = this.session
     const isWaiting = this.items.some(item => 'isOpen' in item && item.isOpen)
     const isBusy = this.isWorking ? 'working' : this.hasBackground ? 'background' : 'idle'
     const is = isWaiting ? 'waiting' : isBusy
     return {
       ...{ kind: 'chat', agent, is, name, folder, mode: this.mode, model: this.model, models: this.models },
-      ...{ from, goesOn: codex ? 'codex' : fork ? 'claude' : null, isUntouched: this.#isUntouched },
+      ...{ from, goesOn: before?.agent ?? null, isCopy: copied(this.session) !== null },
+      isUntouched: this.#isUntouched,
     }
   }
 
@@ -211,7 +216,8 @@ export abstract class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
   protected start(command: string[]) {
     const { id: name, folder: cwd } = this.session
     const { limits } = this.options
-    this.#follow(Program.start({ folder: this.folder, name, command, cwd, env: environment(), limits }))
+    const env = { ...environment(), AGENT_HUB_SESSION: name } // the task runner writes it down
+    this.#follow(Program.start({ folder: this.folder, name, command, cwd, env, limits }))
   }
 
   #follow(program: Program) {
@@ -230,12 +236,26 @@ export abstract class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
     const sent = this.#starting.then(async () => {
       await this.#closing // a message to a program that is ending would be lost
       if (!this.program) {
-        await this.open()
+        await this.#open()
       }
       this.tell(message())
     })
     this.#starting = sent.catch(() => {})
     return sent
+  }
+
+  async #open() {
+    this.#isOpening = true
+    this.work(true)
+    try {
+      await this.open()
+    } catch (error) {
+      this.close()
+      this.work(false)
+      throw error
+    } finally {
+      this.#isOpening = false
+    }
   }
 
   protected tell(message: Message) {
@@ -245,7 +265,9 @@ export abstract class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
 
   /** The owner sent a message, now or before a restart. Its first words name a session without a name. */
   protected said(message: { text: string; pictures?: string[] }) {
-    this.session.name ??= message.text.trim().split('\n')[0].slice(0, TITLE) || 'Picture'
+    const { text, files } = apart(message.text)
+    const [first] = text.trim().split('\n')
+    this.session.name ??= first.slice(0, TITLE) || (files[0] ? path.basename(files[0]) : 'Picture')
     this.all.add('you', message)
     this.work(true)
   }
@@ -273,14 +295,14 @@ export abstract class Chat extends EventEmitter<{ item: [Item]; state: [] }> {
 
   #ended(why: string) {
     const words = this.program?.words()
+    const text = this.isStopping
+      ? 'Stopped.'
+      : `${this.agent} ended before it was done (${why}).${words ? `\n${words}` : ''}`
     this.program = null
-    this.forget()
+    this.forget(text)
     this.all.stop()
-    if (this.isWorking && this.isStopping) {
-      this.all.add('note', { text: 'Stopped.' })
-    } else if (this.isWorking) {
-      const text = `${this.agent} ended before it was done (${why}).${words ? `\n${words}` : ''}`
-      this.all.add('note', { isError: true, text })
+    if (this.isWorking && !this.#isOpening) {
+      this.all.add('note', { text, ...(!this.isStopping && { isError: true }) })
     }
     this.isStopping = false
     fs.rmSync(this.folder, { recursive: true, force: true }) // the agent has the whole session in its log
