@@ -49,7 +49,7 @@ const listed = (sessions: object[]) => {
     JSON.stringify({ projects: [{ name: 'tea', folder: project, last, sessions: all }] }),
   )
 }
-const rows = (hub: Hub): Row[] => (hub.state().projects ?? []).flatMap(({ sessions }) => sessions)
+const rows = (hub: Hub): Row[] => hub.state().others // no project was added here
 const texts = (items: Item[]) => items.flatMap(item => ('text' in item ? [item.text] : []))
 
 test('a folder has to be trusted before anything starts in it', async () => {
@@ -77,8 +77,8 @@ test('a folder that Claude Code was told to trust counts, but not the whole home
   assert.equal(await hub.send(hub.newSession(project), 'hello', {}), null)
   const other = path.join(home, 'other')
   fs.mkdirSync(other)
-  assert.deepEqual(await hub.send(hub.newSession('~/other'), 'hello', {}), { ask: 'trust', folder: other })
-  assert.throws(() => hub.newSession('~/nowhere'), /no folder/)
+  assert.deepEqual(await hub.send(hub.newSession(other), 'hello', {}), { ask: 'trust', folder: other })
+  assert.throws(() => hub.newSession(path.join(home, 'nowhere')), /no folder/)
 })
 
 test('any number of sessions work at the same time, each in limits of its own', async () => {
@@ -176,16 +176,16 @@ test('an earlier session goes on in its folder, or in the project when that is g
   const hub = await open()
   await hub.readProjects()
   for (const session of sessions) {
-    const id = hub.openLog(project, session)
+    const id = hub.openLog(session)
     const chat = await hub.chat(id)
     assert.deepEqual([chat.session.claude, chat.session.folder, chat.session.name], [session, project, 'Old'])
-    assert.equal(hub.openLog(project, session), id) // the same one
+    assert.equal(hub.openLog(session), id) // the same one
   }
   assert.deepEqual(
     rows(hub).map(({ from }) => from),
     ['claude', 'claude'],
   ) // each is listed once
-  assert.throws(() => hub.openLog(project, 'unknown'), /no longer in the list/)
+  assert.throws(() => hub.openLog('unknown'), /no longer in the list/)
 })
 
 test('a Claude Code session stays one when it goes on here', async () => {
@@ -195,7 +195,7 @@ test('a Claude Code session stays one when it goes on here', async () => {
   listed([{ id: CLAUDE }])
   const first = await open()
   await first.readProjects()
-  const old = await first.chat(first.openLog(project, CLAUDE))
+  const old = await first.chat(first.openLog(CLAUDE))
   assert.deepEqual([old.state().from, old.state().isUntouched], ['claude', true])
   await first.send(old.session.id, 'hello', { trusts: project })
   assert.deepEqual([old.state().from, old.state().isUntouched], ['claude', false])
@@ -228,7 +228,7 @@ test('a session that is open elsewhere is only taken over after yes', async () =
   listed([{ id: CLAUDE }])
   const hub = await open()
   await hub.readProjects()
-  const id = hub.openLog(project, CLAUDE)
+  const id = hub.openLog(CLAUDE)
   assert.deepEqual(await hub.send(id, 'hello', { trusts: project }), { ask: 'elsewhere' })
   assert.equal(await hub.send(id, 'hello', { goesOn: true }), null)
   assert.equal(await hub.send(id, 'hello', {}), null) // it was asked already
@@ -253,10 +253,6 @@ test('a session that went on in a terminal stays in the list', async () => {
   listed([{ id: chat.session.claude, last }])
   await hub.readProjects()
   assert.deepEqual(list(), [[chat.session.id, last]])
-  // It was started in a folder inside the project, which is a project of its own in the app.
-  chat.session.project = path.join(project, 'pots')
-  fs.mkdirSync(chat.session.project)
-  assert.deepEqual(list(), [[chat.session.id, last]])
 })
 
 test('what Claude Code said while Agent Hub was away is kept', async () => {
@@ -276,7 +272,7 @@ test('a session of another program goes on here as a new one, and stays as it is
   listed([{ id: earlier, name: 'Lid' }])
   const hub = await open()
   await hub.readProjects()
-  const old = hub.openLog(project, earlier)
+  const old = hub.openLog(earlier)
   const id = await hub.continueHere(old)
   assert.notEqual(id, old)
   assert.equal(await hub.continueHere(old), id) // nothing was sent in it yet
@@ -310,8 +306,8 @@ test('a Codex session stays one of Codex, and can also go on as a new one of Age
     rows(first).map(row => [row.id, row.log, row.from, row.agent]),
     [[null, 'pot', 'codex', 'codex']],
   )
-  const id = first.openLog(project, 'pot')
-  assert.equal(first.openLog(project, 'pot'), id)
+  const id = first.openLog('pot')
+  assert.equal(first.openLog('pot'), id)
   assert.equal(await first.send(id, 'hello', { trusts: project }), null)
   const chat = await first.chat(id)
   await until(() => chat.state().is === 'idle' && chat.items.length === 2)
@@ -400,7 +396,7 @@ test('another agent goes on in a new session, and is told where to read what was
   assert.equal((await hub.chat(await hub.continueHere(codex))).state().isCopy, true)
   const claude = await hub.choose(codex, 'claude', null)
   assert.match(await answerOf(hub, claude, 'arguments'), /an earlier Codex session.*new-pot\.jsonl/)
-  assert.equal(hub.state().projects?.length ?? 0, 0)
+  assert.deepEqual(rows(hub), [])
   await hub.readProjects()
   assert.equal(rows(hub).length, 4)
 })
@@ -424,7 +420,7 @@ test('a session of another program stays with its agent', async () => {
   listed([{ id: 'pot', agent: 'codex', name: 'Pot', log: '/logs/pot' }])
   const hub = await open()
   await hub.readProjects()
-  const id = hub.openLog(project, 'pot')
+  const id = hub.openLog('pot')
   await assert.rejects(hub.choose(id, 'claude', null), /stays one/)
   assert.equal(await hub.choose(id, 'codex', 'small'), id)
 })
@@ -468,7 +464,7 @@ test('only the agent that is at work cannot be updated', async () => {
   listed([{ id: 'pot', agent: 'codex', name: 'Pot', log: '/logs/pot' }])
   const hub = await open()
   await hub.readProjects()
-  const id = hub.openLog(project, 'pot')
+  const id = hub.openLog('pot')
   await hub.send(id, 'long', { trusts: project })
   const chat = await hub.chat(id)
   await until(() => chat.items.length === 2)
@@ -517,18 +513,7 @@ test('a session has news when it is done and no window shows it', async () => {
   assert.equal(rows(hub)[0].hasNews, false)
 })
 
-test('a folder where a session was only started here is listed, too', async () => {
-  const hub = await open()
-  await hub.readProjects()
-  assert.deepEqual(hub.state().projects, [])
-  await begin(hub, 'hello')
-  assert.deepEqual(
-    hub.state().projects?.map(({ name, folder }) => [name, folder]),
-    [['tea', project]],
-  )
-})
-
-test('when the projects cannot be read, the list says why', async () => {
+test('when the earlier sessions cannot be read, the list says why', async () => {
   fs.writeFileSync(path.join(home, 'projects.json'), 'oh no')
   const hub = await open()
   await hub.readProjects()

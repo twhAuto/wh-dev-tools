@@ -278,6 +278,7 @@ main {
   min-height: 0;
 }
 main header {
+  position: relative; /* a menu opens below it */
   display: flex;
   align-items: center;
   gap: 12px;
@@ -298,7 +299,7 @@ main header {
   text-overflow: ellipsis;
 }
 .title > .hint {
-  flex-shrink: 1000; /* before the name gets shorter */
+  flex-shrink: 1000000; /* before the name gets shorter, also by less than a pixel, which would cut off letters */
 }
 .title > button {
   flex: none;
@@ -431,6 +432,23 @@ footer .buttons {
 }
 .menu > button {
   display: block;
+}
+.menu.below > .panel {
+  top: calc(100% + 2px);
+  bottom: auto;
+  left: 20px;
+}
+.title > .menu {
+  flex: none;
+  overflow: visible;
+}
+.title .panel {
+  white-space: normal;
+}
+.marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
 }
 .panel {
   position: absolute;
@@ -694,8 +712,31 @@ a,
 .overview .log {
   padding: 16px 20px;
 }
-.overview .tree {
-  max-width: 640px;
+.overview .tree,
+.overview [aria-label="Projects"] {
+  max-width: 760px;
+}
+.card > .line .row {
+  flex: 1;
+}
+.card .row .hint {
+  flex: none;
+}
+.name.hint {
+  max-width: none;
+}
+.add {
+  margin-top: 8px;
+}
+.add form {
+  padding: 8px 0;
+}
+.add .line {
+  margin: 4px 0 8px;
+}
+.add input {
+  flex: 1;
+  min-width: 0;
 }
 nav > .row {
   flex: none;

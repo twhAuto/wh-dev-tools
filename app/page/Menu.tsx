@@ -1,4 +1,4 @@
-// A button that opens a list of choices above it.
+// A button that opens a list of choices above it, or below it.
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 
 type Props = {
@@ -7,10 +7,11 @@ type Props = {
   name: ReactNode
   title?: string
   isAtEnd?: boolean
+  isBelow?: boolean
   children: (close: () => void) => ReactNode
 }
 
-export const Menu = ({ label, name, title, isAtEnd = false, children }: Props) => {
+export const Menu = ({ label, name, title, isAtEnd = false, isBelow = false, children }: Props) => {
   const [isOpen, setOpen] = useState(false)
   const all = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
@@ -39,7 +40,7 @@ export const Menu = ({ label, name, title, isAtEnd = false, children }: Props) =
     button.current?.focus()
   }
   return (
-    <div ref={all} className={isAtEnd ? 'menu end' : 'menu'}>
+    <div ref={all} className={`menu${isAtEnd ? ' end' : ''}${isBelow ? ' below' : ''}`}>
       <button
         ref={button}
         type="button"

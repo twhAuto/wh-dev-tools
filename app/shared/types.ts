@@ -110,7 +110,17 @@ export type Helper = {
   state: 'working' | 'done' | 'stopped'
   about: string
 }
-export type Project = { name: string; folder: string; last: number; sessions: Row[] }
+export type Project = {
+  name: string
+  folder: string
+  /** The project that the owner added and in which this repository is, or null when they added this one. */
+  root: string | null
+  /** When a session was last used in it, or 0. */
+  last: number
+  sessions: Row[]
+  /** Why not all that is in it may be shown. */
+  problem: string | null
+}
 export type Part = { name: string; agent: Agent; state: string; about: string; reason: string }
 export type Run = {
   name: string
@@ -146,6 +156,11 @@ export type Usage = {
 export type HubState = {
   assistant: Row | null
   projects: Project[] | null
+  /** The sessions that are in none of the projects. */
+  others: Row[]
+  /** Folders with such sessions, which the owner may want to add. */
+  suggested: string[]
+  /** Why the earlier sessions are missing. */
   problem: string | null
   runs: Run[]
   tools: Tool[]

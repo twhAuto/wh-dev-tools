@@ -23,6 +23,10 @@ const DEFAULTS = {
   browser: '',
   /** Folders whose Claude Code settings the owner trusts. */
   trusted: [] as string[],
+  /** The folders that the owner added as projects. */
+  roots: [] as string[],
+  /** The project to which the owner moved a session, by the name that the session keeps. */
+  moved: {} as Record<string, string>,
   /** The session that is the assistant's. */
   assistant: null as string | null,
 }

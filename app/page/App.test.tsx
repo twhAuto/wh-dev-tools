@@ -22,11 +22,11 @@ const HUB: HubState = {
   assistant: null,
   projects: [
     {
-      ...{ name: 'tea', folder: '/tea', last: Date.now() / 1000 },
+      ...{ name: 'tea', folder: '/tea', root: null, last: Date.now() / 1000, problem: null },
       sessions: [row({ id: 's1', name: 'Pot' }), row({ log: 'c1', from: 'codex', name: 'Cup' })],
     },
   ],
-  problem: null,
+  ...{ others: [], suggested: [], problem: null },
   runs: [
     {
       ...{ name: 'run-1', title: 'AH-5: tea', session: null, state: 'at work', reason: '', isRunning: true },
@@ -193,20 +193,16 @@ test('sessions open from the list: known ones at once, others through Agent Hub'
   answers.open = () => ({ body: { session: 's2' } })
   unfold('tea')
   await user.click(list().getByRole('button', { name: /Cup/ }))
-  expect(last()).toEqual({ action: 'open', body: { project: '/tea', log: 'c1' } })
+  expect(last()).toEqual({ action: 'open', body: { log: 'c1' } })
   await waitFor(() => expect(streams.at(-1)).toContain('session=s2'))
 })
 
-test('a new session starts in a project or in another folder', async () => {
+test('a new session starts in a project', async () => {
   const user = await start()
   answers.new = () => ({ body: { session: 's3' } })
   await user.click(screen.getByRole('button', { name: 'New session in tea' }))
   expect(last()).toEqual({ action: 'new', body: { project: '/tea' } })
   await waitFor(() => expect(streams).toHaveLength(2))
-  await say({ type: 'hub', hub: HUB })
-  await user.click(screen.getByText('Another folder…'))
-  await user.type(screen.getByLabelText('Folder'), '~/pot{Enter}')
-  expect(last()).toEqual({ action: 'new', body: { project: '~/pot' } })
 })
 
 test('a message goes out with Enter, and a new line with Shift', async () => {
@@ -734,26 +730,114 @@ test('the changes of Codex are shown whole: new, deleted, moved and in part', as
   expect(screen.getByRole('button', { name: 'Allow for this chat: these files' })).toBeTruthy()
 })
 
-test('a repository is shown inside the folder that holds it, and the latest comes first', async () => {
+const project = (folder: string, root: string | null, last = 0, name: string | null = null) => ({
+  ...{ name: folder.split('/').at(-1)!, folder, root, last: last && Date.now() / 1000 - last, problem: null },
+  sessions: name ? [row({ log: name, from: 'claude', name, folder })] : [],
+})
+/** The line of a project in the list, with all that it holds. */
+const group = (name: string) => list().getByText(name).closest('details')!
+
+test('a repository is shown inside its project, and the latest comes first', async () => {
   await start()
-  const project = (folder: string, last: number, name: string | null = null) => ({
-    ...{ name: folder.split('/').at(-1)!, folder, last: Date.now() / 1000 - last },
-    sessions: name ? [row({ log: name, from: 'claude', name, folder })] : [],
-  })
   const projects = [
-    ...[project('/src/tea/pot', 3600), project('/src/milk', 7200, 'Cow'), project('/src/tea', 10_800, 'Leaves')],
-    project('/src/tea/old/cup', 14_400, 'Crack'), // not directly in it
+    ...[project('/src/tea/far/pot', '/src/tea', 3600, 'Lid'), project('/src/milk', null, 7200, 'Cow')],
+    ...[project('/src/tea', null, 10_800, 'Leaves'), project('/src/tea/cup', '/src/tea')],
   ]
   await say({ type: 'hub', hub: { ...HUB, projects } })
-  const group = (name: string) =>
-    screen.getByRole('button', { name: `New session in ${name}`, hidden: true }).closest('details')!
-  expect([...document.querySelectorAll('.projects > details')]).toEqual([group('tea'), group('milk'), group('cup')])
-  expect(group('tea').contains(group('pot'))).toBe(true)
-  expect(screen.getAllByText('Leaves')).toHaveLength(1)
+  expect([...document.querySelectorAll('.projects > details')]).toEqual([group('tea'), group('milk')])
+  expect([group('pot'), group('cup')].map(one => one.parentElement)).toEqual([group('tea'), group('tea')])
   expect(group('tea').querySelector('summary')!.textContent).toContain('1 h') // the repository in it was used last
+  expect(group('cup').querySelector('summary')!.textContent).toBe('cup+') // never used
   projects[0].sessions = [row({ id: 's2', name: 'Lid', is: 'working' })]
   await say({ type: 'hub', hub: { ...HUB, projects: [...projects] } })
   expect([group('tea').open, group('pot').open, group('milk').open]).toEqual([true, true, false])
+})
+
+test('sessions outside the projects are folded, with their folders, and open like the others', async () => {
+  const user = await start()
+  const others = [row({ log: 'c7', from: 'claude', name: 'Loaf', folder: '/src/bread' })]
+  await say({ type: 'hub', hub: { ...HUB, others } })
+  const all = group('Other sessions')
+  expect(all.open).toBe(false)
+  all.open = true
+  answers.open = () => ({ body: { session: 's7' } })
+  await user.click(within(all).getByRole('button', { name: /Loaf.*2 h, bread/ }))
+  expect(last()).toEqual({ action: 'open', body: { log: 'c7' } })
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s7'))
+  await say({ type: 'hub', hub: { ...HUB, others: [{ ...others[0], id: 's7', log: null }] } })
+  expect(group('Other sessions').open).toBe(true)
+})
+
+test('the main page starts with adding a project, and suggests folders with sessions', async () => {
+  const user = await start()
+  const main = within(screen.getByRole('main'))
+  await say({ type: 'hub', hub: { ...HUB, projects: [], suggested: ['/src/tea', '/src/milk'] } })
+  await user.click(main.getByRole('button', { name: 'Add /src/tea' }))
+  expect(last()).toEqual({ action: 'add', body: { folder: '/src/tea' } })
+  const field = main.getByLabelText(/Its folder/) as HTMLInputElement
+  answers.add = () => ({ status: 500, body: { error: 'There is no folder /pot.' } })
+  await user.type(field, '/pot{Enter}')
+  expect(last()).toEqual({ action: 'add', body: { folder: '/pot' } })
+  expect((await screen.findByRole('alert')).textContent).toContain('There is no folder /pot.')
+  expect(field.value).toBe('/pot') // to correct it
+  answers.add = () => ({ body: {} })
+  await user.type(field, 's{Enter}')
+  expect(last()).toEqual({ action: 'add', body: { folder: '/pots' } })
+  await waitFor(() => expect(field.value).toBe(''))
+  // The page stays ready for another one, and the list only offers it.
+  await say({ type: 'hub', hub: HUB })
+  expect(field.isConnected).toBe(true)
+  expect(list().queryByLabelText(/Its folder/)).toBeNull()
+  await user.click(list().getByRole('button', { name: 'Add a project…' }))
+  expect(document.activeElement).toBe(list().getByLabelText(/Its folder/))
+})
+
+test('the main page shows each project with its repositories, and starts a session in any of them', async () => {
+  const user = await start()
+  const pots = Array.from({ length: 10 }, (_, place) =>
+    project(`/src/tea/pot-${place}`, '/src/tea', 60 * (place + 1), 'Lid'),
+  )
+  const tea = { ...project('/src/tea', null), problem: 'It holds too many folders to look at all of them.' }
+  await say({ type: 'hub', hub: { ...HUB, projects: [...pots, tea] } })
+  const card = within(screen.getByRole('region', { name: 'tea' }))
+  expect(card.getByText(/10 repositories · used 1 min ago/)).toBeTruthy()
+  expect(card.getByText(/too many folders/)).toBeTruthy()
+  expect(card.getByRole('button', { name: /pot-0 *nothing is at work, used 1 min ago/ })).toBeTruthy()
+  expect(card.queryByRole('button', { name: /^pot-9/ })).toBeNull()
+  await user.click(card.getByRole('button', { name: '2 more' }))
+  answers.new = () => ({ body: { session: 's3' } })
+  await user.click(card.getByRole('button', { name: 'New session in pot-9' }))
+  expect(last()).toEqual({ action: 'new', body: { project: '/src/tea/pot-9' } })
+  await waitFor(() => expect(streams.at(-1)).toContain('session=s3'))
+  await user.click(list().getByRole('button', { name: /Overview/ }))
+  await user.click(within(screen.getByRole('region', { name: 'tea' })).getByRole('button', { name: 'Remove' }))
+  expect(last()).toEqual({ action: 'remove', body: { project: '/src/tea' } })
+  await user.click(screen.getByRole('button', { name: /pot-1 *nothing/ }))
+  expect(within(screen.getByRole('main')).getByRole('heading', { level: 1 }).textContent).toBe('pot-1')
+})
+
+test('a session is moved to another project from its chat, but the assistant has none', async () => {
+  const user = await openChat()
+  const sessions = [row({ id: 's1', name: 'Pot' })]
+  const projects = [{ ...project('/tea/lid', '/tea'), sessions }, project('/tea', null), project('/milk', null)]
+  await say({ type: 'hub', hub: { ...HUB, projects } })
+  const button = () => screen.getByRole('button', { name: 'Project' })
+  expect(button().textContent).toBe('lid')
+  await user.click(button())
+  const menu = within(screen.getByRole('dialog', { name: 'Project' }))
+  const choices = menu.getAllByRole('button').map(one => [one.querySelector('strong')?.textContent, one.ariaPressed])
+  expect(choices).toEqual([
+    ['tea', 'false'],
+    ['lid', 'true'],
+    ['milk', 'false'],
+  ])
+  await user.click(menu.getByRole('button', { name: /milk/ }))
+  expect(last()).toEqual({ action: 'move', body: { session: 's1', project: '/milk' } })
+  expect(screen.queryByRole('dialog', { name: 'Project' })).toBeNull()
+  await say({ type: 'hub', hub: { ...HUB, projects: [project('/milk', null)], others: sessions } })
+  expect(button().textContent).toBe('No project')
+  await say({ type: 'hub', hub: { ...HUB, assistant: sessions[0] } })
+  expect(screen.queryByRole('button', { name: 'Project' })).toBeNull()
 })
 
 test('each agent is there once, with all its limits', async () => {
@@ -921,6 +1005,7 @@ test('a project shows its tree, with the sessions of other programs and the proj
     ...tea,
     name: 'lid',
     folder: '/tea/lid',
+    root: '/tea',
     sessions: [row({ id: 's9', name: 'Knob', folder: '/tea/lid' })],
   }
   const hub = { ...busy(), projects: [{ ...tea, sessions }, pot, { ...tea, name: 'milk', folder: '/milk' }] }
@@ -949,7 +1034,7 @@ test('a project shows its tree, with the sessions of other programs and the proj
   expect(main.getByRole('button', { name: /Without a name.*in use elsewhere/ })).toBeTruthy()
   answers.open = () => ({ body: { session: 's2' } })
   await user.click(main.getByRole('button', { name: /Cup/ }))
-  expect(last()).toEqual({ action: 'open', body: { project: '/tea', log: 'c1' } })
+  expect(last()).toEqual({ action: 'open', body: { log: 'c1' } })
   await waitFor(() => expect(streams.at(-1)).toContain('session=s2'))
 })
 
@@ -981,10 +1066,10 @@ test('a split task is still shown when its session has left the list', async () 
   await start()
   const old = { ...HUB.runs[0], session: 'an earlier assistant' }
   await say({ type: 'hub', hub: { ...HUB, runs: [old] } })
-  const others = screen.getByRole('main').querySelector('.log > section > .tree')!
-  expect(treeIn(others)).toEqual([['AH-5: tea', ['pot']]])
+  const outside = () => screen.queryByRole('heading', { name: /Split tasks from outside/ })?.parentElement
+  expect(treeIn(outside()!.querySelector('.tree')!)).toEqual([['AH-5: tea', ['pot']]])
   await say({ type: 'hub', hub: { ...HUB, runs: [{ ...old, session: 's1' }] } })
-  expect(screen.getByRole('main').querySelector('.log > section > .tree')).toBeNull()
+  expect(outside()).toBeUndefined()
 })
 
 test('beside a session is its own tree, and a sub-agent says where it comes from', async () => {

@@ -34,8 +34,8 @@ at once.
 
 ## Use it
 
-**Overview** shows everything that Agent Hub leads as one tree. Each agent stands below the one that
-started it, and a click opens it:
+**Overview** is the main page: your [projects](#projects), and below them everything that Agent Hub leads
+as one tree. Each agent stands below the one that started it, and a click opens it:
 
 | Layer | What it is | Who starts it |
 | --- | --- | --- |
@@ -44,7 +44,7 @@ started it, and a click opens it:
 | **Sub-agent** | a helper inside Claude Code, which works in the folder of its session | a session, or another sub-agent |
 
 The page of a **project** shows the same tree for its own sessions, with those that were never opened
-in the app and the repositories inside it. Click the name of a project in the list to open it, and the
+in the app and the repositories inside it. Click a name in the list on the left to open it, and the
 rest of its line to fold its sessions. **←**, beside the title of each page, goes back to what you had
 open before, as do the back button of your mouse and Alt+←.
 
@@ -54,11 +54,9 @@ is the same everywhere and always stands beside the name. A session that you sta
 colour of Agent Hub at its edge, whichever agent answers in it.
 
 **On the left** are the assistant, which leads the work in all projects, and your projects with their
-sessions. **+** starts a session, and **Another folder…** starts one anywhere else: a project needs
-neither tickets nor Git. A session is listed under the folder in which it started, and repositories
-are shown inside the folder that holds them if a session started there.
+sessions. **+** starts a session.
 
-In each project, the sessions stand under the name of the program in which they were started. The open
+In each project and repository, the sessions stand under the name of the program in which they were started. The open
 session has that name next to its title. It stays the same when you go on with a session in the app:
 
 | Name | Where it was started | What your first message in the app does |
@@ -73,6 +71,32 @@ Hub** instead, in which any agent can answer. The old one stays as it is.
 **In the middle** is the chat. Below the message you choose who answers, and how often that one asks.
 You can write while the agent is at work: the message joins the work, or is answered right after it.
 **Stop** ends only what the agent is doing. A message that Claude has not taken up yet is next.
+
+### Projects
+
+A project is a folder that you add, on the main page or with **Add a project…** in the list. It needs neither
+tickets nor Git. The app finds the repositories in it, up to five levels below, and lists each inside the
+project. You can start a session in the project itself and in each repository.
+
+- What is inside a repository belongs to it. So a project that is a repository itself holds no others.
+- The search follows no links and leaves out hidden folders and those that hold no work of yours, such as
+  `node_modules`. It runs every two minutes while a window is open, and with **Look again**. It stops after
+  5,000 folders, and the main page then says so.
+- If you also add a repository or folder inside a project, it has a place of its own beside that project.
+- **Remove** only takes a project out of the list. Its folder and its sessions stay, and come back when you
+  add it again.
+
+The app sorts all sessions into the projects, also those from Claude Code and Codex. Each belongs to the
+repository or else the project that holds its folder, and one in a worktree to the repository of that
+worktree. To list an open session elsewhere, choose another project or repository above its chat. That
+changes only the list: the session still works in the same folder, and keeps its log.
+
+**Other sessions** holds those from folders outside all projects. You can open them there, and move them into
+a project. The app suggests their folders when you add a project.
+
+The list shows what was used in the last 30 days. Of the sessions that were never used in the app, it shows
+the latest eight of each repository, or of each folder outside one. You find the others in Claude Code and
+Codex.
 
 ### Choose who answers
 
@@ -193,13 +217,14 @@ Everything stays on this computer, in `~/agent-hub`, which only you can read:
 | `sessions/<id>/files` | its notes and scratch files, and in `attached` the files from you |
 | `sessions/<id>/chat.md` | what was said with Antigravity or Grok, once another agent goes on with it |
 | `sessions/<id>/program` | all that a running program reads and writes; the app deletes it when the program has ended |
-| `app.json` | your settings, and the folders you trust |
+| `app.json` | your settings, your projects, which sessions you moved, and the folders you trust |
 | `usage.jsonl` | what was used of each limit, for 60 days |
 
 Apart from that, the chats of programs that have ended are only in the logs of the agents. Besides the
 agents, the app asks the network for one thing: the newest version of each agent, every six hours and
-when you press **Look again**. Folders that the [task records](task-records.md#privacy) leave out are not in the list, except
-for sessions that you started or went on with in the app.
+when you press **Look again**. The sessions of folders that the
+[task records](task-records.md#privacy) leave out are not in the list, except for those that you started or
+went on with in the app.
 
 ## Who can use it
 
@@ -225,7 +250,8 @@ plain text, runs no script but its own, and loads nothing from other addresses.
 | --- | --- |
 | `app/server/open.ts`, `main.ts` | the command, and the program behind the window |
 | `app/server/web.ts` | who may ask, and everything the page can ask for |
-| `app/server/hub.ts` | the sessions, the projects, trust and limits |
+| `app/server/hub.ts` | the sessions and the projects they are in, trust and limits |
+| `app/server/projects.ts` | the search for repositories, and which project a session belongs to |
 | `app/server/chat.ts` | one chat: when its program starts and ends, and what the page sees of it |
 | `app/server/claude.ts`, `codex.ts`, `acp.ts` | what a chat sends to its agent, and what follows from each answer; Antigravity and Grok both speak the Agent Client Protocol |
 | `app/server/rpc.ts` | what Codex, Antigravity and Grok have in common: requests that get an answer |
