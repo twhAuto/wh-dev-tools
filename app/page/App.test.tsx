@@ -1200,7 +1200,7 @@ test('every agent has its name beside its colour', async () => {
 })
 
 /** Open the page of the project, with what is open in it. */
-const openProject = async (pulls: object, tickets: object = { backlog: null, groups: [], isAll: true }) => {
+const openProject = async (pulls: object, tickets: object = { backlog: null, lists: [] }) => {
   answers.pulls ??= () => ({ body: pulls })
   answers.tickets ??= () => ({ body: tickets })
   const user = await start()
@@ -1212,15 +1212,19 @@ const pull = (number: number, more: Partial<Pull> = {}): Pull => ({
   ...{ from: 'feat/pot', into: 'main', last: Date.now() / 1000 - 7200, isDraft: false, hasConflicts: false },
   ...{ checks: 'passed', ...more },
 })
-const noPulls = { repository: null, pulls: [], isAll: true }
+const pullsIn = (id: string, pulls: Pull[], problem: string | null = null) => ({ id, pulls, isAll: true, problem })
+const noPulls = { lists: [] }
 const backlog = { system: 'notion', id: 'pot', name: 'Tea tickets' }
+const ticketsIn = (id: string, name: string, groups: object[], repositories: string[] = []) => ({
+  ...{ id, name, repositories, groups, isAll: true, problem: null },
+})
 const ticket = (id: string, name: string, priority: string | null = null) => ({
   ...{ id, name, priority, status: null, address: `https://notion/${id}` },
 })
 
 test('the page of a project shows its open pull requests, and opens them on GitHub', async () => {
   const pulls = [pull(7), pull(8, { isDraft: true, checks: null, hasConflicts: true })]
-  await openProject({ repository: 'me/tea', pulls, isAll: false })
+  await openProject({ lists: [{ ...pullsIn('me/tea', pulls), isAll: false }] })
   const part = within(await screen.findByRole('region', { name: 'Pull requests' }))
   expect(calls.find(({ action }) => action === 'pulls')?.body).toEqual({ project: '/tea' })
   const [, ready, draft] = part.getAllByRole('link')
@@ -1248,7 +1252,7 @@ test('the owner picks the list of tickets, and sees what is open in it', async (
   ]
   answers.backlogs = () => ({ body: { backlogs: [backlog, { ...backlog, id: 'cup', name: 'Cups' }] } })
   answers.backlog = () => {
-    answers.tickets = () => ({ body: { backlog, groups, isAll: true } })
+    answers.tickets = () => ({ body: { backlog, lists: [ticketsIn('pot', 'Tea tickets', groups)] } })
     return { body: {} }
   }
   const part = within(await screen.findByRole('region', { name: 'Tickets' }))
@@ -1263,7 +1267,7 @@ test('the owner picks the list of tickets, and sees what is open in it', async (
   expect(first.getAttribute('href')).toBe('https://notion/T-1')
   expect(part.getByText('In Progress').closest('details')!.hasAttribute('open')).toBe(true)
   expect(part.getByText('Backlog').closest('details')!.hasAttribute('open')).toBe(false) // it can be long
-  expect(part.getByRole('heading').textContent).toContain('TicketsTea ticketsChange')
+  expect(part.getAllByRole('heading').map(one => one.textContent?.trim())).toEqual(['TicketsChange', 'Tea tickets'])
   expect(part.queryByRole('combobox')).toBeNull()
 })
 
@@ -1276,19 +1280,19 @@ test('what is not set up yet leads to its button, and is asked again when that i
   dialog.getByRole('heading', { name: 'For pull requests and tickets' })
   await user.click(dialog.getByRole('button', { name: 'Close' }))
   screen.getByRole('button', { name: 'Set up GitHub' })
-  answers.pulls = () => ({ body: { repository: 'me/tea', pulls: [], isAll: true } })
+  answers.pulls = () => ({ body: { lists: [pullsIn('me/tea', [])] } })
   const github: Tool = {
     ...{ id: 'github', name: 'GitHub', version: '2.0.0', newest: null, isSignedIn: true, next: null },
     ...{ isBusy: false, said: null },
   }
   await say({ type: 'hub', hub: { ...HUB, tools: [...HUB.tools, github] } })
-  await screen.findByText('None is open.')
+  await screen.findByText(/None is open in/)
   expect(screen.queryByRole('button', { name: 'Set up GitHub' })).toBeNull()
 })
 
 test('the pull requests are asked again when the owner comes back, and not from a hidden window', async () => {
   const asked = () => calls.filter(({ action }) => action === 'pulls').length
-  const user = await openProject({ repository: 'me/tea', pulls: [pull(7)], isAll: true })
+  const user = await openProject({ lists: [pullsIn('me/tea', [pull(7)])] })
   await screen.findByRole('link', { name: /#7/ })
   expect(asked()).toBe(1)
   const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
@@ -1299,7 +1303,7 @@ test('the pull requests are asked again when the owner comes back, and not from 
   fireEvent.focus(window)
   await screen.findByText('No network')
   screen.getByRole('link', { name: /#7/ }) // what was known stays
-  answers.pulls = () => ({ body: { repository: 'me/tea', pulls: [pull(9)], isAll: true } })
+  answers.pulls = () => ({ body: { lists: [pullsIn('me/tea', [pull(9)])] } })
   fireEvent.focus(window)
   await screen.findByRole('link', { name: /#9/ })
   expect(screen.queryByText('No network')).toBeNull()
@@ -1307,6 +1311,52 @@ test('the pull requests are asked again when the owner comes back, and not from 
   const before = asked()
   fireEvent.focus(window)
   expect(asked()).toBe(before)
+})
+
+test('the page of a project also shows what is open in its repositories', async () => {
+  const groups = (id: string, name: string) => [{ status: 'To Do', isLater: false, tickets: [ticket(id, name)] }]
+  const tickets = [
+    ticketsIn('pot', 'Tea tickets', groups('T-1', 'Warm the pot'), ['cup', 'lid']),
+    ticketsIn('bag', 'Bags', []),
+  ]
+  const others = ['me/lid', 'me/bag'].map(id => pullsIn(id, []))
+  await openProject(
+    { lists: [pullsIn('me/cup', [pull(7)]), pullsIn('me/tea', [pull(8), pull(9)]), ...others] },
+    { backlog: null, lists: tickets },
+  )
+  const part = within(await screen.findByRole('region', { name: 'Pull requests' }))
+  const linksIn = (name: string) =>
+    within(part.getByRole('region', { name }))
+      .getAllByRole('link')
+      .map(one => one.getAttribute('href')?.replace('https://github.com/', ''))
+  expect(linksIn('me/cup')).toEqual(['me/cup/pulls', 'me/tea/pull/7'])
+  expect(linksIn('me/tea')).toEqual(['me/tea/pulls', 'me/tea/pull/8', 'me/tea/pull/9'])
+  expect(part.getByText(/None is open/).textContent).toBe('None is open in me/lid, me/bag.')
+  const own = within(await screen.findByRole('region', { name: 'Tickets' }))
+  own.getByRole('button', { name: 'Choose where they are' }) // those of the project itself
+  const shared = within(own.getByRole('region', { name: 'Tea tickets' }))
+  expect(shared.getByRole('heading').textContent).toBe('Tea tickets cup, lid')
+  shared.getByRole('link', { name: /Warm the pot/ })
+  within(own.getByRole('region', { name: 'Bags' })).getByText('None is open.')
+})
+
+test('a list that cannot be read just now keeps what was known, beside the others', async () => {
+  await openProject({ lists: [pullsIn('me/tea', [pull(7)]), pullsIn('me/cup', [pull(8)])] })
+  await screen.findByRole('link', { name: /#7/ })
+  const lists = [pullsIn('me/tea', [], 'No access'), pullsIn('me/cup', [pull(9)]), pullsIn('me/lid', [], 'Gone')]
+  answers.pulls = () => ({ body: { lists } })
+  for (const _ of [1, 2]) {
+    fireEvent.focus(window)
+    await screen.findByRole('link', { name: /#9/ })
+    const tea = within(screen.getByRole('region', { name: 'me/tea' }))
+    tea.getByText('No access')
+    tea.getByRole('link', { name: /#7/ })
+    within(screen.getByRole('region', { name: 'me/lid' })).getByText('Gone')
+  }
+  answers.pulls = () => ({ body: { lists: [pullsIn('me/tea', [])] } })
+  fireEvent.focus(window)
+  await screen.findByText(/None is open in/)
+  expect(screen.queryByText('No access')).toBeNull()
 })
 
 test('a list of tickets that cannot be read can be changed, and also given up', async () => {
@@ -1318,8 +1368,8 @@ test('a list of tickets that cannot be read can be changed, and also given up', 
     kept.push(calls.at(-1)!.body.backlog)
     answers.tickets = () =>
       kept.at(-1)
-        ? { status: 500, body: { error: 'Could not find it' } }
-        : { body: { backlog: null, groups: [], isAll: true } }
+        ? { body: { backlog, lists: [{ ...ticketsIn('pot', 'Tea tickets', []), problem: 'Could not find it' }] } }
+        : { body: { backlog: null, lists: [] } }
     return { body: {} }
   }
   await user.click(await part.findByRole('button', { name: 'Choose where they are' }))

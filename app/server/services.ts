@@ -18,6 +18,37 @@ export class NotReady extends Error {
   }
 }
 
+const AT_ONCE = 4 // commands, so that a project with many repositories does not keep the computer busy
+let atWork = 0
+const waiting: (() => void)[] = []
+
+/** Do something as soon as few enough others are at work. */
+export const inTurn = async <T>(action: () => Promise<T>) => {
+  if (atWork === AT_ONCE) {
+    await new Promise<void>(resolve => waiting.push(resolve)) // the one before leaves its place to this one
+  } else {
+    atWork++
+  }
+  try {
+    return await action()
+  } finally {
+    const next = waiting.shift()
+    next ? next() : atWork--
+  }
+}
+
+/** What a list holds, or why it cannot be read. So one that fails does not hide the others beside it. */
+export const readList = async <T extends object>(reading: Promise<T>, empty: T) => {
+  try {
+    return { ...(await reading), problem: null }
+  } catch (error) {
+    if (error instanceof NotReady) {
+      throw error // which counts for all of them
+    }
+    return { ...empty, problem: (error as Error).message }
+  }
+}
+
 /** Ask a service with its command, and return what that said. */
 export const askService = async (service: Service, ...args: string[]) => {
   const { name, command, before } = SERVICES[service]
@@ -26,7 +57,7 @@ export const askService = async (service: Service, ...args: string[]) => {
     throw new NotReady(service)
   }
   try {
-    return (await ask([...before, file, ...args])).stdout
+    return (await inTurn(() => ask([...before, file, ...args]))).stdout
   } catch (error) {
     const { code, stderr } = error as { code?: unknown; stderr?: string }
     // Both commands end with 4 when nobody is signed in. With a sign-in that is too old, GitHub's says this.

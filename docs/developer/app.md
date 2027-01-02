@@ -152,21 +152,24 @@ gets pictures as files, so it can use one in the project.
 
 ### See what is open in a project
 
-The page of a project lists its open pull requests and tickets, each with a link to the page where you
-work on it. The app changes neither of them.
+The page of a project lists the open pull requests and tickets of the project and of all repositories in it.
+The page of a repository lists only its own. Each has a link to the page where you work on it. The app
+changes neither of them.
 
 - **Pull requests** are those of the GitHub repository that the folder has as its `origin`. Those that are
-  ready come first, then the drafts, each with its checks and whether it has conflicts. A project that is
-  not on GitHub has no such list.
+  ready come first, then the drafts, each with its checks and whether it has conflicts. A project without
+  a repository on GitHub has no such list.
 - **Tickets** come from a Notion database. **Choose where they are** shows the databases that you can see,
-  and the app remembers your choice for this project. A ticket is open unless its status says that it is
-  done. Work under way comes first, and a status such as Backlog or On Hold is folded. The app finds out
-  by itself which columns hold the status, the ID and the priority: the status is a column of that type or a
-  select named Status, and the priority a select named Priority.
+  and the app remembers your choice for this project or repository. A list that several repositories share
+  is there once, with their names. A ticket is open unless its status says that it is done. Work under way
+  comes first, and a status such as Backlog or On Hold is folded. The app finds out by itself which columns
+  hold the status, the ID and the priority: the status is a column of that type or a select named Status,
+  and the priority a select named Priority.
 
-The lists follow within a minute, and at once when you come back to the window. Nothing is asked while the
-window is hidden or shows something else, and no model is used. The lists need GitHub's command `gh` and
-Notion's command `ntn`, which [Agents and limits](#agents-and-limits) shows below the agents.
+The lists follow within a minute, and at once when you come back to the window. One that cannot be read
+says why and keeps what was known. Nothing is asked while the window is hidden or shows something else, and
+no model is used. The lists need GitHub's command `gh` and Notion's command `ntn`, which
+[Agents and limits](#agents-and-limits) shows below the agents.
 
 ### Look at the work
 

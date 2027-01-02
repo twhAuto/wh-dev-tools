@@ -464,26 +464,30 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     }
   }
 
-  /** The folder of a project in the list. Programs run in it, so it cannot be just any folder. */
+  /** A project in the list, and the repositories in it. Programs run in them, so it cannot be just any folder. */
   #listed(name: string) {
-    const project = this.state().projects?.find(({ folder }) => folder === name)
+    const all = this.state().projects ?? []
+    const project = all.find(({ folder }) => folder === name)
     if (!project) {
       throw new Error('This project is no longer in the list.')
     }
-    return project.folder
+    return [project, ...all.filter(({ root }) => root === name)]
   }
 
-  /** The open pull requests of a project. */
+  /** The open pull requests of a project and of the repositories in it. */
   pulls(project: string): Promise<Pulls | Needs> {
-    return this.#ask(readPulls(this.#listed(project)))
+    return this.#ask(readPulls(this.#listed(project).map(({ folder }) => folder)))
   }
 
-  /** The open tickets of a project, from where the owner said that they are. */
+  /** The open tickets of a project and of the repositories in it, from where the owner said that they are. */
   async tickets(project: string): Promise<Tickets | Needs> {
-    const backlog = this.settings.backlogs[this.#listed(project)] ?? null
-    return backlog
-      ? this.#ask(readTickets(backlog).then(read => ({ backlog, ...read })))
-      : { backlog, groups: [], isAll: true }
+    const { backlogs } = this.settings
+    const [{ folder: own }, ...repositories] = this.#listed(project)
+    const backlog = backlogs[own] ?? null
+    const others = repositories.flatMap(({ name, folder }) =>
+      backlogs[folder] ? [{ name, backlog: backlogs[folder] }] : [],
+    )
+    return this.#ask(readTickets(backlog, others).then(lists => ({ backlog, lists })))
   }
 
   /** Every backlog that the owner can pick for a project. */
@@ -498,7 +502,7 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
 
   /** Remember where the tickets of a project are, or that it has none. */
   setBacklog(project: string, id: string | null) {
-    const folder = this.#listed(project)
+    const [{ folder }] = this.#listed(project)
     const { [folder]: _, ...others } = this.settings.backlogs
     const backlog = this.#backlogs.find(one => one.id === id)
     if (id && !backlog) {

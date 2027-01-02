@@ -760,8 +760,14 @@ a,
   font-size: 13px;
   font-weight: 400;
 }
-.project section + section {
+.project div > section + section {
   margin-top: 24px;
+}
+.project h3 {
+  padding: 10px 0 0;
+}
+.project h3 .hint {
+  font-weight: 400;
 }
 .project details {
   margin-top: 10px;

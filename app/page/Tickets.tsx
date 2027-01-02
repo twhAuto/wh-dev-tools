@@ -1,7 +1,8 @@
-// The open tickets of a project, and where the owner says that they are. Each one opens in its ticket system.
+// The open tickets of a project and of the repositories in it, and where the owner says that those of the
+// project are. Each ticket opens in its ticket system.
 import { useState } from 'react'
 
-import type { Backlog, Needs, Ticket, Tickets as Said } from '../shared/types.ts'
+import type { Backlog, Needs, Ticket, TicketList, Tickets as Said } from '../shared/types.ts'
 import { useAnswer } from './answer.ts'
 import { call } from './api.ts'
 import { SetUp } from './SetUp.tsx'
@@ -16,12 +17,34 @@ const Row = ({ ticket: { id, name, address, priority } }: { ticket: Ticket }) =>
   </li>
 )
 
+const List = ({ list: { name, repositories, groups, isAll, problem } }: { list: TicketList }) => (
+  <section aria-label={name}>
+    <h3>
+      {name} {repositories.length > 0 && <span className="hint">{repositories.join(', ')}</span>}
+    </h3>
+    {problem ? <p className="note error">{problem}</p> : groups.length === 0 && <p className="hint">None is open.</p>}
+    {groups.map(({ status, isLater, tickets }) => (
+      <details key={status} open={!isLater}>
+        <summary>
+          {status ?? 'Without a status'} <span className="hint">{tickets.length}</span>
+        </summary>
+        <ul className="tree">
+          {tickets.map(one => (
+            <Row key={one.address} ticket={one} />
+          ))}
+        </ul>
+      </details>
+    ))}
+    {!isAll && <p className="hint">Only the 100 that changed last are shown.</p>}
+  </section>
+)
+
 type Props = { project: string; showTools: () => void; act: (doing: Promise<unknown>) => void }
 
 export const Tickets = ({ project, showTools, act }: Props) => {
   const { answer, problem, again } = useAnswer<Said | Needs>('tickets', project)
   const [choice, setChoice] = useState<{ backlogs: Backlog[] } | Needs | 'asked' | 'made' | null>(null)
-  const said = answer && 'groups' in answer ? answer : null
+  const said = answer && 'lists' in answer ? answer : null
   const needs = [choice, answer].find(one => one && typeof one === 'object' && 'needs' in one) as Needs | undefined
   const lists = choice && typeof choice === 'object' && 'backlogs' in choice ? choice.backlogs : null
   const ask = () => {
@@ -43,7 +66,6 @@ export const Tickets = ({ project, showTools, act }: Props) => {
     <section aria-label="Tickets">
       <h2>
         Tickets
-        {said?.backlog && <span className="hint">{said.backlog.name}</span>}
         {(said || problem) && !choice && (
           <button type="button" className="link" onClick={ask}>
             {said && !said.backlog ? 'Choose where they are' : 'Change'}
@@ -72,20 +94,9 @@ export const Tickets = ({ project, showTools, act }: Props) => {
       )}
       {problem && <p className="note error">{problem}</p>}
       {needs && <SetUp service={needs.needs} showTools={showTools} />}
-      {said?.backlog && said.groups.length === 0 && <p className="hint">None is open.</p>}
-      {said?.groups.map(({ status, isLater, tickets }) => (
-        <details key={status} open={!isLater}>
-          <summary>
-            {status ?? 'Without a status'} <span className="hint">{tickets.length}</span>
-          </summary>
-          <ul className="tree">
-            {tickets.map(one => (
-              <Row key={one.address} ticket={one} />
-            ))}
-          </ul>
-        </details>
+      {said?.lists.map(one => (
+        <List key={one.id} list={one} />
       ))}
-      {said && !said.isAll && <p className="hint">Only the 100 that changed last are shown.</p>}
     </section>
   )
 }

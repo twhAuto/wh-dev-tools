@@ -7,7 +7,8 @@ import { afterEach, beforeEach, test } from 'node:test'
 
 import { repositoryOf } from '../server/github.ts'
 import { Hub } from '../server/hub.ts'
-import type { Pulls, Tickets } from '../shared/types.ts'
+import { inTurn } from '../server/services.ts'
+import type { Backlog, Pulls, Tickets } from '../shared/types.ts'
 import { makeHome, removeHome } from './world.ts'
 
 let home: string
@@ -21,9 +22,10 @@ const write = (name: string, value: unknown) => {
 }
 const asked = () => fs.readFileSync(inHome('asked'), 'utf8').trim().split('\n')
 const git = (...args: string[]) => execFileSync('git', ['-C', project, ...args], { stdio: 'pipe' })
-const isAt = (address: string) => {
-  git('init', '-q')
-  git('remote', 'add', 'origin', address)
+const isAt = (address: string, folder = project) => {
+  fs.mkdirSync(folder, { recursive: true })
+  git('init', '-q', folder)
+  execFileSync('git', ['-C', folder, 'remote', 'add', 'origin', address])
 }
 
 beforeEach(async () => {
@@ -87,8 +89,8 @@ test('pull requests that are ready come first, each with its checks', async () =
       ],
     }),
   ])
-  const { repository, pulls, isAll } = (await hub.pulls(project)) as Pulls
-  assert.deepEqual([repository, isAll], ['me/tea', true])
+  const [{ id, pulls, isAll, problem }] = ((await hub.pulls(project)) as Pulls).lists
+  assert.deepEqual([id, isAll, problem], ['me/tea', true, null])
   assert.deepEqual(
     pulls.map(({ number, checks, hasConflicts }) => [number, checks, hasConflicts]),
     [
@@ -104,7 +106,7 @@ test('pull requests that are ready come first, each with its checks', async () =
 })
 
 test('a project that is not on GitHub has no pull requests, and GitHub is not asked', async () => {
-  assert.equal(((await hub.pulls(project)) as Pulls).repository, null)
+  assert.deepEqual(await hub.pulls(project), { lists: [] })
   assert.ok(!fs.existsSync(inHome('asked')))
 })
 
@@ -115,7 +117,48 @@ test('without a sign-in, GitHub is to be set up; another problem is said in its 
   write('github-error', 'HTTP 401: Bad credentials')
   assert.deepEqual(await hub.pulls(project), { needs: 'github' })
   write('github-error', 'Could not resolve to a Repository\n')
-  await assert.rejects(hub.pulls(project) as Promise<unknown>, { message: 'Could not resolve to a Repository' })
+  const problem = 'Could not resolve to a Repository'
+  assert.deepEqual(await hub.pulls(project), { lists: [{ id: 'me/tea', pulls: [], isAll: true, problem }] })
+})
+
+test('a project also has the pull requests of the repositories in it, each repository once', async () => {
+  const at = (...names: string[]) => path.join(project, ...names)
+  isAt('git@github.com:me/milk.git', at('milk'))
+  isAt('https://github.com/me/milk', at('old/milk')) // a second clone
+  isAt('git@github.com:me/cup.git', at('cup'))
+  isAt('git@github.com:me/lid.git', at('lid'))
+  isAt('/only/here', at('notes'))
+  await hub.readProjects(true)
+  write('github/me_milk.json', [pull(1, {}), pull(2, { updatedAt: '2027-01-03T00:00:00Z' })])
+  write('github/me_cup.json', [pull(3, { updatedAt: '2027-01-04T00:00:00Z' })])
+  const shown = async (name: string) =>
+    ((await hub.pulls(name)) as Pulls).lists.map(one => [one.id, one.problem, ...one.pulls.map(({ number }) => number)])
+  const all = [
+    ['me/cup', null, 3],
+    ['me/milk', null, 2, 1],
+    ['me/lid', 'Could not resolve to a Repository'], // and hides none of the others
+  ]
+  assert.deepEqual(await shown(project), all)
+  assert.equal(asked().length, 3)
+  assert.deepEqual(await shown(at('milk')), [all[1]]) // the page of a repository has only its own
+})
+
+test('only a few commands run at the same time, and one that fails makes room for the next', async () => {
+  let [atWork, most] = [0, 0]
+  const work = (place: number) =>
+    inTurn(async () => {
+      most = Math.max(most, ++atWork)
+      await new Promise(resolve => setTimeout(resolve, 5))
+      atWork--
+      if (place % 3 === 0) {
+        throw new Error('no')
+      }
+      return place
+    })
+  for (const _ of [1, 2]) {
+    const all = await Promise.allSettled(Array.from({ length: 11 }, (_, place) => work(place)))
+    assert.deepEqual([most, all.filter(({ status }) => status === 'fulfilled').length], [4, 7])
+  }
 })
 
 test('only a project in the list is looked at', async () => {
@@ -150,12 +193,14 @@ const inNotion = (status: object, results: object[], hasMore = false) => {
 /** Choose where the tickets are, and read them. */
 const pick = async (id: string | null, from = hub) => {
   from.setBacklog(project, id)
-  return (await from.tickets(project)) as Tickets
+  const { backlog, lists } = (await from.tickets(project)) as Tickets
+  return { backlog, ...lists[0] }
 }
-const shown = ({ groups }: Tickets) => groups.map(one => [one.status, one.isLater, ...one.tickets.map(({ id }) => id)])
+const shown = ({ groups }: Pick<Tickets['lists'][number], 'groups'>) =>
+  groups.map(one => [one.status, one.isLater, ...one.tickets.map(({ id }) => id)])
 
 test('the owner picks where the tickets of a project are, and that is kept', async () => {
-  const none = { backlog: null, groups: [], isAll: true }
+  const none = { backlog: null, lists: [] }
   assert.deepEqual(await hub.tickets(project), none)
   assert.deepEqual(await hub.backlogs(), { needs: 'notion' })
   const options = ['Backlog', 'To Do', 'In Progress', 'Blocked', 'Done', "Won't Do"].map(option)
@@ -192,7 +237,8 @@ test('the owner picks where the tickets of a project are, and that is kept', asy
   await next.readProjects()
   assert.deepEqual(((await next.tickets(project)) as Tickets).backlog, backlog)
   assert.throws(() => next.setBacklog(project, 'kettle'), /is gone/)
-  assert.deepEqual(await pick(null, next), none)
+  next.setBacklog(project, null)
+  assert.deepEqual(await next.tickets(project), none)
   next.end()
 })
 
@@ -230,7 +276,49 @@ test('when Notion no longer knows the owner, it is to be set up again, and the b
   assert.deepEqual(await hub.tickets(project), { needs: 'notion' })
   fs.renameSync(inHome('notion-before'), inHome('notion'))
   fs.rmSync(inHome('notion/v1_data_sources_pot.json'))
-  await assert.rejects(hub.tickets(project), /404 Not Found/)
+  const [{ groups, problem }] = ((await hub.tickets(project)) as Tickets).lists
+  assert.deepEqual(groups, [])
+  assert.match(problem ?? '', /404 Not Found/)
+})
+
+test('a project also has the tickets of the repositories in it, and a list that they share once', async () => {
+  const places = ['cup', 'lid', 'milk', 'notes', 'old'].map(name => path.join(project, name))
+  places.forEach(folder => isAt('/only/here', folder))
+  await hub.readProjects(true)
+  const status = { type: 'select', select: { options: ['To Do'].map(option) } }
+  inNotion(status, [ticket(1, 'To Do', 'High')])
+  write('notion/v1_data_sources_cup.json', { properties: { Priority: URGENCY, Status: status } })
+  write('notion/v1_data_sources_cup_query.json', { results: [ticket(2, 'To Do', 'Low')], has_more: false })
+  write('notion/v1_search.json', {
+    results: [
+      ...[
+        { id: 'pot', title: text('Tea') },
+        { id: 'cup', title: text('Cups') },
+        { id: 'gone', title: text('Bags') },
+      ],
+    ],
+  })
+  await hub.backlogs()
+  const [cup, lid, milk, , old] = places
+  const choices: [string, string][] = [
+    [milk, 'cup'],
+    [cup, 'cup'],
+    [lid, 'pot'],
+    [old, 'gone'],
+  ]
+  choices.forEach(([folder, id]) => hub.setBacklog(folder, id))
+  const look = async (folder: string) => {
+    const { backlog, lists } = (await hub.tickets(folder)) as Tickets
+    const about = lists.map(one => [one.name, one.repositories.join(), one.problem !== null, ...shown(one).flat()])
+    return [(backlog as Backlog | null)?.name ?? null, ...about]
+  }
+  const bags = ['Bags', 'old', true] // which hides none of the others
+  const cups = ['Cups', 'cup,milk', false, 'To Do', false, 'T-2']
+  const tea = ['Tea', 'lid', false, 'To Do', false, 'T-1']
+  assert.deepEqual(await look(project), [null, bags, cups, tea])
+  hub.setBacklog(project, 'pot') // its own comes first
+  assert.deepEqual(await look(project), ['Tea', tea, bags, cups])
+  assert.deepEqual(await look(cup), ['Cups', ['Cups', '', ...cups.slice(2)]])
 })
 
 test('all databases can be picked, also when Notion names them in several steps', async () => {

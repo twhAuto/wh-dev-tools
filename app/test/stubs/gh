@@ -7,4 +7,7 @@ if [[ -e $HOME/github-error ]]; then
   grep -q 'gh auth login' "$HOME/github-error" && exit 4
   exit 1
 fi
-cat "$HOME/github.json"
+# A repository can have a file of its own instead.
+[[ -d $HOME/github ]] || exec cat "$HOME/github.json"
+name=${4#github.com/}
+cat "$HOME/github/${name//\//_}.json" 2>/dev/null || { echo 'Could not resolve to a Repository' >&2; exit 1; }

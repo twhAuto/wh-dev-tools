@@ -188,8 +188,12 @@ export type Pull = {
   hasConflicts: boolean
   checks: 'passed' | 'failed' | 'running' | null
 }
-/** The repository is owner/name, or null when the project has none on GitHub. */
-export type Pulls = { repository: string | null; pulls: Pull[]; isAll: boolean }
+/** One of the lists on the page of a project. The problem is why it cannot be read now. */
+type Listed = { id: string; isAll: boolean; problem: string | null }
+/** The open pull requests of one repository, which has its owner/name as ID. */
+export type PullList = Listed & { pulls: Pull[] }
+/** Those of the project itself and of the repositories in it, as far as they are on GitHub. */
+export type Pulls = { lists: PullList[] }
 
 /** Where a ticket system keeps the tickets of a project. */
 export type Backlog = { system: 'notion'; id: string; name: string }
@@ -202,7 +206,10 @@ export type Ticket = {
 }
 /** `isLater` is for a status such as Backlog, which nobody works on yet. */
 export type TicketGroup = { status: string | null; isLater: boolean; tickets: Ticket[] }
-export type Tickets = { backlog: Backlog | null; groups: TicketGroup[]; isAll: boolean }
+/** What is open in one backlog, and the repositories in the project that have their tickets there. */
+export type TicketList = Listed & { name: string; repositories: string[]; groups: TicketGroup[] }
+/** `backlog` is that of the project itself. Each list is there once, also when several repositories share it. */
+export type Tickets = { backlog: Backlog | null; lists: TicketList[] }
 
 /** The lines of the event stream. */
 export type Event =
