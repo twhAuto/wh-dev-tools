@@ -17,13 +17,13 @@ const Row = ({ ticket: { id, name, address, priority } }: { ticket: Ticket }) =>
   </li>
 )
 
-const List = ({ list: { name, repositories, groups, isAll, problem } }: { list: TicketList }) => (
+const List = ({ list: { name, repositories, open, isAll, problem } }: { list: TicketList }) => (
   <section aria-label={name}>
     <h3>
       {name} {repositories.length > 0 && <span className="hint">{repositories.join(', ')}</span>}
     </h3>
-    {problem ? <p className="note error">{problem}</p> : groups.length === 0 && <p className="hint">None is open.</p>}
-    {groups.map(({ status, isLater, tickets }) => (
+    {problem ? <p className="note error">{problem}</p> : open.length === 0 && <p className="hint">None is open.</p>}
+    {open.map(({ status, isLater, tickets }) => (
       <details key={status} open={!isLater}>
         <summary>
           {status ?? 'Without a status'} <span className="hint">{tickets.length}</span>

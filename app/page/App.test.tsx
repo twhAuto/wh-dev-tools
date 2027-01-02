@@ -1212,11 +1212,11 @@ const pull = (number: number, more: Partial<Pull> = {}): Pull => ({
   ...{ from: 'feat/pot', into: 'main', last: Date.now() / 1000 - 7200, isDraft: false, hasConflicts: false },
   ...{ checks: 'passed', ...more },
 })
-const pullsIn = (id: string, pulls: Pull[], problem: string | null = null) => ({ id, pulls, isAll: true, problem })
+const pullsIn = (id: string, open: Pull[], problem: string | null = null) => ({ id, open, isAll: true, problem })
 const noPulls = { lists: [] }
 const backlog = { system: 'notion', id: 'pot', name: 'Tea tickets' }
-const ticketsIn = (id: string, name: string, groups: object[], repositories: string[] = []) => ({
-  ...{ id, name, repositories, groups, isAll: true, problem: null },
+const ticketsIn = (id: string, name: string, open: object[], repositories: string[] = []) => ({
+  ...{ id, name, repositories, open, isAll: true, problem: null },
 })
 const ticket = (id: string, name: string, priority: string | null = null) => ({
   ...{ id, name, priority, status: null, address: `https://notion/${id}` },
@@ -1343,7 +1343,8 @@ test('the page of a project also shows what is open in its repositories', async 
 test('a list that cannot be read just now keeps what was known, beside the others', async () => {
   await openProject({ lists: [pullsIn('me/tea', [pull(7)]), pullsIn('me/cup', [pull(8)])] })
   await screen.findByRole('link', { name: /#7/ })
-  const lists = [pullsIn('me/tea', [], 'No access'), pullsIn('me/cup', [pull(9)]), pullsIn('me/lid', [], 'Gone')]
+  const gone = ['me/lid', 'me/bag'].map(id => pullsIn(id, [], 'Gone'))
+  const lists = [pullsIn('me/tea', [], 'No access'), pullsIn('me/cup', [pull(9)]), ...gone]
   answers.pulls = () => ({ body: { lists } })
   for (const _ of [1, 2]) {
     fireEvent.focus(window)
@@ -1351,12 +1352,76 @@ test('a list that cannot be read just now keeps what was known, beside the other
     const tea = within(screen.getByRole('region', { name: 'me/tea' }))
     tea.getByText('No access')
     tea.getByRole('link', { name: /#7/ })
-    within(screen.getByRole('region', { name: 'me/lid' })).getByText('Gone')
+    expect(screen.getByText(/Gone/).textContent).toBe('me/lid, me/bag: Gone') // the same reason only once
   }
   answers.pulls = () => ({ body: { lists: [pullsIn('me/tea', [])] } })
   fireEvent.focus(window)
   await screen.findByText(/None is open in/)
   expect(screen.queryByText('No access')).toBeNull()
+})
+
+test('a list of tickets that cannot be read keeps its tickets, but not what has changed around it', async () => {
+  const todo = [{ status: 'To Do', isLater: false, tickets: [ticket('T-1', 'Warm the pot')] }]
+  const lists = [ticketsIn('pot', 'Tea tickets', todo, ['cup', 'lid'])]
+  const user = await openProject(noPulls, { backlog: null, lists })
+  await screen.findByRole('link', { name: /Warm the pot/ })
+  const failed = { ...ticketsIn('pot', 'Tea tickets', [], ['cup']), problem: 'No network' }
+  const bags = { system: 'notion', id: 'bag', name: 'Bags' }
+  answers.tickets = () => ({ body: { backlog: null, lists: [failed] } })
+  const part = within(screen.getByRole('region', { name: 'Tickets' }))
+  const isKept = async () => {
+    const list = within(await part.findByRole('region', { name: 'Tea tickets' }))
+    await list.findByText('No network')
+    expect(list.getByRole('heading').textContent).toBe('Tea tickets cup') // the lid has another list now
+    list.getByRole('link', { name: /Warm the pot/ })
+  }
+  fireEvent.focus(window)
+  await isKept()
+  answers.backlogs = () => ({ body: { backlogs: [bags] } })
+  answers.backlog = () => {
+    answers.tickets = () => ({ body: { backlog: bags, lists: [ticketsIn('bag', 'Bags', []), failed] } })
+    return { body: {} }
+  }
+  await user.click(part.getByRole('button', { name: 'Choose where they are' }))
+  await user.selectOptions(await part.findByRole('combobox'), 'Bags')
+  await part.findByRole('region', { name: 'Bags' })
+  await isKept() // also when the project itself got another list
+})
+
+test('a slow answer is waited for, and nothing is asked twice meanwhile', async () => {
+  const real = fetch
+  const asked = () => calls.filter(({ action }) => action === 'pulls').length
+  let goOn = () => {}
+  const isSlow = new Promise<void>(resolve => {
+    goOn = resolve
+  })
+  const timers = vi.spyOn(globalThis, 'setInterval')
+  const user = await openProject({ lists: [pullsIn('me/tea', [pull(7)])] })
+  await screen.findByRole('link', { name: /#7/ })
+  const everyMinute = timers.mock.calls.filter(([, after]) => after === 60_000).map(([ask]) => ask as () => void)
+  timers.mockRestore()
+  expect(everyMinute).toHaveLength(2) // the pull requests and the tickets
+  answers.pulls = () => ({ body: { lists: [pullsIn('me/tea', [pull(8)])] } })
+  let started = 0
+  vi.stubGlobal('fetch', async (...given: Parameters<typeof fetch>) => {
+    if (String(given[0]).endsWith('/pulls')) {
+      started++
+      await isSlow
+    }
+    return real(...given)
+  })
+  fireEvent.focus(window)
+  everyMinute.forEach(ask => {
+    ask()
+  })
+  await user.click(list().getByRole('button', { name: /^Overview/ }))
+  await user.click(list().getByRole('button', { name: 'tea' }))
+  await screen.findByRole('link', { name: /#7/ })
+  expect([started, asked()]).toEqual([1, 1])
+  goOn()
+  await screen.findByRole('link', { name: /#8/ })
+  fireEvent.focus(window)
+  await vi.waitFor(() => expect(started).toBe(2))
 })
 
 test('a list of tickets that cannot be read can be changed, and also given up', async () => {

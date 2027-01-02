@@ -7,7 +7,7 @@ import { afterEach, beforeEach, test } from 'node:test'
 
 import { repositoryOf } from '../server/github.ts'
 import { Hub } from '../server/hub.ts'
-import { inTurn } from '../server/services.ts'
+import { commandOf, inTurn } from '../server/services.ts'
 import type { Backlog, Pulls, Tickets } from '../shared/types.ts'
 import { makeHome, removeHome } from './world.ts'
 
@@ -89,10 +89,10 @@ test('pull requests that are ready come first, each with its checks', async () =
       ],
     }),
   ])
-  const [{ id, pulls, isAll, problem }] = ((await hub.pulls(project)) as Pulls).lists
+  const [{ id, open, isAll, problem }] = ((await hub.pulls(project)) as Pulls).lists
   assert.deepEqual([id, isAll, problem], ['me/tea', true, null])
   assert.deepEqual(
-    pulls.map(({ number, checks, hasConflicts }) => [number, checks, hasConflicts]),
+    open.map(({ number, checks, hasConflicts }) => [number, checks, hasConflicts]),
     [
       [3, null, true],
       [2, 'failed', false],
@@ -117,8 +117,29 @@ test('without a sign-in, GitHub is to be set up; another problem is said in its 
   write('github-error', 'HTTP 401: Bad credentials')
   assert.deepEqual(await hub.pulls(project), { needs: 'github' })
   write('github-error', 'Could not resolve to a Repository\n')
-  const problem = 'Could not resolve to a Repository'
-  assert.deepEqual(await hub.pulls(project), { lists: [{ id: 'me/tea', pulls: [], isAll: true, problem }] })
+  const problem = 'Your GitHub sign-in cannot see this. It may be private, renamed or deleted.'
+  assert.deepEqual(await hub.pulls(project), { lists: [{ id: 'me/tea', open: [], isAll: true, problem }] })
+  write('github-error', 'error connecting to api.github.com\n')
+  assert.equal(((await hub.pulls(project)) as Pulls).lists[0].problem, 'error connecting to api.github.com')
+})
+
+test('the pull requests are those that the owner sees, also when agents sign in as somebody else', async () => {
+  isAt('https://github.com/me/tea')
+  write('github.json', [pull(1, {})])
+  write('bin/gh', `#!/bin/sh\necho "bot $*" >>"$HOME/asked"\nexec cat "$HOME/none.json" "$@"\n`)
+  fs.chmodSync(inHome('bin/gh'), 0o700)
+  const { PATH } = process.env
+  process.env.PATH = `${inHome('bin')}:${PATH}`
+  try {
+    const [{ open, problem }] = ((await hub.pulls(project)) as Pulls).lists
+    assert.deepEqual([open.length, problem], [1, null])
+    assert.ok(asked().every(one => one.startsWith('gh ')))
+    process.env.PATH = `${inHome('bin')}:${inHome('links')}`
+    fs.mkdirSync(inHome('links'))
+    assert.equal(commandOf('github'), inHome('bin/gh')) // better than none
+  } finally {
+    process.env.PATH = PATH
+  }
 })
 
 test('a project also has the pull requests of the repositories in it, each repository once', async () => {
@@ -132,11 +153,11 @@ test('a project also has the pull requests of the repositories in it, each repos
   write('github/me_milk.json', [pull(1, {}), pull(2, { updatedAt: '2027-01-03T00:00:00Z' })])
   write('github/me_cup.json', [pull(3, { updatedAt: '2027-01-04T00:00:00Z' })])
   const shown = async (name: string) =>
-    ((await hub.pulls(name)) as Pulls).lists.map(one => [one.id, one.problem, ...one.pulls.map(({ number }) => number)])
+    ((await hub.pulls(name)) as Pulls).lists.map(one => [one.id, one.problem, ...one.open.map(({ number }) => number)])
   const all = [
     ['me/cup', null, 3],
     ['me/milk', null, 2, 1],
-    ['me/lid', 'Could not resolve to a Repository'], // and hides none of the others
+    ['me/lid', 'Your GitHub sign-in cannot see this. It may be private, renamed or deleted.'], // and hides none of the others
   ]
   assert.deepEqual(await shown(project), all)
   assert.equal(asked().length, 3)
@@ -196,8 +217,8 @@ const pick = async (id: string | null, from = hub) => {
   const { backlog, lists } = (await from.tickets(project)) as Tickets
   return { backlog, ...lists[0] }
 }
-const shown = ({ groups }: Pick<Tickets['lists'][number], 'groups'>) =>
-  groups.map(one => [one.status, one.isLater, ...one.tickets.map(({ id }) => id)])
+const shown = ({ open }: Pick<Tickets['lists'][number], 'open'>) =>
+  open.map(one => [one.status, one.isLater, ...one.tickets.map(({ id }) => id)])
 
 test('the owner picks where the tickets of a project are, and that is kept', async () => {
   const none = { backlog: null, lists: [] }
@@ -225,7 +246,7 @@ test('the owner picks where the tickets of a project are, and that is kept', asy
     [null, false, 'T-5'],
     ['Backlog', true, 'T-1'],
   ])
-  assert.deepEqual(said.groups[0].tickets[0], {
+  assert.deepEqual(said.open[0].tickets[0], {
     ...{ id: 'T-6', name: 'Make tea 6', address: 'https://notion/6', status: 'In Progress', priority: 'High' },
   })
   const { filter } = JSON.parse(asked().at(-1)!.replace(/^\S+ /, ''))
@@ -276,8 +297,8 @@ test('when Notion no longer knows the owner, it is to be set up again, and the b
   assert.deepEqual(await hub.tickets(project), { needs: 'notion' })
   fs.renameSync(inHome('notion-before'), inHome('notion'))
   fs.rmSync(inHome('notion/v1_data_sources_pot.json'))
-  const [{ groups, problem }] = ((await hub.tickets(project)) as Tickets).lists
-  assert.deepEqual(groups, [])
+  const [{ open, problem }] = ((await hub.tickets(project)) as Tickets).lists
+  assert.deepEqual(open, [])
   assert.match(problem ?? '', /404 Not Found/)
 })
 

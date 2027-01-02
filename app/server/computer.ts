@@ -138,7 +138,7 @@ const start = (file: string, args: string[]) => {
   child.unref()
 }
 
-const quoted = (word: string) => `'${word.replaceAll("'", "'\\''")}'`
+export const quoted = (word: string) => `'${word.replaceAll("'", "'\\''")}'`
 
 /**
  * Open a terminal window in which the owner goes on with a command, or say that there is none. Returns the

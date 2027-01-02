@@ -102,10 +102,10 @@ const ticketsIn = async ({ system, id }: Backlog) => {
     const place = ORDER.findIndex(one => one.test(status ?? ''))
     return LATER.test(status ?? '') ? ORDER.length + 1 : place < 0 ? ORDER.length : place
   }
-  const groups = [...Map.groupBy(tickets, one => one.status)]
+  const open = [...Map.groupBy(tickets, one => one.status)]
     .map(([status, all]): TicketGroup => ({ status, isLater: LATER.test(status ?? ''), tickets: all }))
     .sort((a, b) => placeOf(a.status) - placeOf(b.status))
-  return { groups, isAll }
+  return { open, isAll }
 }
 
 /** Each backlog of a project once: first its own, then those of the repositories in it, by their names. */
@@ -116,7 +116,7 @@ export const readTickets = (own: Backlog | null, others: { name: string; backlog
     const [{ backlog }] = users
     const repositories = users.flatMap(({ name }) => name ?? [])
     const { id, name } = backlog
-    return { id, name, repositories, ...(await readList(ticketsIn(backlog), { groups: [], isAll: true })) }
+    return { id, name, repositories, ...(await readList(ticketsIn(backlog))) }
   }
   return Promise.all([...Map.groupBy(all, ({ backlog }) => backlog.id).values()].map(read))
 }

@@ -95,9 +95,9 @@ project. You can start a session in the project itself and in each repository.
 
 The app sorts all sessions into the projects, also those from Claude Code and Codex. Each belongs to the
 repository or else the project that holds its folder, and one in a worktree to the repository of that
-worktree, unless you added the worktree itself as a project. To list an open session elsewhere, choose
-another project or repository above its chat. That changes only the list: the session still works in the
-same folder, and keeps its log.
+worktree, unless you added the worktree itself or a folder in it as a project. To list an open session
+elsewhere, choose another project or repository above its chat. That changes only the list: the session
+still works in the same folder, and keeps its log.
 
 **Other sessions** holds those from folders outside all projects. You can open them there, and move them into
 a project. The app suggests their folders when you add a project.
@@ -212,6 +212,10 @@ The same buttons are there for Notion's `ntn`. Without a keychain on the compute
 `ntn` can keep your sign-in only in a file that nobody else can read, `~/.config/notion/auth.json`, so the
 app always uses that. The sign-in lets a program do in Notion what you can do. GitHub's `gh` is
 installed and updated as [its page](https://cli.github.com) says, and the app only offers to sign in.
+
+The app reads pull requests with your own sign-in to GitHub. Some computers have a script named `gh` that
+signs agents in as a bot and hands everything else on to the real command. The app looks past such a script,
+and the agents still use it.
 
 An agent cannot be updated while it is at work in the app or the task runner. Claude Code is compared
 with the stable version if you chose that in its settings.

@@ -36,14 +36,14 @@ const Repository = ({ name }: { name: string }) => (
   </a>
 )
 
-const List = ({ list: { id, pulls, isAll, problem } }: { list: PullList }) => (
+const List = ({ list: { id, open, isAll, problem } }: { list: PullList }) => (
   <section aria-label={id}>
     <h3>
       <Repository name={id} />
     </h3>
     {problem && <p className="note error">{problem}</p>}
     <ul className="tree">
-      {pulls.map(pull => (
+      {open.map(pull => (
         <li key={pull.number}>
           <a
             className="agent task"
@@ -73,30 +73,29 @@ export const Pulls = ({ project, showTools }: { project: string; showTools: () =
   if (!problem && (!answer || lists?.length === 0)) {
     return null // nothing to show for a project that is not on GitHub
   }
-  const isEmpty = (list: PullList) => list.pulls.length === 0 && !list.problem
-  const empty = lists?.filter(isEmpty) ?? []
+  const empty = Map.groupBy(lists?.filter(({ open }) => open.length === 0) ?? [], one => one.problem)
   return (
     <section aria-label="Pull requests">
       <h2>Pull requests</h2>
       {problem && <p className="note error">{problem}</p>}
       {answer && 'needs' in answer && <SetUp service={answer.needs} showTools={showTools} />}
       {lists
-        ?.filter(one => !isEmpty(one))
+        ?.filter(({ open }) => open.length > 0)
         .map(one => (
           <List key={one.id} list={one} />
         ))}
-      {empty.length > 0 && (
-        <p className="hint">
-          None is open in{' '}
-          {empty.map(({ id }, place) => (
+      {[...empty].map(([reason, ones]) => (
+        <p key={reason} className={reason ? 'note error' : 'hint'}>
+          {!reason && 'None is open in '}
+          {ones.map(({ id }, place) => (
             <Fragment key={id}>
               {place > 0 && ', '}
               <Repository name={id} />
             </Fragment>
           ))}
-          .
+          {reason ? `: ${reason}` : '.'}
         </p>
-      )}
+      ))}
     </section>
   )
 }

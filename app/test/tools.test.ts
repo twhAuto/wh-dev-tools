@@ -70,6 +70,13 @@ test('GitHub and Notion say whether they are ready, and Notion has buttons', asy
   assert.deepEqual(get(await check(), 'github').next, { does: 'sign in', command: 'gh auth login' })
   assert.deepEqual([get(tools, 'notion').isSignedIn, get(tools, 'notion').next?.does], [true, 'update'])
   const { PATH } = process.env
+  // A script that signs agents in as somebody else is not what the owner signs in to.
+  fs.mkdirSync(path.join(home, 'bin'))
+  fs.writeFileSync(path.join(home, 'bin/gh'), '#!/bin/sh\nexec false "$@"\n', { mode: 0o700 })
+  process.env.PATH = `${path.join(home, 'bin')}:${PATH}`
+  const { version, next } = get(await check(), 'github')
+  const own = path.join(import.meta.dirname, 'stubs/gh')
+  assert.deepEqual([version, next], ['2.45.0', { does: 'sign in', command: `'${own}' auth login` }])
   process.env.PATH = home
   tools = await check()
   process.env.PATH = PATH

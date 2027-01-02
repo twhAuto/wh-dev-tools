@@ -4,6 +4,7 @@ import { ask } from './computer.ts'
 import { askService, inTurn, readList } from './services.ts'
 
 const MOST = 50
+const UNSEEN = 'Your GitHub sign-in cannot see this. It may be private, renamed or deleted.'
 const FIELDS = 'number,title,url,isDraft,author,headRefName,baseRefName,updatedAt,mergeable,statusCheckRollup'
 const BAD = ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE']
 
@@ -56,7 +57,10 @@ const checksOf = (all: Check[]): Pull['checks'] => {
 /** Those that are ready come first, then the latest. */
 const pullsOf = async (repository: string) => {
   const which = ['--repo', `github.com/${repository}`, '--state', 'open', '--limit', String(MOST)]
-  const said: Said[] = JSON.parse(await askService('github', 'pr', 'list', ...which, '--json', FIELDS))
+  const asking = askService('github', 'pr', 'list', ...which, '--json', FIELDS).catch(error => {
+    throw /Could not resolve to a Repository/.test(error.message) ? new Error(UNSEEN) : error
+  })
+  const said: Said[] = JSON.parse(await asking)
   const pulls = said.map(one => ({
     ...{ number: one.number, title: one.title, address: one.url, isDraft: one.isDraft },
     ...{ author: one.author?.login ?? '', from: one.headRefName, into: one.baseRefName },
@@ -64,7 +68,7 @@ const pullsOf = async (repository: string) => {
     checks: checksOf(one.statusCheckRollup ?? []),
   }))
   return {
-    pulls: pulls.sort((a, b) => +a.isDraft - +b.isDraft || b.last - a.last),
+    open: pulls.sort((a, b) => +a.isDraft - +b.isDraft || b.last - a.last),
     isAll: pulls.length < MOST,
   }
 }
@@ -75,8 +79,8 @@ export const readPulls = async (folders: string[]) => {
   const repositories = [...new Set(found.filter(one => one !== null))]
   const read = async (id: string): Promise<PullList> => ({
     id,
-    ...(await readList(pullsOf(id), { pulls: [], isAll: true })),
+    ...(await readList(pullsOf(id))),
   })
-  const latest = ({ pulls }: PullList) => Math.max(0, ...pulls.map(({ last }) => last))
+  const latest = ({ open }: PullList) => Math.max(0, ...open.map(({ last }) => last))
   return { lists: (await Promise.all(repositories.map(read))).sort((a, b) => latest(b) - latest(a)) }
 }

@@ -189,9 +189,9 @@ export type Pull = {
   checks: 'passed' | 'failed' | 'running' | null
 }
 /** One of the lists on the page of a project. The problem is why it cannot be read now. */
-type Listed = { id: string; isAll: boolean; problem: string | null }
+export type Listed<T> = { id: string; open: T[]; isAll: boolean; problem: string | null }
 /** The open pull requests of one repository, which has its owner/name as ID. */
-export type PullList = Listed & { pulls: Pull[] }
+export type PullList = Listed<Pull>
 /** Those of the project itself and of the repositories in it, as far as they are on GitHub. */
 export type Pulls = { lists: PullList[] }
 
@@ -207,7 +207,7 @@ export type Ticket = {
 /** `isLater` is for a status such as Backlog, which nobody works on yet. */
 export type TicketGroup = { status: string | null; isLater: boolean; tickets: Ticket[] }
 /** What is open in one backlog, and the repositories in the project that have their tickets there. */
-export type TicketList = Listed & { name: string; repositories: string[]; groups: TicketGroup[] }
+export type TicketList = Listed<TicketGroup> & { name: string; repositories: string[] }
 /** `backlog` is that of the project itself. Each list is there once, also when several repositories share it. */
 export type Tickets = { backlog: Backlog | null; lists: TicketList[] }
 
