@@ -4,6 +4,7 @@ import type { Event, Files, HubState, Item, ShownState } from '../shared/types.t
 import { NoKey, type Shown, call, follow } from './api.ts'
 import { moveDraft } from './attachments.ts'
 import { Chat } from './Chat.tsx'
+import { Back, Head } from './Head.tsx'
 import { Started } from './Items.tsx'
 import { List } from './List.tsx'
 import { OpenFile } from './Markdown.tsx'
@@ -124,35 +125,37 @@ export const App = () => {
           hub={hub}
           shown={shown}
           show={show}
-          back={steps > 0 ? () => history.back() : null}
           start={start}
           look={() => act(call('look'))}
           showTools={() => setTools(true)}
         />
-        {!shown ? (
-          <Overview hub={hub} open={open} />
-        ) : project !== null ? (
-          <ProjectPage hub={hub} folder={project} open={open} start={start} />
-        ) : middle ? (
-          <Started value={started}>
-            <Chat
-              key={JSON.stringify(shown)}
-              shown={shown}
-              {...middle}
-              hub={hub}
-              tree={tree}
-              open={open}
-              continueHere={() => start('continue', { session })}
-              move={(to, isInstead) => go({ session: to }, isInstead)}
-              showTools={() => setTools(true)}
-              act={act}
-            />
-          </Started>
-        ) : (
-          <main>
-            <p className="empty">One moment…</p>
-          </main>
-        )}
+        <Back value={steps > 0 ? () => history.back() : null}>
+          {!shown ? (
+            <Overview hub={hub} open={open} />
+          ) : project !== null ? (
+            <ProjectPage hub={hub} folder={project} open={open} start={start} />
+          ) : middle ? (
+            <Started value={started}>
+              <Chat
+                key={JSON.stringify(shown)}
+                shown={shown}
+                {...middle}
+                hub={hub}
+                tree={tree}
+                open={open}
+                continueHere={() => start('continue', { session })}
+                move={(to, isInstead) => go({ session: to }, isInstead)}
+                showTools={() => setTools(true)}
+                act={act}
+              />
+            </Started>
+          ) : (
+            <main>
+              <Head />
+              <p className="empty">One moment…</p>
+            </main>
+          )}
+        </Back>
         {shown && project === null && (
           <Side files={middle?.files ?? null} tree={tree} shown={shown} open={open} openFile={openFile} />
         )}

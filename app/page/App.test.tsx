@@ -747,13 +747,15 @@ const moved = (go: () => unknown) =>
 
 test('the back button goes through what was open, also the one of the mouse', async () => {
   const user = await start()
-  const back = () => screen.getByRole('button', { name: 'Back' }) as HTMLButtonElement
+  // Beside the title, because it leaves the page and not the list. It is there on every page.
+  const back = () => within(screen.getByRole('main')).getByRole('button', { name: 'Back' }) as HTMLButtonElement
   const title = () => screen.getByRole('main').querySelector('h1')?.textContent
   expect(back().disabled).toBe(true)
   await user.click(list().getByRole('button', { name: 'tea' }))
   expect(streams).toHaveLength(1) // the list has all that the page of a project shows
   await user.click(list().getByRole('button', { name: /Pot/ }))
   await waitFor(() => expect(streams.at(-1)).toContain('session=s1'))
+  expect(back().disabled).toBe(false) // also while the session is still read
   await say({ type: 'hub', hub: HUB }, { type: 'all', items: [], state: CHAT, files: FILES })
   await user.click(list().getByRole('button', { name: /Pot/ })) // it is open already, and is no step
   expect([title(), back().disabled]).toEqual(['Pot', false])

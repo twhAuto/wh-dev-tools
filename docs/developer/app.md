@@ -45,8 +45,8 @@ started it, and a click opens it:
 
 The page of a **project** shows the same tree for its own sessions, with those that were never opened
 in the app and the repositories inside it. Click the name of a project in the list to open it, and the
-rest of its line to fold its sessions. **←** goes back to what you had open before, as do the back
-button of your mouse and Alt+←.
+rest of its line to fold its sessions. **←**, beside the title of each page, goes back to what you had
+open before, as do the back button of your mouse and Alt+←.
 
 Each row says how its agent is doing and for how long. What is at work is always shown. Of those that
 are done, the older ones are folded away. Claude, Codex, Antigravity and Grok each have a colour, which

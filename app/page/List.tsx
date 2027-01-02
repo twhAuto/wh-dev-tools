@@ -72,14 +72,12 @@ type Props = {
   hub: HubState
   shown: Shown | null
   show: (shown: Shown | null) => void
-  /** Null when there is nothing to go back to. */
-  back: (() => void) | null
   start: (action: 'new' | 'open' | 'assistant', body?: object) => void
   look: () => void
   showTools: () => void
 }
 
-export const List = ({ hub, shown, show, back, start, look, showTools }: Props) => {
+export const List = ({ hub, shown, show, start, look, showTools }: Props) => {
   const run = shown && 'run' in shown ? hub.runs.find(({ name }) => name === shown.run) : null
   const open = shown && 'session' in shown ? shown.session : run?.session
   const isShown = (row: Row) => row.id !== null && open === row.id
@@ -149,15 +147,6 @@ export const List = ({ hub, shown, show, back, start, look, showTools }: Props) 
   return (
     <nav aria-label="Projects and sessions">
       <div className="top">
-        <button
-          type="button"
-          title="Back (also with the back button of the mouse, or Alt+←)"
-          aria-label="Back"
-          disabled={!back}
-          onClick={() => back?.()}
-        >
-          ←
-        </button>
         <strong>Agent Hub</strong>
         <button type="button" title="Look again" aria-label="Look again" onClick={look}>
           ↻

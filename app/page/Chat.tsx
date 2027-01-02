@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { Answer, HubState, Item, ShownState, WorkerState } from '../shared/types.ts'
 import { type Shown, call } from './api.ts'
 import { Composer } from './Composer.tsx'
+import { Head } from './Head.tsx'
 import { ItemView } from './Items.tsx'
 import { KINDS } from './List.tsx'
 import { Mark } from './Mark.tsx'
@@ -45,7 +46,7 @@ export const Chat = ({ shown, items, state, hub, tree, open, continueHere, move,
   const above = tree ? pathTo(tree, shown).slice(0, -1) : []
   return (
     <main className={from ?? (state as WorkerState).agent}>
-      <header>
+      <Head>
         {above.length > 0 && (
           <nav aria-label="Started by">
             {above.map(node => (
@@ -78,7 +79,7 @@ export const Chat = ({ shown, items, state, hub, tree, open, continueHere, move,
             </button>
           </>
         )}
-      </header>
+      </Head>
       <div
         ref={log}
         className="log"
