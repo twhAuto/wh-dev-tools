@@ -184,6 +184,16 @@ says why and keeps what was known. Nothing is asked while the window is hidden o
 no model is used. The lists need GitHub's command `gh` and Notion's command `ntn`, which
 [Agents and limits](#agents-and-limits) shows below the agents.
 
+### Look at the files of a project
+
+**Files** on the page of a project or repository shows its folders, and a click opens a file beside them. What
+an agent changes is there about three seconds later. The app changes no file itself: **Open in VS Code** opens
+the file where you can edit it.
+
+It shows texts of up to 1 MB and PNG, JPEG, GIF and WebP pictures of up to 20 MB, and says so when a file is
+something else. Of a folder, it shows at most 2,000 entries, without `.git`. A link that leads out of your
+projects is not followed.
+
 ### Look at the work
 
 **On the right** are the open session with the agents it started, its notes and its files. You can also
@@ -309,6 +319,7 @@ plain text, runs no script but its own, and loads nothing from other addresses.
 | `app/server/hub.ts` | the sessions and the projects they are in, trust and limits |
 | `app/server/projects.ts` | the search for repositories, and which project a session belongs to |
 | `app/server/chat.ts` | one chat: when its program starts and ends, and what the page sees of it |
+| `app/server/files.ts` | the folders and files of a project, and which of them may be read |
 | `app/server/pictures.ts` | the pictures from tools and files; the chat only names them, and the page asks for each when it is in sight |
 | `app/server/claude.ts`, `codex.ts`, `acp.ts` | what a chat sends to its agent, and what follows from each answer; Antigravity and Grok both speak the Agent Client Protocol |
 | `app/server/rpc.ts` | what Codex, Antigravity and Grok have in common: requests that get an answer |

@@ -207,10 +207,10 @@ summary {
   flex: none;
   width: 8px;
   color: var(--quiet);
-  content: "▸";
+  content: "▸" / ""; /* a screen reader says already whether it is open */
 }
 :is(.projects, .project) details[open] > summary::before {
-  content: "▾";
+  content: "▾" / "";
 }
 summary:hover,
 .row:hover {
@@ -786,6 +786,109 @@ a.agent .name {
 a.agent:hover {
   border-color: var(--quiet);
 }
+/* A project shows its sessions or its files. */
+.views {
+  display: flex;
+  gap: 4px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+.views button {
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+}
+.views button[aria-selected="true"] {
+  font-weight: 600;
+  border-color: var(--accent);
+}
+.browse {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(180px, 280px) minmax(0, 1fr);
+  min-height: 0;
+}
+.browse nav {
+  display: block;
+  padding: 8px;
+  overflow-y: auto;
+}
+.browse ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.browse ul ul {
+  margin-left: 11px;
+  padding-left: 5px;
+  border-left: 1px solid var(--line);
+}
+.browse .row {
+  padding: 2px 6px;
+}
+.browse .row::before {
+  flex: none;
+  width: 10px;
+  content: "";
+}
+.browse .row[aria-expanded]::before {
+  content: "▸" / ""; /* a screen reader says already whether it is open */
+}
+.browse .row[aria-expanded="true"]::before {
+  content: "▾" / "";
+}
+.browse li.hint,
+.browse nav p {
+  margin: 0;
+  padding: 2px 6px 2px 24px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.browse section {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.browse section > :is(.line, p) {
+  margin: 0;
+  padding: 8px 12px;
+}
+.lines {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  overflow: auto;
+}
+.lines pre {
+  flex: none;
+  max-height: none;
+  min-height: 100%;
+  margin: 0;
+  padding: 0 16px 12px 12px;
+  overflow: visible;
+  tab-size: 4;
+  white-space: pre;
+  background: none;
+  border: 0;
+}
+.lines pre:first-child {
+  position: sticky;
+  left: 0;
+  color: var(--quiet);
+  text-align: right;
+  user-select: none;
+  background: var(--back);
+}
+.image {
+  flex: 1;
+  padding: 0 12px 12px;
+  overflow: auto;
+}
+.image img {
+  max-width: 100%;
+}
 .ticket {
   display: flex;
   gap: 8px;
@@ -960,6 +1063,16 @@ dialog::backdrop {
   background: rgb(0 0 0 / 40%);
 }
 
+@media (max-width: 900px) {
+  .browse {
+    grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .browse nav {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+}
 @media (max-width: 1100px) {
   .app {
     grid-template-columns: 250px minmax(0, 1fr);

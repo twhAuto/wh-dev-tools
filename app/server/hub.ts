@@ -40,6 +40,7 @@ import { ClaudeChat } from './claude.ts'
 import { CodexChat, readCodexModels } from './codex.ts'
 import { ask, programsWithFile, which } from './computer.ts'
 import { lookElsewhere } from './elsewhere.ts'
+import { placeOf, readPlace } from './files.ts'
 import { readPulls } from './github.ts'
 import { Helpers, SubAgent } from './helpers.ts'
 import { forgetPictures } from './pictures.ts'
@@ -62,6 +63,7 @@ const SOON = 200 // changes that come together are told together
 const NOTES = 50_000
 const FILES = 200
 const ASSISTANT = 'assistant' // the folder in which the assistant works, beside the sessions
+const NO_PROJECT = 'This project is no longer in the list.'
 
 /** What comes with a message: what the owner answered before it, pictures, and other files in base64. */
 type Said = { trusts?: string; goesOn?: boolean; pictures?: string[]; files?: { name: string; data: string }[] }
@@ -420,7 +422,7 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
       throw new Error('There is no such session.')
     }
     if (!this.#folders().some(({ folder }) => folder === project)) {
-      throw new Error('This project is no longer in the list.')
+      throw new Error(NO_PROJECT)
     }
     this.#keep({ moved: { ...this.settings.moved, [nameOf(session)]: project } })
     this.change()
@@ -501,9 +503,27 @@ export class Hub extends EventEmitter<{ changed: []; replaced: [old: string, mad
     const all = this.state().projects ?? []
     const project = all.find(({ folder }) => folder === name)
     if (!project) {
-      throw new Error('This project is no longer in the list.')
+      throw new Error(NO_PROJECT)
     }
     return [project, ...all.filter(({ root }) => root === name)]
+  }
+
+  /** The path of a file or folder in a project. Its name starts from the folder of the project. */
+  #pathIn(project: string, name: string) {
+    if (!this.#folders().some(({ folder }) => folder === project)) {
+      throw new Error(NO_PROJECT)
+    }
+    return path.join(project, name)
+  }
+
+  /** Where a file of a project is. It counts where the projects were when the owner added them. */
+  async placeIn(project: string, name: string) {
+    return placeOf(this.#pathIn(project, name), this.settings.roots)
+  }
+
+  /** What is in a file or folder of a project, unless it still is what the page knows. */
+  async readIn(project: string, name: string, known: unknown) {
+    return readPlace(this.#pathIn(project, name), this.settings.roots, known)
   }
 
   /** The open pull requests of a project and of the repositories in it. */

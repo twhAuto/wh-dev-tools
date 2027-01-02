@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { withFiles } from '../shared/attached.ts'
-import type { ChatState, Event, Files, Helper, HubState, Item, Pull, Row, Tool } from '../shared/types.ts'
+import type { ChatState, Event, Files, Helper, HubState, Item, Place, Pull, Row, Tool } from '../shared/types.ts'
 import { App } from './App.tsx'
 
 // Stands for Agent Hub: answers what the page asks, and says what happens.
@@ -1361,6 +1361,89 @@ test('the pull requests are asked again when the owner comes back, and not from 
   fireEvent.focus(window)
   expect(asked()).toBe(before)
 })
+
+/** The places of a project, by name. What is not there cannot be read. */
+const places = (all: Record<string, Place>) => {
+  answers.read = () => {
+    const { name, version } = calls.at(-1)!.body
+    const place = all[name as string]
+    return place
+      ? { body: place.version === version ? { version } : place }
+      : { status: 409, body: { error: `There is no ${name}.` } }
+  }
+}
+const folder = (version: string, ...names: string[]): Place => ({
+  ...{ version, isAll: true },
+  entries: names.map(name => ({ name: name.replace('/', ''), isFolder: name.endsWith('/') })),
+})
+const placesRead = () => calls.filter(({ action }) => action === 'read').map(({ body }) => body.name)
+
+test('a project shows its files, and reads a folder only when it is opened', async () => {
+  const all: Record<string, Place> = {
+    ...{
+      '': folder('1', 'src/', 'empty/', 'pot.png', 'notes.md', 'tea.bin'),
+      src: folder('1', 'deep/', 'a.ts'),
+      'tea.bin': { version: '1', problem: 'This file is not text.' },
+      empty: folder('1'),
+    },
+    ...{
+      'src/a.ts': { version: '1', text: 'tea\n\npot\n' },
+      'pot.png': { version: '1', address: 'data:image/png;base64,x' },
+    },
+  }
+  places(all)
+  const user = await openProject(noPulls)
+  expect(placesRead()).toEqual([])
+  await user.click(screen.getByRole('tab', { name: 'Files' }))
+  const files = within(screen.getByRole('navigation', { name: 'Files' }))
+  const source = await files.findByRole('button', { name: 'src' })
+  expect(placesRead()).toEqual([''])
+  screen.getByText('Open a file on the left to look at it.')
+  await user.click(source)
+  await user.click(await files.findByRole('button', { name: 'a.ts' }))
+  expect(placesRead()).toEqual(['', 'src', 'src/a.ts'])
+  const text = await screen.findByRole('region', { name: 'src/a.ts' })
+  await waitFor(() =>
+    expect([...text.querySelectorAll('pre')].map(one => one.textContent)).toEqual(['1\n2\n3', 'tea\n\npot\n']),
+  )
+  expect(files.getByRole('button', { name: 'a.ts' }).getAttribute('aria-current')).toBe('true')
+  await user.click(within(text).getByRole('button', { name: 'Open in VS Code' }))
+  expect(calls.at(-1)).toEqual({ action: 'file', body: { project: '/tea', name: 'src/a.ts' } })
+  await user.click(files.getByRole('button', { name: 'pot.png' }))
+  expect((await screen.findByRole('img', { name: 'pot.png' })).getAttribute('src')).toBe('data:image/png;base64,x')
+  await user.click(files.getByRole('button', { name: 'notes.md' }))
+  await screen.findByText('There is no notes.md.')
+  await user.click(files.getByRole('button', { name: 'tea.bin' }))
+  await screen.findByText('This file is not text.')
+  await user.click(files.getByRole('button', { name: 'empty' }))
+  await files.findByText('This folder is empty.')
+  await user.click(source)
+  expect(files.queryByRole('button', { name: 'a.ts' })).toBeNull()
+  for (const _ of ['notes.md', 'pot.png', 'src/a.ts']) {
+    await moved(() => history.back())
+  }
+  await screen.findByRole('region', { name: 'src/a.ts' })
+  cleanup()
+  await start() // the window is loaded again
+  await screen.findByRole('button', { name: 'a.ts' }) // the folder of the open file is open
+  await user.click(screen.getByRole('tab', { name: 'Sessions' }))
+  expect(screen.queryByRole('navigation', { name: 'Files' })).toBeNull()
+})
+
+test('an open file and its folder follow what an agent changes', async () => {
+  const all: Record<string, Place> = { '': folder('1', 'a.txt'), 'a.txt': { version: '1', text: 'tea' } }
+  places(all)
+  history.replaceState({ shown: { project: '/tea', file: 'a.txt' }, steps: 0 }, '')
+  await start()
+  await screen.findByText('tea', { selector: 'pre' })
+  const before = screen.getByText('tea', { selector: 'pre' })
+  Object.assign(all, { '': folder('2', 'a.txt', 'b.txt'), 'a.txt': { version: '2', text: 'pot' } })
+  await screen.findByText('pot', { selector: 'pre' }, { timeout: 5000 })
+  await screen.findByRole('button', { name: 'b.txt' })
+  expect(before.isConnected).toBe(true) // the place in the file stays
+  delete all['a.txt']
+  await screen.findByText('There is no a.txt.', {}, { timeout: 5000 })
+}, 15_000)
 
 test('the page of a project also shows what is open in its repositories', async () => {
   const groups = (id: string, name: string) => [{ status: 'To Do', isLater: false, tickets: [ticket(id, name)] }]

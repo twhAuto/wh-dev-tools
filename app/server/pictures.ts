@@ -3,11 +3,12 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { buffer } from 'node:stream/consumers'
 
 import { findFile } from './computer.ts'
 import { root } from './settings.ts'
 
-const LARGEST = 20 * 1024 * 1024
+export const LARGEST_PICTURE = 20 * 1024 * 1024
 /** How each kind of picture that the page shows begins, in hex. */
 const BEGINNINGS: [type: string, beginning: RegExp][] = [
   ['png', /^89504e470d0a1a0a/],
@@ -36,22 +37,23 @@ export const keepPicture = (address: string) => {
 /** The agents have the pictures in their logs, from which the next Agent Hub takes what it shows. */
 export const forgetPictures = () => fs.rmSync(folder(), { recursive: true, force: true })
 
-/** A picture that the chat names, as an address that holds all of it. A short name is in one of the folders. */
-export const readPicture = async (href: string, folders: string[]) => {
-  const { file } = findFile(href, folders)
-  const parts: Buffer[] = []
-  // Never more than this, whatever the size of the file is said to be.
-  for await (const part of fs.createReadStream(file, { end: LARGEST })) {
-    parts.push(part)
-  }
-  const data = Buffer.concat(parts)
-  if (data.length > LARGEST) {
-    throw new Error(`${file} is too large to be shown here.`)
-  }
+/** The picture that a file holds, as an address that holds all of it. */
+export const addressOf = (data: Buffer, file: string) => {
   const beginning = data.toString('hex', 0, 12)
   const type = BEGINNINGS.find(([, one]) => one.test(beginning))?.[0]
   if (!type) {
     throw new Error(`${file} is not a PNG, JPEG, GIF or WebP picture.`)
   }
   return { address: `data:image/${type};base64,${data.toString('base64')}` }
+}
+
+/** A picture that the chat names. A short name is in one of the folders. */
+export const readPicture = async (href: string, folders: string[]) => {
+  const { file } = findFile(href, folders)
+  // Never more than this, whatever the size of the file is said to be.
+  const data = await buffer(fs.createReadStream(file, { end: LARGEST_PICTURE }))
+  if (data.length > LARGEST_PICTURE) {
+    throw new Error(`${file} is too large to be shown here.`)
+  }
+  return addressOf(data, file)
 }
